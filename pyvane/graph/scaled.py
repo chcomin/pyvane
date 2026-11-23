@@ -431,7 +431,8 @@ def merge_junction_regions(graph: nx.MultiGraph, prep: ScaledInput,
     Junctions inside each other's ellipsoid (``junction_reach``) form one region. Every edge
     leaving the region is assigned the label component it crosses on the region's shell. Then:
 
-    - the region becomes one node (internal edges are dropped unless they leave and re-enter);
+    - the region becomes one node (internal edges are dropped unless they leave and re-enter),
+      with ``merged=True`` if the region had several junctions;
     - edges through the same shell component towards the same node, whose paths stay within
       ``tunnel_width`` label widths of each other, are one vessel: the most central path
       (highest mean distance to the background) is kept;
@@ -516,6 +517,7 @@ def merge_junction_regions(graph: nx.MultiGraph, prep: ScaledInput,
             graph.remove_node(member)
         if len(members) > 1:
             stats["regions_merged"] += 1
+            graph.nodes[node]["merged"] = True
         graph.nodes[node]["center"] = center.astype(np.int32)
         for exit_ in kept:
             _rejoin(graph, node, exit_.far_node, exit_.path)
@@ -584,6 +586,8 @@ def scaled_graph_from(prep: ScaledInput, spur_reach: float | str = DEFAULTS["spu
                          or counts["spurs"] or counts["internal_dropped"])
         if not graph_changed:
             break
+    for node in graph.nodes:
+        graph.nodes[node].setdefault("merged", False)
     mark_border(graph, prep.edt_xy)
     return graph, totals
 

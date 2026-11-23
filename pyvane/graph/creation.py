@@ -668,7 +668,10 @@ def create_graph(
     reaches an XY face get ``border=True`` and are moved to the face, and edges get
     ``border_fraction``, the fraction of their path where the mask reaches an XY face
     (``pyvane.graph.border``). Whether a border leaf is a vessel leaving the image or an
-    artifact on a vessel that touches the face cannot be told from the image.
+    artifact on a vessel that touches the face cannot be told from the image. Nodes formed by
+    merging junctions (``junction_reach``) get ``merged=True``, the others ``merged=False``:
+    a merged node may be one junction split by the thinning, a crossing or contact of two
+    vessels, or two close real junctions, which cannot be told apart.
     ``graph.graph["method"]`` records the method and ``graph.graph["params"]`` the
     knob values used (with "auto" resolved).
 

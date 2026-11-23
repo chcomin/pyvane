@@ -357,7 +357,8 @@ def collapse_internal_bridges(
 
     When two high-degree nodes are connected by an edge whose length is less than
     ``collapse_length_ratio_threshold`` times the sum of their radii, the edge is
-    collapsed and the two nodes are merged into one. Iterates until stable.
+    collapsed and the two nodes are merged into one, which gets ``merged=True``. Iterates
+    until stable.
 
     A bridge u-v is only collapsed when u and v are joined by exactly one edge and v has no
     self-loop. These conditions are checked on the current graph right before each
@@ -410,6 +411,7 @@ def collapse_internal_bridges(
             new_center = np.round((c_u + c_v) / 2.0).astype(np.int32)
 
             graph.nodes[u]["center"] = new_center
+            graph.nodes[u]["merged"] = True
 
             # Re-join the self-loops of u to the new center, at both ends of the path.
             self_loops = list(graph[u][u].items()) if graph.has_edge(u, u) else []
@@ -513,7 +515,10 @@ def refine_graph(
       (``guided.place_leaf_tips``). Higher: fewer spurs, more short real branches lost.
     - ``junction_reach`` (split junctions, ``collapse_internal_bridges``): two junctions
       joined by an edge shorter than this many times the sum of their radii are merged.
-      Higher: fewer junctions split in two, more close real junctions merged.
+      Higher: fewer junctions split in two, more close real junctions merged. A merged node
+      gets ``merged=True`` (other nodes ``merged=False``): it may be one junction split by
+      the thinning, a crossing or contact of two vessels, or two close real junctions, which
+      the merge does not tell apart.
     - ``tunnel_width`` (tunnels, ``merge_tunnels``): edges between the same nodes (or the two
       halves of a self-loop) that stay within this many local label widths of each other run
       around a hole in the label and are merged into one. Higher: fewer label holes, more
@@ -624,5 +629,7 @@ def refine_graph(
 
     if guide is not None:
         place_leaf_tips(graph, radius_map, guide)
+    for node in graph.nodes:
+        graph.nodes[node].setdefault("merged", False)
     mark_border(graph, radius_map)
     return graph, edt_bg, global_trash_paths
