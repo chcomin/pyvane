@@ -49,8 +49,9 @@ def crossing_tube(inside, outward, angle_to_normal, length, radius):
 # 0°, 30°, 60° and 80° from the face normal (the last one grazes the face).
 #
 # **What to look for**
-# - Every face tip is moved to the face and flagged `border=True`, whatever the angle (the
-#   flag only needs the mask to reach the face); the inner tips are not flagged.
+# - Every face tip is moved to the face and flagged `border=True`: the flag needs the mask
+#   to reach the face and the end not to point away from it (at most 90° from the normal), so
+#   the grazing vessel is flagged too; the inner tips are not flagged.
 # - `border_fraction` is the fraction of the path within the tolerance of a face whose
 #   straight segment to it stays in the mask: here only the stretch next to the face.
 # - The edge lengths include the segment added to reach the face.
@@ -75,10 +76,10 @@ report.viewer(faces_sample, "3D elongated")
 # the face, it only touches it.
 #
 # **What to look for**
-# - The two end tips touch the face, so they are flagged `border=True` and moved to the face
-#   (y = 0), although the vessel is not cut there: the ambiguity of the border flag. Whether
-#   a tip is flagged depends on where the thinning ends it under the rounded end of the label
-#   (the segment from the tip to the face must stay in the mask).
+# - The two end tips touch the face but point along it, so they should not be flagged. An end
+#   at about 90° from the face normal is at the limit of the flag's direction test: a tip
+#   whose skeleton end bends slightly toward the face is still flagged and moved to the face
+#   (y = 0), although the vessel is not cut there.
 # - `border_fraction` of the edges along the face is close to 1.
 # - Elongated: the z-spurs grown by the bumps on a vessel touching the face point along z, so
 #   they are not exempt and are still removed at the default.
@@ -88,7 +89,7 @@ along = Scene((17, 80, 128)).tube((MID, 2, 16), (MID, 2, 112), 3)
 along.tubes.append(side_branch((MID, 2, 64), (0, 1, 0), 50, 3, 2))
 along_sample = Sample(
     "along_face", along, "vessel touching the y = 0 face",
-    expected={"all": {"branch_points": 1, "leaves": 3, "border_leaves": 2}})
+    expected={"all": {"branch_points": 1, "leaves": 3, "border_leaves": 0}})
 along_results = report.sweep(along_sample, "spur_reach", SPUR_VALUES, annotate_border=True,
                              annotate_leaves=True)
 

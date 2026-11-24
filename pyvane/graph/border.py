@@ -12,8 +12,10 @@ that touches the face cannot be told from the image. This module
   ``END_RADII`` tip radii make an angle of at most ``BORDER_ANGLE`` degrees with the outward
   normal of the face. Spurs that the skeleton grows along z inside axially blurred vessels
   point along z, not to an XY face;
-- marks the graph (``mark_border``): leaf tips whose mask reaches an XY face get
-  ``border=True`` and are moved to the face, their path extended by the straight segment; every
+- marks the graph (``mark_border``): the tips of the leaf branches whose mask reaches an XY
+  face and whose end does not point away from it (at most ``MARK_ANGLE`` degrees from the
+  outward normal) get ``border=True`` and are moved to the face, their path extended by the
+  straight segment; every
   edge gets ``border_fraction``, the fraction of its path voxels whose mask reaches an XY face
   (edges that graze or run along the border have uncertain position and radius there).
 
@@ -35,6 +37,10 @@ from pyvane.graph.util import bresenham_3d, compute_arc_length
 # stacks with ground truth: 75 degrees kept too many spurs, 45 degrees fewer real cut vessels)
 BORDER_ANGLE = 60.0
 END_RADII = 3.0
+# The border flag (mark_border) only needs the end not to point away from the face: with
+# BORDER_ANGLE, half of the vessels cut by the face were not flagged on synthetic stacks
+# (oblique vessels, ends bent by the thinning) for no gain in precision
+MARK_ANGLE = 90.0
 # A tip reaches an XY face if it is within (TIP_TOLERANCE_RADII x its vessel radius + 1) voxels
 # of it: the thinning stops the skeleton about one radius before the face, up to two in labels
 # that are taller than wide (2 found slightly more vessels cut by the face than 1 on the
@@ -142,18 +148,27 @@ def _extend_to_face(graph: nx.MultiGraph, tip, radius_map: np.ndarray) -> None:
 def mark_border(graph: nx.MultiGraph, radius_map: np.ndarray) -> None:
     """Marks the vessels cut by the XY faces (in place).
 
-    Every node gets ``border``: True for the leaf tips whose mask reaches an XY face
-    (``touches_xy_border``), which are moved to the face, their path extended by the straight
-    segment (the thinning stops the skeleton up to one radius before the face). Every edge gets
-    ``border_fraction``: the fraction of its path voxels whose mask reaches an XY face.
+    Every node gets ``border``: True for the tips of the leaf branches whose mask reaches an XY
+    face (``touches_xy_border``) and whose end does not point away from it
+    (``points_to_border`` with ``MARK_ANGLE``), which are moved to the face, their path
+    extended by the straight segment (the thinning stops the skeleton up to one radius before
+    the face). A leaf pointing away from the face cannot be a vessel leaving the image there.
+    The test is looser than the one that exempts leaves from pruning (``is_border_leaf``).
+    Every edge gets ``border_fraction``: the fraction of its path voxels whose mask reaches an
+    XY face.
 
     Args:
         graph: The graph to modify in-place.
         radius_map: Vessel radius map of the binary image the graph was made from.
     """
     for node in graph.nodes:
-        is_border = (graph.degree(node) == 1 and not graph.has_edge(node, node)
-                     and touches_xy_border(radius_map, graph.nodes[node]["center"]))
+        is_border = False
+        if graph.degree(node) == 1 and not graph.has_edge(node, node):
+            ((u, v, data),) = graph.edges(node, data=True)
+            parent = v if u == node else u
+            is_border = (touches_xy_border(radius_map, graph.nodes[node]["center"])
+                         and points_to_border(graph, node, parent, data, radius_map,
+                                              max_angle=MARK_ANGLE))
         graph.nodes[node]["border"] = bool(is_border)
         if is_border:
             _extend_to_face(graph, node, radius_map)

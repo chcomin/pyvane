@@ -530,11 +530,11 @@ def refine_graph(
     Vessels cut by the XY faces of the image (``pyvane.graph.border``): the thinning stops the
     skeleton up to one radius before the face, so a cut vessel can look like a short leaf.
     Leaf branches whose mask reaches an XY face and whose end points to it are not removed by
-    the leaf rule, since they may be vessels leaving the image. At the end, every leaf tip
-    whose mask reaches an XY face gets ``border=True`` (other nodes ``border=False``) and is
-    moved to the face, its path extended by the straight segment; every edge gets
-    ``border_fraction``, the fraction of its path where the mask reaches an XY face. The z
-    faces are not treated this way.
+    the leaf rule, since they may be vessels leaving the image. At the end, the tips of the
+    leaves whose mask reaches an XY face and whose end does not point away from it get
+    ``border=True`` (other nodes ``border=False``) and are moved to the face, their paths
+    extended by the straight segment; every edge gets ``border_fraction``, the fraction of its
+    path where the mask reaches an XY face. The z faces are not treated this way.
 
     The defaults were chosen on synthetic stacks with ground truth (widefield 10x and 20x,
     confocal 10x; exact masks and labels made like the real ones): the heuristics that did not

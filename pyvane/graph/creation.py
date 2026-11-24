@@ -665,7 +665,7 @@ def create_graph(
 
     In both cases, nodes get ``radius`` and edges ``trim_amount`` and ``outer_length``
     attributes. Vessels cut by the XY faces of the image are marked: leaf tips whose mask
-    reaches an XY face get ``border=True`` and are moved to the face, and edges get
+    reaches an XY face and whose branch end does not point away from it get ``border=True`` and are moved to the face, and edges get
     ``border_fraction``, the fraction of their path where the mask reaches an XY face
     (``pyvane.graph.border``). Whether a border leaf is a vessel leaving the image or an
     artifact on a vessel that touches the face cannot be told from the image. Nodes formed by

@@ -1,10 +1,13 @@
 """Vessels cut by the XY faces of the image (pyvane.graph.border)."""
 
+import networkx as nx
 import numpy as np
 import pytest
 from conftest import draw_tubes as draw
 
+from pyvane.graph.border import mark_border
 from pyvane.graph.creation import create_graph
+from pyvane.graph.util import calculate_edge_lengths
 from pyvane.skeletonization import skeletonize
 
 
@@ -74,6 +77,21 @@ def test_border_fraction_of_a_vessel_along_the_border_and_of_an_inner_vessel():
     graph = _graph(img)
     fractions = sorted(d["border_fraction"] for *_, d in graph.edges(data=True))
     assert fractions[0] == 0.0 and fractions[1] > 0.9
+
+
+def test_a_leaf_pointing_away_from_the_face_is_not_marked():
+    # an isolated edge from y = 3 to y = 6 in a label touching the y = 0 face: the end at y = 3
+    # points to the face and is moved to it; the end at y = 6 points away and is not
+    radius_map = np.zeros((40, 40))
+    radius_map[0:12, 10:30] = 3.0
+    graph = nx.MultiGraph()
+    graph.add_node(0, center=np.array([3, 20]))
+    graph.add_node(1, center=np.array([6, 20]))
+    graph.add_edge(0, 1, path=np.array([[4, 20], [5, 20]]))
+    calculate_edge_lengths(graph)
+    mark_border(graph, radius_map)
+    assert graph.nodes[0]["border"] and graph.nodes[0]["center"][0] == 0
+    assert not graph.nodes[1]["border"] and graph.nodes[1]["center"][0] == 6
 
 
 def test_the_scaled_method_marks_border_leaves():
