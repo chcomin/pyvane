@@ -346,6 +346,14 @@ def _off_axis_tail(points: np.ndarray, radius_map: np.ndarray, radius: float) ->
     return n_off
 
 
+def _leaf_points(graph: nx.MultiGraph, parent, tip, data: dict) -> np.ndarray:
+    """Points of a leaf branch from the parent center to the tip center, without repeated
+    consecutive points (after a junction merge, a path may start with its node's center)."""
+    points = _points_from(graph, parent, tip, data)
+    keep = np.r_[True, np.any(np.diff(points, axis=0) != 0, axis=1)]
+    return points[keep]
+
+
 def place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: ProjectionGuide,
                     match_distance: float = 3.0, direction_length: float = 3.0) -> None:
     """Places the tips of the leaf branches of a 3D graph where the vessel ends (in place).
@@ -378,7 +386,7 @@ def place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Project
     for tip in [node for node in graph.nodes if graph.degree(node) == 1]:
         ((u, v, key, data),) = graph.edges(tip, keys=True, data=True)
         parent = v if u == tip else u
-        points = _points_from(graph, parent, tip, data)
+        points = _leaf_points(graph, parent, tip, data)
         radius = _leaf_radius(points, radius_map)
         n_cut = _off_axis_tail(points, radius_map, radius)
         leaves.append((tip, parent, key, points[:len(points) - n_cut], radius, n_cut))
@@ -406,8 +414,10 @@ def place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Project
         if n_cut == 0 and i not in targets:
             continue
         # from the current path: when both ends of an edge are leaves, the other end may have
-        # changed already, and the two cuts must leave at least the two end points
-        current = _points_from(graph, parent, tip, graph[tip][parent][key])
+        # changed already, and the two cuts must leave at least two distinct points
+        current = _leaf_points(graph, parent, tip, graph[tip][parent][key])
+        if len(current) < 2:
+            continue   # tip on the parent center: nothing to cut
         points = current[:len(current) - min(n_cut, len(current) - 2)]
         if i in targets:
             end = points[-1].round().astype(np.int32)

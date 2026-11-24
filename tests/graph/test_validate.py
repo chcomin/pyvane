@@ -8,7 +8,7 @@ from PIL import Image
 
 from pyvane.graph.creation import graph_from_skeleton, remove_clusters
 from pyvane.graph.refinement import refine_graph
-from pyvane.graph.validate import check_graph
+from pyvane.graph.validate import check_graph, find_repeated_voxels
 from pyvane.skeletonization import skeletonize
 
 STEPS = ["degree_two", "false_anastomoses", "leaves", "collapse", "tunnels"]
@@ -79,3 +79,16 @@ def test_check_graph_finds_violations():
     r.add_edge(0, 0, path=ring, length=0.0)
     r[0][0][0]["length"] = compute_arc_length(ring, 0, 0, r)
     assert check_graph(r) == []
+
+
+def test_find_repeated_voxels():
+    g = nx.MultiGraph()
+    for n, c in enumerate([(1, 1, 1), (1, 1, 5), (1, 5, 5), (1, 5, 5), (5, 5, 5)]):
+        g.add_node(n, center=np.array(c))
+    g.add_edge(0, 1, path=np.array([[1, 1, 2], [1, 1, 3], [1, 1, 4]]))              # valid
+    g.add_edge(1, 2, path=np.array([[1, 2, 5], [1, 3, 5], [1, 2, 5], [1, 3, 5], [1, 4, 5]]))
+    g.add_edge(2, 3, path=np.zeros((0, 3), int))                                     # same center
+    g.add_edge(4, 3, path=np.array([[5, 5, 5], [4, 5, 5], [3, 5, 5], [2, 5, 5]]))    # has 4's center
+    g.add_edge(0, 0, path=np.array([[0, 1, 1], [0, 0, 1], [1, 0, 1]]))               # ring: valid
+    assert sorted(edge for edge, _ in find_repeated_voxels(g)) == [(1, 2, 0), (2, 3, 0),
+                                                                    (3, 4, 0)]

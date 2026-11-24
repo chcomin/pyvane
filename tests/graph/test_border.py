@@ -8,6 +8,7 @@ from conftest import draw_tubes as draw
 from pyvane.graph.border import mark_border
 from pyvane.graph.creation import create_graph
 from pyvane.graph.util import calculate_edge_lengths
+from pyvane.graph.validate import find_repeated_voxels
 from pyvane.skeletonization import skeletonize
 
 
@@ -92,6 +93,7 @@ def test_a_leaf_pointing_away_from_the_face_is_not_marked():
     mark_border(graph, radius_map)
     assert graph.nodes[0]["border"] and graph.nodes[0]["center"][0] == 0
     assert not graph.nodes[1]["border"] and graph.nodes[1]["center"][0] == 6
+    assert not find_repeated_voxels(graph)
 
 
 def test_the_scaled_method_marks_border_leaves():

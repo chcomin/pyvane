@@ -6,6 +6,33 @@ import numpy as np
 from pyvane.graph.util import find_inconsistent_edges
 
 
+def find_repeated_voxels(graph: nx.MultiGraph) -> list[tuple[tuple, str]]:
+    """Lists the edges along which a voxel appears twice, from one node center, along the
+    path, to the other center (the two ends of a self-loop are its single center).
+
+    A skeleton voxel belongs to one place of one edge: a repeated voxel is a path that steps
+    back (A, B, A), a path that contains a node center, or an edge between two nodes with the
+    same center (length 0). Gaps (non-adjacent consecutive voxels) are checked by
+    ``find_inconsistent_edges``.
+
+    Args:
+        graph: Graph with node ``center`` and edge ``path`` attributes.
+
+    Returns:
+        A list of ((u, v, key), message), with u <= v.
+    """
+    problems = []
+    for u, v, key, data in graph.edges(keys=True, data=True):
+        a, b = min(u, v), max(u, v)
+        center_a = np.atleast_2d(graph.nodes[a]["center"])
+        path = np.asarray(data["path"]).reshape(-1, center_a.shape[1])
+        ends = [center_a] if a == b else [center_a, np.atleast_2d(graph.nodes[b]["center"])]
+        voxels = np.vstack([ends[0], path, *ends[1:]])
+        if len(np.unique(voxels, axis=0)) < len(voxels):
+            problems.append(((a, b, key), "path repeats a voxel"))
+    return problems
+
+
 def check_graph(
         graph: nx.MultiGraph,
         bin_img: np.ndarray | None = None,
@@ -15,7 +42,9 @@ def check_graph(
     """Lists the violations of the invariants a refined graph should satisfy.
 
     Checked:
-    - the path and length conventions of every edge (``find_inconsistent_edges``);
+    - the path and length conventions of every edge (``find_inconsistent_edges``), which
+      include that consecutive path voxels are adjacent (no gaps);
+    - no voxel repeated along an edge (``find_repeated_voxels``);
     - edge lengths are finite and positive;
     - no node of degree 0, and no node of degree 2 except the anchor of a pure ring (a node
       whose only edge is one self-loop), unless ``allow_degree_two``;
@@ -32,6 +61,7 @@ def check_graph(
         A list of (node or edge, message). Empty if the graph is valid.
     """
     problems: list[tuple[object, str]] = list(find_inconsistent_edges(graph))
+    problems += find_repeated_voxels(graph)
 
     for u, v, key, data in graph.edges(keys=True, data=True):
         length = data.get("length")

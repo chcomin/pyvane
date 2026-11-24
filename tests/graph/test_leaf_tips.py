@@ -1,9 +1,12 @@
 """Placement of the leaf tips in labels taller than wide (guided.place_leaf_tips)."""
 
+import networkx as nx
 import numpy as np
 import pytest
 
 from pyvane.graph.creation import create_graph
+from pyvane.graph.guided import ProjectionGuide, place_leaf_tips
+from pyvane.graph.util import calculate_edge_lengths
 from pyvane.skeletonization import skeletonize
 
 AXIS_Z, AXIS_Y = 20, 20
@@ -35,3 +38,26 @@ def test_tips_are_on_the_axis_at_the_vessel_ends(bump_gap):
     for tip, label_end in zip(tips, [label_x[0], label_x[-1]], strict=True):
         assert abs(tip[0] - AXIS_Z) <= 4          # not on the end cap or a bump
         assert abs(tip[2] - label_end) <= 4       # at the vessel end in XY
+
+
+def test_cut_leaf_whose_path_starts_at_the_parent_center_keeps_a_length():
+    """A junction merge can leave a leaf whose path starts with the parent center. When the
+    whole leaf is off the axis, the cut must still leave two distinct points."""
+    radius_map = np.zeros((30, 20, 20))
+    radius_map[0:23, 8:13, 2:18] = 2.0            # label z run 0-22: axis at z 11
+    graph = nx.MultiGraph()
+    graph.add_node(0, center=np.array([11, 10, 4]))
+    graph.add_node(1, center=np.array([18, 10, 8]))
+    for n in (2, 3, 4):                           # parent of degree 4
+        graph.add_node(n, center=np.array([11, 10 + n - 3, 3]))
+        graph.add_edge(0, n, path=np.zeros((0, 3), np.int32))
+    path = np.array([[11, 10, 4], [15, 10, 5], [16, 10, 6], [17, 10, 7]], np.int32)
+    graph.add_edge(0, 1, path=path)
+    calculate_edge_lengths(graph)
+    no_tips = ProjectionGuide(np.zeros((0, 2)), np.zeros((0, 2)))
+
+    place_leaf_tips(graph, radius_map, no_tips)
+
+    assert graph[0][1][0]["length"] > 0
+    assert not np.array_equal(graph.nodes[1]["center"], graph.nodes[0]["center"])
+    assert len(graph[0][1][0]["path"]) == 0       # cut back to the first point after the parent
