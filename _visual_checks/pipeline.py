@@ -8,7 +8,7 @@ import numpy as np
 from pyvane.graph.creation import create_graph, graph_from_skeleton, remove_clusters
 from pyvane.graph.refinement import JUNCTION_REACH, SPUR_REACH, TUNNEL_WIDTH, refine_graph
 from pyvane.graph.validate import check_graph
-from pyvane.skeletonization import lee
+from pyvane.skeletonization import skeletonize as pyvane_skeletonize
 
 DEFAULT_KNOBS = {"spur_reach": SPUR_REACH, "junction_reach": JUNCTION_REACH,
                  "tunnel_width": TUNNEL_WIDTH}
@@ -20,7 +20,7 @@ class GraphResult:
 
     Attributes:
         label: The binary label.
-        skeleton: Its skeleton (``lee.skeletonize(method="fixed")``).
+        skeleton: Its skeleton (``pyvane.skeletonization.skeletonize``, method "lee").
         graph: The refined graph.
         removed_paths: The paths removed by the refinement, outside the junction spheres.
         counts: ``graph_counts`` of the graph.
@@ -38,7 +38,7 @@ class GraphResult:
 
 def skeletonize(label: np.ndarray) -> np.ndarray:
     """Skeleton of a label with the corrected thinning (no lost even-width ends)."""
-    return lee.skeletonize(label.astype(np.uint8), method="fixed").astype(bool)
+    return pyvane_skeletonize(label, method="lee")
 
 
 def graph_counts(graph: nx.MultiGraph) -> dict:

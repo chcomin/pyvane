@@ -8,11 +8,11 @@ from conftest import draw_tubes as draw
 from pyvane.graph.creation import graph_from_skeleton, remove_clusters
 from pyvane.graph.refinement import refine_graph, to_simple_graph
 from pyvane.graph.validate import check_graph
-from pyvane.skeletonization import lee
+from pyvane.skeletonization import skeletonize
 
 
 def _refine(img, **knobs):
-    skeleton = lee.skeletonize(img, method="fixed")
+    skeleton = skeletonize(img)
     condensed = remove_clusters(graph_from_skeleton(skeleton))
     graph, _, _ = refine_graph(condensed, img, **knobs)
     return graph

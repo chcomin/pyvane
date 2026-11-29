@@ -71,7 +71,7 @@ from pyvane.graph.label_geometry import (  # noqa: F401  (also part of this modu
     paths_close,
 )
 from pyvane.graph.util import compute_arc_length
-from pyvane.skeletonization import lee
+from pyvane.skeletonization import skeletonize
 
 DEFAULTS = {"spur_reach": "auto", "junction_reach": 2.0, "tunnel_width": 2.0,
             "crossing_angle": 150.0}
@@ -114,14 +114,15 @@ class ScaledInput:
 
 
 def prepare_scaled(bin_img: np.ndarray, skel_img: np.ndarray | None = None,
-                   skeleton_method: str = "fixed", elongation: float | None = None,
+                   skeleton_method: str = "lee", elongation: float | None = None,
                    keep_rings: bool = True) -> ScaledInput:
     """Skeleton, graph, distance maps and label elongation of a binary image.
 
     Args:
         bin_img: 3D binary image (z, y, x), isotropic voxels.
-        skel_img: Skeleton of ``bin_img``; computed with ``lee.skeletonize`` if None.
-        skeleton_method: ``lee.skeletonize`` method, when ``skel_img`` is None.
+        skel_img: Skeleton of ``bin_img``; computed with ``skeletonize`` if None.
+        skeleton_method: ``pyvane.skeletonization.skeletonize`` method, when ``skel_img`` is
+            None.
         elongation: Label elongation; measured if None.
         keep_rings: Whether pure rings (isolated loops) are kept.
 
@@ -132,7 +133,7 @@ def prepare_scaled(bin_img: np.ndarray, skel_img: np.ndarray | None = None,
     if bin_img.ndim != 3:
         raise ValueError("The scaled method needs a 3D image (z, y, x).")
     if skel_img is None:
-        skel_img = lee.skeletonize(bin_img, method=skeleton_method)
+        skel_img = skeletonize(bin_img, method=skeleton_method)
     edt = ndi.distance_transform_edt(bin_img)
     edt_xy = inplane_edt(bin_img)
     graph = remove_clusters(graph_from_skeleton(skel_img, keep_rings=keep_rings),

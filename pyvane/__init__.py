@@ -1,7 +1,8 @@
 from pyvane import graph
 from pyvane.metrics import metrics
 from pyvane.segmentation import local_threshold
-from pyvane.skeletonization import lee, palagyi_kuba
+from pyvane import skeletonization
+from pyvane.skeletonization import skeletonize
 from pyvane.util import file_util, image, img_io, misc
 
 __all__ = [
@@ -9,9 +10,9 @@ __all__ = [
     "graph",
     "image",
     "img_io",
-    "lee",
     "local_threshold",
     "metrics",
     "misc",
-    "palagyi_kuba",
+    "skeletonization",
+    "skeletonize",
 ]

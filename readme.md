@@ -27,7 +27,7 @@ Folder [segmentation](pyvane/segmentation) contains the segmentation routines, a
 
 ### Medial Lines
 
-Folder [skeletonization](pyvane/skeletonization) contains a skeletonization function implemented in C and interfaced using ctypes for calculating the medial lines of the blood vessels. This function was compiled for Linux.
+Folder [skeletonization](pyvane/skeletonization) computes the medial lines of the blood vessels. `skeletonize(image, method=...)` calls one of four methods, all in Python (numba): `"lee"` (default; Lee's directional thinning with the end points preserved, with an `elongation` option for labels taller than wide), `"skimage"` (scikit-image's implementation of Lee's method, which erodes branch ends of even width), `"multiscale"` (the salient skeleton: a branch is kept when it protrudes beyond its parent's scaled ball) and `"palagyi_kuba"` (Palágyi and Kuba's 6-subiteration parallel thinning, formerly pyvane's C library). Each method also has its own entry point, e.g. `skeletonize_lee`.
 
 <img src="assets/skeleton.png" width="600" />
 

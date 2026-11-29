@@ -101,10 +101,10 @@ def projection_guide(bin_img: np.ndarray, prune_ratio_2d: float = 1.0,
     # Imported here because pyvane.graph.creation imports pyvane.graph.refinement
     from pyvane.graph.creation import graph_from_skeleton, remove_clusters
     from pyvane.graph.refinement import refine_graph
-    from pyvane.skeletonization import lee
+    from pyvane.skeletonization import skeletonize
 
     projection = np.asarray(bin_img, bool).any(axis=0)
-    skeleton_2d = lee.skeletonize(projection.astype(np.uint8))
+    skeleton_2d = skeletonize(projection, method="skimage")
     edt_2d = distance_transform_edt(projection)
     condensed_2d = remove_clusters(graph_from_skeleton(skeleton_2d))
     graph_2d, _, _ = refine_graph(condensed_2d, projection, edt_bg=edt_2d,

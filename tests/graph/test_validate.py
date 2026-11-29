@@ -9,14 +9,14 @@ from PIL import Image
 from pyvane.graph.creation import graph_from_skeleton, remove_clusters
 from pyvane.graph.refinement import refine_graph
 from pyvane.graph.validate import check_graph
-from pyvane.skeletonization import lee
+from pyvane.skeletonization import skeletonize
 
 STEPS = ["degree_two", "false_anastomoses", "leaves", "collapse", "tunnels"]
 
 
 def _condensed():
     bin_img = np.array(Image.open(Path(__file__).parent / "12749_segmented.png")) > 0
-    skel = lee.skeletonize(bin_img)
+    skel = skeletonize(bin_img, method="skimage")
     return bin_img, remove_clusters(graph_from_skeleton(skel))
 
 

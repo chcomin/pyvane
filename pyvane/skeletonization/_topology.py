@@ -1,0 +1,98 @@
+"""3x3x3 neighbourhood tables and topological tests shared by the thinning methods.
+
+A point of a binary image is simple (26-connectivity for the object, 6-connectivity for the
+background) when its 26-neighbourhood contains exactly one 26-connected component of object
+points and its 18-neighbourhood exactly one 6-connected component of background points that
+are 6-adjacent to it (topological numbers T26 = T6 = 1, Bertrand & Malandain 1994). Deleting
+simple points one at a time preserves the topology. An end point has exactly one object
+neighbour.
+
+Neighbourhoods are flat arrays of 27 values, index 9 * (dz + 1) + 3 * (dy + 1) + (dx + 1); the
+center is 13.
+"""
+
+import numpy as np
+from numba import njit
+
+# ----- neighborhood tables (index = 9 * (dz + 1) + 3 * (dy + 1) + (dx + 1), center = 13) -----
+_OFFSETS = np.array([(dz, dy, dx) for dz in (-1, 0, 1) for dy in (-1, 0, 1) for dx in (-1, 0, 1)],
+                    np.int64)
+
+
+def _adjacency(kind: int) -> tuple[np.ndarray, np.ndarray]:
+    """CSR adjacency between the 26 neighbors (center excluded). kind 26 or 6."""
+    ptr = [0]
+    idx = []
+    for i in range(27):
+        if i != 13:
+            for j in range(27):
+                if j == 13 or j == i:
+                    continue
+                d = np.abs(_OFFSETS[i] - _OFFSETS[j])
+                if (kind == 26 and d.max() <= 1) or (kind == 6 and d.sum() == 1):
+                    idx.append(j)
+        ptr.append(len(idx))
+    return np.array(ptr, np.int64), np.array(idx, np.int64)
+
+
+_ADJ26_PTR, _ADJ26 = _adjacency(26)
+_ADJ6_PTR, _ADJ6 = _adjacency(6)
+_IN_N18 = np.array([i != 13 and np.abs(_OFFSETS[i]).sum() <= 2 for i in range(27)])
+_IS_N6 = np.array([np.abs(_OFFSETS[i]).sum() == 1 for i in range(27)])
+
+
+@njit(cache=True, inline="always")
+def _neighborhood(img, z, y, x, nb):
+    i = 0
+    for dz in range(-1, 2):
+        for dy in range(-1, 2):
+            for dx in range(-1, 2):
+                nb[i] = img[z + dz, y + dy, x + dx]
+                i += 1
+
+
+@njit(cache=True)
+def _count_components(nb, value, allowed, ptr, adj, seeds_only, is_seed):
+    """Number of components of neighbors with nb == value (restricted to ``allowed``), using the
+    given adjacency. If seeds_only, only components containing a seed point are counted."""
+    label = np.zeros(27, np.int64)
+    stack = np.empty(27, np.int64)
+    n_comp = 0
+    for start in range(27):
+        if start == 13 or not allowed[start] or nb[start] != value or label[start]:
+            continue
+        n_comp += 1
+        has_seed = is_seed[start]
+        label[start] = n_comp
+        top = 0
+        stack[top] = start
+        top += 1
+        while top:
+            top -= 1
+            i = stack[top]
+            for k in range(ptr[i], ptr[i + 1]):
+                j = adj[k]
+                if allowed[j] and nb[j] == value and not label[j]:
+                    label[j] = n_comp
+                    has_seed = has_seed or is_seed[j]
+                    stack[top] = j
+                    top += 1
+        if seeds_only and not has_seed:
+            n_comp -= 1
+    return n_comp
+
+
+@njit(cache=True)
+def _is_simple(nb, all_true, in_n18, is_n6, p26, a26, p6, a6):
+    if _count_components(nb, 1, all_true, p26, a26, False, all_true) != 1:
+        return False
+    return _count_components(nb, 0, in_n18, p6, a6, True, is_n6) == 1
+
+
+@njit(cache=True, inline="always")
+def _is_endpoint(nb):
+    s = 0
+    for i in range(27):
+        if i != 13 and nb[i]:
+            s += 1
+    return s == 1

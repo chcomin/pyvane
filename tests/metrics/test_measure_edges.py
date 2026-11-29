@@ -7,7 +7,7 @@ from conftest import draw_tubes as draw
 
 from pyvane.graph.creation import create_graph
 from pyvane.metrics import metrics, smoothed
-from pyvane.skeletonization import lee
+from pyvane.skeletonization import skeletonize
 
 SHARED_ATTRIBUTES = {"mean_radius", "min_radius", "max_radius", "radii", "points",
                      "measured_length", "tortuosity"}
@@ -15,7 +15,7 @@ T_SEGMENTS = [((8, 20, 5), (8, 20, 75)), ((8, 20, 40), (8, 55, 40))]
 
 
 def graph_of(img, method="refine"):
-    return create_graph(lee.skeletonize(img, method="fixed"), img, method=method)
+    return create_graph(skeletonize(img), img, method=method)
 
 
 def test_smooth_path_keeps_ends_and_straight_lines():

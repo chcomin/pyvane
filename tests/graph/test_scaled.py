@@ -6,7 +6,7 @@ from conftest import draw_tubes as draw
 
 from pyvane.graph import scaled
 from pyvane.graph.validate import check_graph
-from pyvane.skeletonization import lee
+from pyvane.skeletonization import skeletonize
 
 
 def counts(g):
@@ -112,7 +112,7 @@ def test_removed_paths_are_recorded():
 
 def test_given_skeleton_is_used_and_2d_is_refused():
     img = draw((17, 40, 80), T_SEGMENTS, 3)
-    skel = lee.skeletonize(img, method="fixed")
+    skel = skeletonize(img)
     given = scaled.prepare_scaled(img, skel_img=skel).graph
     computed = scaled.prepare_scaled(img).graph
     assert given.number_of_edges() == computed.number_of_edges()

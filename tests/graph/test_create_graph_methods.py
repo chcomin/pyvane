@@ -6,7 +6,7 @@ from conftest import draw_tubes as draw
 
 from pyvane.graph.creation import create_graph, create_graph_with_mapping
 from pyvane.graph.scaled import create_scaled_graph
-from pyvane.skeletonization import lee
+from pyvane.skeletonization import skeletonize
 
 T_SEGMENTS = [((8, 20, 5), (8, 20, 75)), ((8, 20, 40), (8, 55, 40))]
 
@@ -14,7 +14,7 @@ T_SEGMENTS = [((8, 20, 5), (8, 20, 75)), ((8, 20, 40), (8, 55, 40))]
 @pytest.fixture
 def t_junction():
     img = np.repeat(draw((17, 60, 80), T_SEGMENTS, 3), 3, axis=0)    # 3x taller label
-    return lee.skeletonize(img, method="fixed"), img
+    return skeletonize(img), img
 
 
 def test_refine_is_the_default(t_junction):

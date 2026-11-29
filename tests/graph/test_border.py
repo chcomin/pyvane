@@ -5,11 +5,11 @@ import pytest
 from conftest import draw_tubes as draw
 
 from pyvane.graph.creation import create_graph
-from pyvane.skeletonization import lee
+from pyvane.skeletonization import skeletonize
 
 
 def _graph(img, method="refine"):
-    return create_graph(lee.skeletonize(img, method="fixed"), img, method=method)
+    return create_graph(skeletonize(img), img, method=method)
 
 
 def _leaves(graph):

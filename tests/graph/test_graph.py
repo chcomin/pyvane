@@ -12,7 +12,7 @@ from pyvane.graph.creation import (
 )
 from pyvane.graph.refinement import refine_graph, to_simple_graph
 from pyvane.metrics import metrics
-from pyvane.skeletonization import lee
+from pyvane.skeletonization import skeletonize
 
 
 def check_graph_artifacts(graph, return_ids=True):
@@ -47,7 +47,7 @@ def check_graph_artifacts(graph, return_ids=True):
 def test_graph():
 
     bin_img = np.array(Image.open(Path(__file__).parent / "12749_segmented.png"))
-    skel_img = lee.skeletonize(bin_img)
+    skel_img = skeletonize(bin_img, method="skimage")
 
     init_graph = graph_from_skeleton(skel_img, keep_rings = False)
     cond_graph = remove_clusters(init_graph)

@@ -106,7 +106,7 @@ def label_elongation_no_skeleton(bin_img: np.ndarray, edt_xy: np.ndarray | None 
     keeps their weight small in labels where most vessels run in-plane.
 
     About 1 for round cross-sections, 4-5 for confocal labels and 2.5-3.5 for 10x widefield
-    labels. Use it for ``thinning.skeletonize(elongation=...)``.
+    labels. Use it for ``skeletonize(method="lee", elongation=...)``.
 
     Args:
         bin_img: 3D binary image (z, y, x).

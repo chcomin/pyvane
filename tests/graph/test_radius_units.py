@@ -9,7 +9,7 @@ from conftest import draw_tubes
 from pyvane.graph.creation import graph_from_skeleton, remove_clusters
 from pyvane.graph.label_geometry import vessel_radius, vessel_radius_map
 from pyvane.graph.refinement import refine_graph
-from pyvane.skeletonization import lee
+from pyvane.skeletonization import skeletonize
 
 
 def _scaled(points, scale):
@@ -59,7 +59,7 @@ def _counts(graph):
 
 
 def _refine(img, **knobs):
-    skeleton = lee.skeletonize(img, method="fixed")
+    skeleton = skeletonize(img)
     graph, _, _ = refine_graph(remove_clusters(graph_from_skeleton(skeleton)), img, **knobs)
     return _counts(graph)
 

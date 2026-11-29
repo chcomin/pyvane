@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from pyvane.graph.creation import create_graph
-from pyvane.skeletonization import lee
+from pyvane.skeletonization import skeletonize
 
 AXIS_Z, AXIS_Y = 20, 20
 
@@ -27,7 +27,7 @@ def _tall_tube(bump_gap):
 @pytest.mark.parametrize("bump_gap", [None, 2, 6])
 def test_tips_are_on_the_axis_at_the_vessel_ends(bump_gap):
     img = _tall_tube(bump_gap)
-    graph = create_graph(lee.skeletonize(img, method="fixed"), img)
+    graph = create_graph(skeletonize(img), img)
     tips = sorted((graph.nodes[n]["center"] for n in graph.nodes if graph.degree(n) == 1),
                   key=lambda center: center[2])
     assert len(tips) == 2

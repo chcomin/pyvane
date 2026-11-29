@@ -4,7 +4,7 @@ import pytest
 from conftest import draw_tubes as draw
 
 from pyvane.graph.creation import create_graph
-from pyvane.skeletonization import lee
+from pyvane.skeletonization import skeletonize
 
 
 def _oblique_crossing():
@@ -20,7 +20,7 @@ def _junctions(graph):
 @pytest.mark.parametrize("method", ["refine", "scaled"])
 def test_merged_crossing_is_marked(method):
     img = _oblique_crossing()
-    graph = create_graph(lee.skeletonize(img, method="fixed"), img, method=method)
+    graph = create_graph(skeletonize(img), img, method=method)
     (junction,) = _junctions(graph)
     assert graph.nodes[junction]["merged"] is True
     assert all(graph.nodes[n]["merged"] is False for n in graph.nodes if n != junction)
@@ -28,6 +28,6 @@ def test_merged_crossing_is_marked(method):
 
 def test_no_merge_marks_nothing():
     img = _oblique_crossing()
-    graph = create_graph(lee.skeletonize(img, method="fixed"), img, junction_reach=0)
+    graph = create_graph(skeletonize(img), img, junction_reach=0)
     assert len(_junctions(graph)) == 2
     assert not any(merged for _, merged in graph.nodes(data="merged"))
