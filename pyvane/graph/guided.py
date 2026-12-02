@@ -2,10 +2,10 @@
 
 A leaf branch is removed when it reaches less than ``spur_reach`` parent radii out of its
 parent vessel in the image plane (in 3D, in XY). The reach is measured from the centerline of
-the parent vessel, not from the junction node: the node is the centroid of the junction's
-skeleton voxels, pulled off the vessel axis into the branch. For the same reason the parent
-radius is the mean radius along that centerline, not the radius at the node, which depends on
-where the node falls. This is the knob of the leaves: higher values remove more spurs and more
+the parent vessel, not from the junction node: the node is the junction voxel nearest the
+mean of the junction's skeleton voxels, pulled off the vessel axis into the branch. For the
+same reason the parent radius is the mean radius along that centerline, not the radius at the
+node, which depends on where the node falls. This is the knob of the leaves: higher values remove more spurs and more
 short real branches.
 
 In 3D, with a low axial resolution (widefield or confocal 10x), vessels in the label are

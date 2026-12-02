@@ -13,9 +13,10 @@ from pyvane.graph.refinement import (
     remove_degree_two_nodes,
 )
 from pyvane.graph.util import (
-    bresenham_3d,
     calculate_edge_lengths,
     get_euclidean_trim_indices,
+    line_between,
+    shortest_voxel_path,
 )
 from pyvane.util.misc import scalar
 
@@ -328,16 +329,42 @@ def graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mul
 
     return graph
 
+def _cluster_center(pixels: np.ndarray) -> np.ndarray:
+    """The pixel of a node cluster nearest the mean of its pixels (a pixel of the skeleton)."""
+    offsets = pixels - pixels.mean(axis=0)
+    return pixels[np.argmin((offsets ** 2).sum(axis=1))].astype(np.int32)
+
+
+def _path_in_cluster(pixels: np.ndarray, center: np.ndarray, path_end: np.ndarray,
+                     avoid: frozenset = frozenset()) -> np.ndarray:
+    """Pixels from the center of a node cluster (excluded) to the cluster pixel next to
+    ``path_end`` (included), along the shortest path through the cluster, avoiding the pixels
+    in ``avoid`` if possible. Empty if the center is next to ``path_end``. If no cluster pixel
+    is next to ``path_end`` (a graph not made by ``graph_from_skeleton``), the straight line."""
+    cluster = set(map(tuple, pixels.tolist()))
+    end = tuple(int(c) for c in path_end)
+
+    def next_to_end(pixel):
+        return max(abs(a - b) for a, b in zip(pixel, end)) == 1
+
+    for allowed in (cluster - avoid, cluster):
+        path = shortest_voxel_path(center, next_to_end, allowed.__contains__)
+        if path is not None:
+            return path[1:]
+    return line_between(center, path_end)
+
+
 def remove_clusters(
         full_graph: nx.MultiGraph, 
         remove_degree_two: bool = True, 
         keep_rings: bool = True
         ) -> nx.MultiGraph:
-    """Collapses multi-pixel node clusters to single centroid nodes.
+    """Collapses multi-pixel node clusters to single center nodes.
 
-    For each node the centroid of all constituent pixels becomes the representative
-    coordinate. Bresenham segments bridge the gap between centroids and adjacent path
-    endpoints. Optionally merges any resulting degree-2 nodes.
+    The center of a node is the pixel of its cluster nearest the mean of the cluster pixels,
+    and each edge is joined to it by the shortest path through the cluster pixels (the two
+    ends of a self-loop by different pixels where the cluster allows). The graph then lies on
+    the skeleton. Optionally merges any resulting degree-2 nodes.
 
     Args:
         full_graph: The raw graph produced by ``graph_from_skeleton``.
@@ -350,70 +377,22 @@ def remove_clusters(
         attribute on every edge.
     """
     graph = full_graph.copy()
-    is_2d = graph.graph.get("is_2d", False)
-    
-    # Calculate and set the centroid for each node
+
     for node, data in graph.nodes(data=True):
-        pixels = data["pixels"]
-        # np.mean correctly handles (N, 2) or (N, 3) arrays natively
-        centroid = np.round(np.mean(pixels, axis=0)).astype(np.int32)
-        graph.nodes[node]["center"] = centroid
-        
-    # Bridge the gaps for all edges
+        graph.nodes[node]["center"] = _cluster_center(np.asarray(data["pixels"]))
+
     for u, v, key, data in graph.edges(keys=True, data=True):
-        path = data["path"]
-        center_u = graph.nodes[u]["center"]
-        center_v = graph.nodes[v]["center"]
-        
-        # Prepare 3D coordinates for the Numba kernel
-        if is_2d:
-            c_u_3d = np.array([0, center_u[0], center_u[1]], dtype=np.int32)
-            c_v_3d = np.array([0, center_v[0], center_v[1]], dtype=np.int32)
-        else:
-            c_u_3d = center_u.astype(np.int32)
-            c_v_3d = center_v.astype(np.int32)
-            
-        # Handle the edge case of an empty path
+        path = np.asarray(data["path"], np.int32)
+        center_u, center_v = graph.nodes[u]["center"], graph.nodes[v]["center"]
         if len(path) == 0:
-            full_bridge = bresenham_3d(c_u_3d, c_v_3d)
-            if is_2d:
-                full_bridge = full_bridge[:, 1:] # Strip Z-axis
-            graph[u][v][key]["path"] = full_bridge[1:-1] # Exclude the centroids
+            # not made by graph_from_skeleton (two clusters are never adjacent there)
+            graph[u][v][key]["path"] = line_between(center_u, center_v)
             continue
-            
-        # Get path endpoints and pad if 2D
-        if is_2d:
-            p_start_3d = np.array([0, path[0][0], path[0][1]], dtype=np.int32)
-            p_end_3d = np.array([0, path[-1][0], path[-1][1]], dtype=np.int32)
-        else:
-            p_start_3d = path[0].astype(np.int32)
-            p_end_3d = path[-1].astype(np.int32)
-            
-        # Generate the discrete connecting bridges
-        bridge_u = bresenham_3d(c_u_3d, p_start_3d)
-        bridge_v = bresenham_3d(p_end_3d, c_v_3d)
-        
-        # Slice back to 2D if necessary
-        if is_2d:
-            bridge_u = bridge_u[:, 1:]
-            bridge_v = bridge_v[:, 1:]
-            
-        # Drop the overlapping coordinate to avoid repeating the endpoint
-        segment_u = bridge_u[1:-1]
-        segment_v = bridge_v[1:-1]
-        
-        # Concatenate into the new, continuous path
-        arrays_to_stack = []
-        if len(segment_u) > 0: 
-            arrays_to_stack.append(segment_u)
-        arrays_to_stack.append(path)
-        if len(segment_v) > 0: 
-            arrays_to_stack.append(segment_v)
-        
-        new_path = np.vstack(arrays_to_stack)
-        
-        # Update the edge data
-        graph[u][v][key]["path"] = new_path
+        path = path.reshape(-1, len(center_u))
+        start = _path_in_cluster(graph.nodes[u]["pixels"], center_u, path[0])
+        used = frozenset(map(tuple, start.tolist())) if u == v else frozenset()
+        end = _path_in_cluster(graph.nodes[v]["pixels"], center_v, path[-1], avoid=used)
+        graph[u][v][key]["path"] = np.vstack([start, path, end[::-1]]).astype(np.int32)
 
     calculate_edge_lengths(graph)
 
@@ -425,7 +404,7 @@ def remove_clusters(
 def assign_node_radii_and_outer_props(graph: nx.MultiGraph, edt_bg: np.ndarray) -> None:
     """Calculates and stores radius and trim information for all nodes and edges.
 
-    For each node, the Euclidean distance transform value at the node's centroid is
+    For each node, the Euclidean distance transform value at the node's center is
     stored as ``radius``. For each edge, the indices at which the path exits the
     bounding junction spheres are stored as ``trim_amount``, along with the
     exposed ``outer_length``.
@@ -610,7 +589,7 @@ def create_graph(
     2. A well-known problem with skeletonization is that it produces islands of connected pixels. 
     This is particularly problematic at junctions, but even L corners end up being represented
     as a node since the pixels have three neighbors. To address this, a cluster removal step
-    is performed to collapse these islands to single centroids and to remove the spurious degree-2 
+    is performed to collapse these islands to single nodes (centered on one of their pixels) and to remove the spurious degree-2 
     nodes generated by the previous step. 
     3. The resulting graph is simplified by one decision per structure type: spurious leaf
     branches (spurs), junctions split in two, paths around holes in the label (tunnels) and,

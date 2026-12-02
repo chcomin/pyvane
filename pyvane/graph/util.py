@@ -1,5 +1,10 @@
 """Utility functions for graph processing, including path tracing and arc-length calculations."""
 
+import heapq
+import itertools
+import math
+from typing import Callable
+
 import networkx as nx
 import numpy as np
 from numba import njit
@@ -83,6 +88,84 @@ def bresenham_3d(p1: np.ndarray, p2: np.ndarray) -> np.ndarray:
             z1 += sz
             
     return line
+
+def line_between(start: np.ndarray, end: np.ndarray) -> np.ndarray:
+    """Voxels of the Bresenham line from ``start`` to ``end`` (2D or 3D), both excluded. The
+    result may be empty."""
+    start, end = np.asarray(start, np.int32), np.asarray(end, np.int32)
+    if len(start) == 2:
+        line = bresenham_3d(np.r_[0, start].astype(np.int32), np.r_[0, end].astype(np.int32))
+        return line[1:-1, 1:]
+    return bresenham_3d(start, end)[1:-1]
+
+
+def shortest_voxel_path(
+        start, is_goal: Callable[[tuple], bool], is_allowed: Callable[[tuple], bool],
+        ) -> np.ndarray | None:
+    """Shortest path of adjacent voxels (26-neighbors in 3D, 8 in 2D; each step weighs its
+    length) from ``start`` to the nearest voxel for which ``is_goal`` holds, through voxels
+    for which ``is_allowed`` holds.
+
+    Args:
+        start: Start voxel; it need not be allowed.
+        is_goal: Tells whether a voxel (a tuple) ends the path.
+        is_allowed: Tells whether the path may go through a voxel (a tuple).
+
+    Returns:
+        Array of shape (N, D) from the start to the goal, both included, or None if no goal
+        can be reached.
+    """
+    start = tuple(int(c) for c in start)
+    steps = [(offset, math.sqrt(sum(o * o for o in offset)))
+             for offset in itertools.product((-1, 0, 1), repeat=len(start)) if any(offset)]
+    distance = {start: 0.0}
+    previous = {}
+    queue = [(0.0, start)]
+    while queue:
+        dist, voxel = heapq.heappop(queue)
+        if dist > distance[voxel]:
+            continue
+        if is_goal(voxel):
+            path = [voxel]
+            while path[-1] != start:
+                path.append(previous[path[-1]])
+            return np.array(path[::-1], np.int32)
+        for offset, length in steps:
+            neighbor = tuple(c + o for c, o in zip(voxel, offset))
+            if dist + length < distance.get(neighbor, math.inf) and is_allowed(neighbor):
+                distance[neighbor] = dist + length
+                previous[neighbor] = voxel
+                heapq.heappush(queue, (dist + length, neighbor))
+    return None
+
+
+def mask_voxel_test(mask: np.ndarray, low, high) -> Callable[[tuple], bool]:
+    """Tells whether a voxel lies in the box from ``low`` to ``high`` (both included, clipped
+    to the image) and in the mask."""
+    low = np.maximum(np.asarray(low, int), 0)
+    high = np.minimum(np.asarray(high, int), np.array(mask.shape) - 1)
+
+    def test(voxel: tuple) -> bool:
+        return all(lo <= c <= hi for c, lo, hi in zip(voxel, low, high)) and bool(mask[voxel])
+    return test
+
+
+def loop_erased(points: np.ndarray) -> np.ndarray:
+    """The sequence of voxels without the parts that come back to a voxel: when a voxel
+    appears again, the voxels since its first appearance are dropped. Consecutive voxels stay
+    adjacent if they were."""
+    points = np.asarray(points)
+    kept, position = [], {}
+    for point in map(tuple, points):
+        if point in position:
+            for dropped in kept[position[point] + 1:]:
+                del position[dropped]
+            del kept[position[point] + 1:]
+        else:
+            position[point] = len(kept)
+            kept.append(point)
+    return np.array(kept, np.int32).reshape(-1, points.shape[-1] if points.ndim == 2 else 3)
+
 
 @njit
 def _compute_arc_length_numba(

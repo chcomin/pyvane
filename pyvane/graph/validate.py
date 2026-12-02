@@ -36,7 +36,7 @@ def find_repeated_voxels(graph: nx.MultiGraph) -> list[tuple[tuple, str]]:
 def check_graph(
         graph: nx.MultiGraph,
         bin_img: np.ndarray | None = None,
-        min_inside: float = 0.9,
+        min_inside: float = 1.0,
         allow_degree_two: bool = False,
         ) -> list[tuple[object, str]]:
     """Lists the violations of the invariants a refined graph should satisfy.
@@ -48,8 +48,8 @@ def check_graph(
     - edge lengths are finite and positive;
     - no node of degree 0, and no node of degree 2 except the anchor of a pure ring (a node
       whose only edge is one self-loop), unless ``allow_degree_two``;
-    - if ``bin_img`` is given, at least ``min_inside`` of the voxels of each edge path, and
-      every node center, are foreground.
+    - if ``bin_img`` is given, every node center and at least ``min_inside`` (by default all)
+      of the voxels of each edge path are foreground: the graph lies in the label.
 
     Args:
         graph: Graph with node ``center`` and edge ``path`` and ``length`` attributes.

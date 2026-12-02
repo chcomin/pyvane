@@ -14,10 +14,10 @@ from pyvane.graph.label_geometry import (
     vessel_radius_map,
 )
 from pyvane.graph.util import (
-    bresenham_3d,
     compute_arc_length,
     get_euclidean_trim_indices,
     get_outer_path_radii,
+    loop_erased,
 )
 from pyvane.util.misc import scalar
 
@@ -31,8 +31,8 @@ def remove_degree_two_nodes(graph: nx.MultiGraph, keep_rings: bool = True) -> bo
     """Iteratively removes all degree-2 nodes by merging them into their incident edges.
 
     Each removal concatenates the two incident paths through the degree-2 node's center,
-    respecting path orientation and accumulating arc-length. Repeats until no degree-2
-    nodes remain.
+    respecting path orientation, and drops the parts that come back to a voxel
+    (``loop_erased``). Repeats until no degree-2 nodes remain.
 
     Args:
         graph: The graph to simplify in-place.
@@ -81,15 +81,16 @@ def remove_degree_two_nodes(graph: nx.MultiGraph, keep_rings: bool = True) -> bo
             # Orient path2 so it strictly flows n -> w
             ordered_path2 = path2 if n < w else path2[::-1]
 
-            # Stack into a single continuous path: u -> n -> w
-            arrays_to_stack = []
-            if len(ordered_path1) > 0: 
-                arrays_to_stack.append(ordered_path1)
-            arrays_to_stack.append(center_n)
-            if len(ordered_path2) > 0: 
-                arrays_to_stack.append(ordered_path2)
-            
-            new_path = np.vstack(arrays_to_stack)
+            # Stack into a single continuous path: u -> n -> w, without the parts that come
+            # back to a voxel (the two paths may leave n the same way)
+            n_dims = center_n.shape[1]
+            chain = np.vstack([graph.nodes[u]["center"], ordered_path1.reshape(-1, n_dims),
+                               center_n, ordered_path2.reshape(-1, n_dims),
+                               graph.nodes[w]["center"]])
+            if u == w:
+                new_path = loop_erased(chain[:-1])[1:]
+            else:
+                new_path = loop_erased(chain)[1:-1]
 
             # Rule: Path must flow from min(node_index) to max(node_index)
             if u > w:
@@ -216,53 +217,10 @@ def remove_false_anastomoses(
         
     return False, []
 
-def _bridge_from_center(
-        center: np.ndarray, ordered_path: np.ndarray, is_2d: bool) -> np.ndarray:
-    """Prepends to a path the voxels that join it to a node center.
-
-    The joining voxels are the Bresenham line from ``center`` to ``ordered_path[0]``,
-    excluding both of its endpoints, so that the result still excludes the node center.
-
-    Args:
-        center: Coordinates of the node center, of length 2 or 3.
-        ordered_path: Array of shape (N, D) oriented so that it starts next to the node.
-            Must not be empty.
-        is_2d: Whether the coordinates are 2D.
-
-    Returns:
-        Array of shape (M, D) with M >= N.
-    """
-    if is_2d:
-        c_3d = np.array([0, center[0], center[1]], dtype=np.int32)
-        p_3d = np.array([0, ordered_path[0][0], ordered_path[0][1]], dtype=np.int32)
-    else:
-        c_3d = np.asarray(center, dtype=np.int32)
-        p_3d = np.asarray(ordered_path[0], dtype=np.int32)
-
-    bridge = bresenham_3d(c_3d, p_3d)
-    if is_2d:
-        bridge = bridge[:, 1:]
-
-    segment = bridge[1:-1]
-    if len(segment) == 0:
-        return ordered_path
-    return np.vstack([segment, ordered_path])
-
-def _line_between_centers(
-        center_a: np.ndarray, center_b: np.ndarray, is_2d: bool) -> np.ndarray:
-    """Returns the voxels of the Bresenham line from ``center_a`` to ``center_b``, excluding
-    both centers. The result may be empty."""
-    if is_2d:
-        a_3d = np.array([0, center_a[0], center_a[1]], dtype=np.int32)
-        b_3d = np.array([0, center_b[0], center_b[1]], dtype=np.int32)
-    else:
-        a_3d = np.asarray(center_a, dtype=np.int32)
-        b_3d = np.asarray(center_b, dtype=np.int32)
-
-    line = bresenham_3d(a_3d, b_3d)[1:-1]
-    if is_2d:
-        line = line[:, 1:]
-    return line
+def _halfway_index(chain: np.ndarray) -> int:
+    """Index of the voxel of a chain of adjacent voxels nearest half its length along it."""
+    along = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(chain, axis=0), axis=1))]
+    return int(np.argmin(np.abs(along - along[-1] / 2)))
 
 def _is_collapsible_bridge(graph: nx.MultiGraph, u: int, v: int) -> bool:
     """Checks, on the current graph, whether the edge u-v is a candidate bridge.
@@ -363,8 +321,10 @@ def collapse_internal_bridges(
     A bridge u-v is only collapsed when u and v are joined by exactly one edge and v has no
     self-loop. These conditions are checked on the current graph right before each
     collapse, since earlier collapses in the same pass change the graph. When a bridge is
-    collapsed, u moves to the midpoint of u and v, all edges of u (including its self-loops)
-    are re-joined to the new center, and all edges of v are transferred to u.
+    collapsed, u moves to the voxel halfway along the bridge (from the center of u along the
+    path to the center of v), or stays if it has a self-loop; the edges of u and v are joined
+    to the new center along the bridge, without the parts that come back to a voxel
+    (``loop_erased``), so they stay on the graph's own voxels.
 
     Args:
         graph: The graph to modify in-place.
@@ -381,8 +341,6 @@ def collapse_internal_bridges(
     graph_changed = False
     iteration_changed = True    
 
-    is_2d = graph.graph.get("is_2d", False)
-    
     while iteration_changed:
         iteration_changed = False
 
@@ -405,52 +363,38 @@ def collapse_internal_bridges(
             if bridge_length >= (r_u + r_v) * collapse_length_ratio_threshold:
                 continue
 
-            # Compute new merged center for u
-            c_u = np.array(graph.nodes[u]["center"])
-            c_v = np.array(graph.nodes[v]["center"])
-            new_center = np.round((c_u + c_v) / 2.0).astype(np.int32)
+            # The merged node: halfway along the bridge, or u itself if u has a self-loop (the
+            # loop keeps its node)
+            n_dims = len(graph.nodes[u]["center"])
+            bridge_path = np.asarray(next(iter(graph[u][v].values()))["path"]).reshape(-1, n_dims)
+            chain = np.vstack([graph.nodes[u]["center"],
+                               bridge_path if u < v else bridge_path[::-1],
+                               graph.nodes[v]["center"]])
+            k = 0 if graph.has_edge(u, u) else _halfway_index(chain)
+            new_center = chain[k].astype(np.int32)
+            to_old_center = {u: chain[:k][::-1], v: chain[k + 1:]}
 
             graph.nodes[u]["center"] = new_center
             graph.nodes[u]["merged"] = True
 
-            # Re-join the self-loops of u to the new center, at both ends of the path.
-            self_loops = list(graph[u][u].items()) if graph.has_edge(u, u) else []
-            for loop_key, loop_data in self_loops:
-                path = loop_data["path"]
-                if len(path) > 0:
-                    path = _bridge_from_center(new_center, path, is_2d)
-                    path = _bridge_from_center(new_center, path[::-1], is_2d)[::-1]
-                graph.add_edge(
-                    u,
-                    u,
-                    key=loop_key,
-                    path=path.astype(np.int32),
-                    length=scalar(compute_arc_length(path, u, u, graph)),
-                )
-
-            # Re-join the edges of u and transfer the edges of v to u. The bridge u-v is
-            # dropped together with v. v has no self-loops (checked above).
+            # Re-join the edges of u and transfer the edges of v to u, along the bridge. The
+            # bridge u-v is dropped together with v. v has no self-loops (checked above).
             for ref_node in (u, v):
                 for neighbor in list(graph.neighbors(ref_node)):
                     if neighbor in (u, v):
                         continue
 
                     for edge_key, edge_data in list(graph[ref_node][neighbor].items()):
-                        path = edge_data["path"]
-
-                        if len(path) > 0:
-                            # Orient path so it flows ref_node -> neighbor
-                            ordered_path = path if ref_node < neighbor else path[::-1]
-                            new_path = _bridge_from_center(new_center, ordered_path, is_2d)
-                            # Re-orient to flow min(node) -> max(node)
-                            if u > neighbor:
-                                new_path = new_path[::-1]
-                        else:
-                            # Direct node-to-node edge: join the two centers with a line.
-                            new_path = _line_between_centers(
-                                new_center, graph.nodes[neighbor]["center"], is_2d)
-                            if u > neighbor:
-                                new_path = new_path[::-1]
+                        path = np.asarray(edge_data["path"]).reshape(-1, n_dims)
+                        # Orient path so it flows ref_node -> neighbor
+                        ordered_path = path if ref_node < neighbor else path[::-1]
+                        joined = loop_erased(np.vstack([
+                            new_center, to_old_center[ref_node], ordered_path,
+                            graph.nodes[neighbor]["center"]]))
+                        new_path = joined[1:-1]
+                        # Re-orient to flow min(node) -> max(node)
+                        if u > neighbor:
+                            new_path = new_path[::-1]
 
                         new_length = compute_arc_length(new_path, u, neighbor, graph)
                         # Edges of u keep their key; edges of v get a new one.

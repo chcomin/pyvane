@@ -56,12 +56,7 @@ from scipy.spatial import cKDTree
 
 from pyvane.graph.border import is_border_leaf, mark_border
 from pyvane.graph.creation import graph_from_skeleton, remove_clusters
-from pyvane.graph.refinement import (
-    _bridge_from_center,
-    _extract_trash_path,
-    _line_between_centers,
-    remove_degree_two_nodes,
-)
+from pyvane.graph.refinement import _extract_trash_path, remove_degree_two_nodes
 from pyvane.graph.label_geometry import (  # noqa: F401  (also part of this module's API)
     MAX_RADIUS,
     best_pairing,
@@ -70,7 +65,13 @@ from pyvane.graph.label_geometry import (  # noqa: F401  (also part of this modu
     label_elongation,
     paths_close,
 )
-from pyvane.graph.util import compute_arc_length
+from pyvane.graph.util import (
+    compute_arc_length,
+    line_between,
+    loop_erased,
+    mask_voxel_test,
+    shortest_voxel_path,
+)
 from pyvane.skeletonization import skeletonize
 
 DEFAULTS = {"spur_reach": "auto", "junction_reach": 2.0, "tunnel_width": 2.0,
@@ -255,17 +256,47 @@ def _path_from(graph: nx.MultiGraph, start, end, key) -> np.ndarray:
     return path if start <= end else path[::-1]
 
 
-def _rejoin(graph: nx.MultiGraph, node, other, path_from_node: np.ndarray):
-    """Adds an edge node-other whose path starts next to the center of ``node``."""
+def _lead_in_label(bin_img: np.ndarray, center: np.ndarray, target: np.ndarray,
+                   avoid: frozenset = frozenset()) -> np.ndarray:
+    """Voxels from ``center`` (excluded) to a voxel next to ``target`` (included), along the
+    shortest path through the label near the two (avoiding the voxels in ``avoid`` if
+    possible). Empty if the center is next to the target; the straight line if the label does
+    not join them."""
+    reach = int(np.abs(np.asarray(target) - center).max()) + 2
+    in_label = mask_voxel_test(bin_img, np.minimum(center, target) - reach,
+                               np.maximum(center, target) + reach)
+    goal = tuple(int(c) for c in target)
+
+    def next_to_target(voxel):
+        return max(abs(a - b) for a, b in zip(voxel, goal)) <= 1
+
+    for allowed in (lambda voxel: voxel not in avoid and in_label(voxel), in_label):
+        path = shortest_voxel_path(center, next_to_target, allowed)
+        if path is not None:
+            return path[1:]
+    return line_between(center, target)
+
+
+def _rejoin(graph: nx.MultiGraph, node, other, path_from_node: np.ndarray,
+            bin_img: np.ndarray):
+    """Adds an edge node-other whose path starts at the center of ``node``: the path from the
+    center through the label to the start of ``path_from_node`` (``_lead_in_label``), then
+    ``path_from_node``, without the parts that come back to a voxel. A self-loop is joined to
+    the center at both ends, the second through other voxels where the label allows."""
     center = np.asarray(graph.nodes[node]["center"], np.int32)
-    if len(path_from_node):
-        path = _bridge_from_center(center, path_from_node.astype(np.int32), False)
-        if other == node:
-            # self-loop: the other end also starts at the center
-            path = _bridge_from_center(center, path[::-1], False)[::-1]
+    path_from_node = np.asarray(path_from_node, np.int32).reshape(-1, 3)
+    if other == node:
+        path = path_from_node
+        if len(path):
+            lead = _lead_in_label(bin_img, center, path[0])
+            used = frozenset(map(tuple, np.vstack([lead, path]).tolist()))
+            back = _lead_in_label(bin_img, center, path[-1], avoid=used)
+            path = np.vstack([lead, path, back[::-1]])
     else:
         other_center = np.asarray(graph.nodes[other]["center"], np.int32)
-        path = _line_between_centers(center, other_center, False)
+        target = path_from_node[0] if len(path_from_node) else other_center
+        lead = _lead_in_label(bin_img, center, target)
+        path = loop_erased(np.vstack([center, lead, path_from_node, other_center]))[1:-1]
     if node > other:
         path = path[::-1]
     path = np.asarray(path, np.int32).reshape(-1, 3)
@@ -521,9 +552,9 @@ def merge_junction_regions(graph: nx.MultiGraph, prep: ScaledInput,
             graph.nodes[node]["merged"] = True
         graph.nodes[node]["center"] = center.astype(np.int32)
         for exit_ in kept:
-            _rejoin(graph, node, exit_.far_node, exit_.path)
+            _rejoin(graph, node, exit_.far_node, exit_.path, prep.bin_img)
         for _, _, _, path in loops:
-            _rejoin(graph, node, node, path)
+            _rejoin(graph, node, node, path, prep.bin_img)
 
         if n_components == 4 and graph.degree(node) == 4:
             directions = np.array([(e.exit_point - center) / semi_axes for e in kept
