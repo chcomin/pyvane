@@ -55,6 +55,32 @@ def test_real_loop_is_kept_and_merged_only_with_a_wide_tunnel_width():
     assert _counts(_refine(img, tunnel_width=6.0))["multi_pairs"] == 0
 
 
+def test_self_loop_around_a_hole_becomes_a_leaf_to_its_far_point():
+    # a T whose branch ends just past a hole: its skeleton is a self-loop around the hole
+    img = draw((17, 60, 80), [((8, 20, 5), (8, 20, 75)), ((8, 20, 40), (8, 50, 40))], 4)
+    img[:, 40:45, 39:42] = False
+    condensed = remove_clusters(graph_from_skeleton(skeletonize(img)))
+    assert any(u == v for u, v in condensed.edges())
+    graph = _refine(img)
+    assert _counts(graph) == {"branch_points": 1, "leaves": 3, "multi_pairs": 0}
+    assert not any(u == v for u, v in graph.edges())
+    branch_tip = max((graph.nodes[n]["center"] for n in graph if graph.degree(n) == 1),
+                     key=lambda c: c[1])
+    assert branch_tip[1] >= 45                  # past the hole, not cut at it
+    assert check_graph(graph, img) == []
+
+
+def test_a_component_made_of_one_tight_self_loop_is_kept():
+    # a small closed ring of tubes: one node with a self-loop whose halves are close
+    corners = [(8, 12, 12), (8, 12, 26), (8, 26, 26), (8, 26, 12)]
+    img = draw((17, 40, 40), list(zip(corners, corners[1:] + corners[:1])), 3)
+    condensed = remove_clusters(graph_from_skeleton(skeletonize(img)))
+    assert [u == v for u, v in condensed.edges()] == [True]
+    graph = _refine(img)
+    assert graph.number_of_edges() == 1 and _counts(graph)["leaves"] == 2
+    assert check_graph(graph, img) == []
+
+
 def _tall_t_with_bumps(scale=1):
     """A T junction 4x taller than wide (axially blurred), with bumps on its top and bottom
     surfaces that make the skeleton grow spurs along z. All sizes are multiplied by

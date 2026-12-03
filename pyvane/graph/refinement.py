@@ -254,8 +254,11 @@ def merge_tunnels(
     - for each pair of nodes joined by several edges, the most central edge (largest mean
       distance to the background) is kept, and every other edge whose path stays within
       ``tunnel_width`` label widths of it is removed;
-    - a self-loop whose two halves stay within ``tunnel_width`` label widths of each other is
-      removed.
+    - a self-loop is split at its far point (the path voxel farthest from its node); when the
+      two halves stay within ``tunnel_width`` label widths of each other, the loop is one
+      vessel that goes around a hole and ends there: the most central half is kept as a leaf
+      edge to a new node at the far point, and the other half is removed. Whether that leaf
+      is a vessel or a spur is left to the leaf rule (``prune_leaves``) in the next round.
 
     Real loops (two vessels joining the same junctions, rings) stay apart by more than a
     vessel width and are kept. The label width is 2 x the vessel radius + 1 voxel
@@ -271,8 +274,9 @@ def merge_tunnels(
         tunnel_width: Largest distance between the two paths, in local label widths.
 
     Returns:
-        A tuple (changed, trash_paths) where ``changed`` is True if any edge was removed and
-        ``trash_paths`` lists the removed paths outside the junction spheres.
+        A tuple (changed, trash_paths) where ``changed`` is True if any edge was removed or
+        turned into a leaf and ``trash_paths`` lists the removed paths outside the junction
+        spheres.
     """
     if tunnel_width <= 0:
         return False, []
@@ -290,12 +294,17 @@ def merge_tunnels(
             path = np.asarray(graph[u][v][key]["path"]).reshape(-1, n_dims)
             if paths_close(main_path, path, radius_map, elongation, tunnel_width):
                 to_remove.append((u, v, key))
+    loops_to_open = []
     for node in [n for n in graph.nodes if graph.has_edge(n, n)]:
+        center = np.asarray(graph.nodes[node]["center"])
         for key, data in graph[node][node].items():
             path = np.asarray(data["path"]).reshape(-1, n_dims)
-            half = len(path) // 2
-            if paths_close(path[:half], path[half:], radius_map, elongation, tunnel_width):
+            if len(path) < 2:                   # not a loop around a hole: removed
                 to_remove.append((node, node, key))
+                continue
+            far = _far_point_index(path, center)
+            if paths_close(path[:far + 1], path[far:], radius_map, elongation, tunnel_width):
+                loops_to_open.append((node, key, far))
     trash_paths = []
     for u, v, key in to_remove:
         if graph.has_edge(u, v, key):
@@ -303,8 +312,47 @@ def merge_tunnels(
             if len(trash_path) > 0:
                 trash_paths.append(trash_path)
             graph.remove_edge(u, v, key)
+    for node, key, far in loops_to_open:
+        trash_path = _open_self_loop(graph, node, key, far, edt_bg)
+        if len(trash_path) > 0:
+            trash_paths.append(trash_path)
     graph.remove_nodes_from([n for n in list(graph.nodes) if graph.degree(n) == 0])
-    return bool(to_remove), trash_paths
+    return bool(to_remove or loops_to_open), trash_paths
+
+
+def _far_point_index(path: np.ndarray, center: np.ndarray) -> int:
+    """Index of the path voxel farthest from ``center``: where a self-loop around a hole turns
+    back to its node."""
+    return int(np.argmax(((path - center) ** 2).sum(axis=1)))
+
+
+def _open_self_loop(graph: nx.MultiGraph, node: int, key: int, far: int,
+                    edt_bg: np.ndarray) -> np.ndarray:
+    """Replaces a self-loop of ``node`` by a leaf edge to a new node at the loop's far point
+    (path index ``far``), along the more central of the loop's two halves (in place).
+
+    The new node gets the next free index, its ``center`` at the far point and ``pixels`` that
+    voxel alone (a one-voxel cluster). The returned trash path is the removed half without its
+    part inside the node's junction sphere.
+    """
+    path = np.asarray(graph[node][node][key]["path"])
+    first, second = path[:far], path[far + 1:][::-1]        # both from the node to the far point
+    if _path_centrality(first, edt_bg) >= _path_centrality(second, edt_bg):
+        kept, removed = first, second
+    else:
+        kept, removed = second, first
+    center = np.asarray(graph.nodes[node]["center"], np.int32)
+    far_point = path[far].astype(np.int32)
+    graph.remove_edge(node, node, key)
+    leaf = scalar(max(graph.nodes) + 1)                     # larger than node: kept flows node -> leaf
+    graph.add_node(leaf, center=far_point, pixels=far_point[None])
+    graph.add_edge(node, leaf, path=kept.astype(np.int32),
+                   length=scalar(compute_arc_length(kept, node, leaf, graph)))
+    if len(removed) == 0:
+        return np.array([])
+    trim_node, _ = get_euclidean_trim_indices(removed, center, far_point,
+                                              float(edt_bg[tuple(center)]), 0.0)
+    return removed[trim_node:].copy()
 
 def collapse_internal_bridges(
         graph: nx.MultiGraph, 
