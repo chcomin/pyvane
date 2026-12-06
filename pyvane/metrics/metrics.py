@@ -222,9 +222,6 @@ def total_length(graph, pix_size, img_roi=None, geometry: str | None = None):
 def num_branch_points(graph, img_roi=None):
     """Counts the number of branching points (nodes with degree >= 3) in the graph.
 
-    Nodes flagged as probable crossings of two vessels (node attribute ``crossing``, set by
-    the "scaled" graph creation) are not branching points.
-
     Args:
         graph: The input graph. Nodes must have a ``center`` attribute.
         img_roi: Optional binary mask. Only nodes whose centre lies inside the mask
@@ -235,8 +232,7 @@ def num_branch_points(graph, img_roi=None):
     """
 
     degrees = dict(graph.degree())
-    degree_three_nodes = [(node, degree) for node, degree in degrees.items()
-                          if degree >= 3 and not graph.nodes[node].get("crossing", False)]
+    degree_three_nodes = [(node, degree) for node, degree in degrees.items() if degree >= 3]
     if len(degree_three_nodes)==0:
         return 0
 

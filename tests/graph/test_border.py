@@ -12,8 +12,8 @@ from pyvane.graph.validate import find_repeated_voxels
 from pyvane.skeletonization import skeletonize
 
 
-def _graph(img, method="refine"):
-    return create_graph(skeletonize(img), img, method=method)
+def _graph(img):
+    return create_graph(skeletonize(img), img)
 
 
 def _leaves(graph):
@@ -95,10 +95,3 @@ def test_a_leaf_pointing_away_from_the_face_is_not_marked():
     assert not graph.nodes[1]["border"] and graph.nodes[1]["center"][0] == 6
     assert not find_repeated_voxels(graph)
 
-
-def test_the_scaled_method_marks_border_leaves():
-    img = np.repeat(draw((17, 40, 80), [((8, 20, -10), (8, 20, 60))], 3), 3, axis=0)
-    graph = _graph(img, method="scaled")
-    border_tips = [n for n in _leaves(graph) if graph.nodes[n]["border"]]
-    assert len(border_tips) == 1 and graph.nodes[border_tips[0]]["center"][-1] == 0
-    assert all("border_fraction" in d for *_, d in graph.edges(data=True))

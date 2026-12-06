@@ -32,7 +32,7 @@ that tip. Only the tips move; the topology does not change.
 
 The guided pruning was developed for confocal stacks of cortical capillaries
 (``context/pyvane_handoff/guided_pruning`` in the analysis that introduced it). Every distance
-is relative to the vessel size, as in ``pyvane.graph.scaled``: the unit of a leaf branch is
+is relative to the vessel size: the unit of a leaf branch is
 the radius of its parent vessel (``label_geometry.vessel_radius_map``, in-plane in 3D), and
 the unit of the projected graph is the radius of the projected label. The default values were
 chosen on synthetic stacks with ground truth (widefield 10x and 20x, confocal 10x; exact masks

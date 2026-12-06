@@ -14,8 +14,8 @@ SHARED_ATTRIBUTES = {"mean_radius", "min_radius", "max_radius", "radii", "points
 T_SEGMENTS = [((8, 20, 5), (8, 20, 75)), ((8, 20, 40), (8, 55, 40))]
 
 
-def graph_of(img, method="refine"):
-    return create_graph(skeletonize(img), img, method=method)
+def graph_of(img):
+    return create_graph(skeletonize(img), img)
 
 
 def test_smooth_path_keeps_ends_and_straight_lines():
@@ -29,11 +29,10 @@ def test_smooth_path_keeps_ends_and_straight_lines():
     np.testing.assert_allclose(smoothed.smooth_path(line, 2.0), line, atol=1e-9)
 
 
-@pytest.mark.parametrize("graph_method", ["refine", "scaled"])
 @pytest.mark.parametrize("method", ["voxel", "smoothed"])
-def test_both_methods_write_the_same_attributes(graph_method, method):
+def test_both_methods_write_the_same_attributes(method):
     img = draw((17, 60, 80), T_SEGMENTS, 3)
-    graph = graph_of(img, graph_method)
+    graph = graph_of(img)
     metrics.measure_edges(graph, img, method=method, pix_size=(2.0, 2.0, 2.0))
     assert graph.graph["geometry"] == method
     for *_, data in graph.edges(data=True):
@@ -47,7 +46,7 @@ def test_both_methods_write_the_same_attributes(graph_method, method):
                                  ((8, 5, 5), (8, 35, 75))])        # diagonal in plane
 def test_smoothed_tube_length_radius_and_tortuosity(seg):
     img = draw((17, 40, 80), [seg], 3)
-    graph = graph_of(img, "scaled")
+    graph = graph_of(img)
     metrics.measure_edges(graph, img, method="smoothed")
     (_, _, data), = list(graph.edges(data=True))
     true_length = np.linalg.norm(np.subtract(seg[1], seg[0]))
@@ -98,9 +97,3 @@ def test_smoothing_lowers_the_scale_tortuosity_of_a_straight_diagonal_tube():
     assert metrics.tortuosity(graph, scale=5, geometry="voxel") == voxel_value
     assert 0 <= metrics.tortuosity(graph, scale=5) < 0.5 * voxel_value
 
-
-def test_flagged_crossings_are_not_branch_points():
-    img = draw((17, 70, 70), [((8, 35, 3), (8, 35, 67)), ((8, 3, 35), (8, 67, 35))], 3)
-    graph = graph_of(img, "scaled")
-    assert any(data.get("crossing") for _, data in graph.nodes(data=True))
-    assert metrics.num_branch_points(graph) == 0

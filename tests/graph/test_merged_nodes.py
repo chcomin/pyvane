@@ -1,6 +1,5 @@
 """Nodes formed by merging junctions are marked ``merged`` (junction_reach)."""
 
-import pytest
 from conftest import draw_tubes as draw
 
 from pyvane.graph.creation import create_graph
@@ -17,10 +16,9 @@ def _junctions(graph):
     return [n for n in graph.nodes if graph.degree(n) >= 3]
 
 
-@pytest.mark.parametrize("method", ["refine", "scaled"])
-def test_merged_crossing_is_marked(method):
+def test_merged_crossing_is_marked():
     img = _oblique_crossing()
-    graph = create_graph(skeletonize(img), img, method=method)
+    graph = create_graph(skeletonize(img), img)
     (junction,) = _junctions(graph)
     assert graph.nodes[junction]["merged"] is True
     assert all(graph.nodes[n]["merged"] is False for n in graph.nodes if n != junction)

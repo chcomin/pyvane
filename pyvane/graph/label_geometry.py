@@ -1,7 +1,7 @@
 """Geometry of binary vessel labels used by several graph methods.
 
 In-plane distance maps, the elongation of the label along z (axially blurred labels are taller
-than wide), and comparisons of paths and branch directions in units of the local label size.
+than wide), and comparisons of paths in units of the local label size.
 """
 
 import numpy as np
@@ -160,15 +160,3 @@ def paths_close(path_a: np.ndarray, path_b: np.ndarray, edt_xy: np.ndarray,
             return False
     return True
 
-
-def best_pairing(directions: np.ndarray):
-    """Pairing of 4 unit vectors into 2 pairs that maximizes the smaller angle (degrees)
-    between the vectors of a pair. Returns (smaller angle, pairs)."""
-    pairings = (((0, 1), (2, 3)), ((0, 2), (1, 3)), ((0, 3), (1, 2)))
-    best_angle, best_pairs = -1.0, pairings[0]
-    for pairs in pairings:
-        angles = [np.degrees(np.arccos(np.clip(directions[i] @ directions[j], -1, 1)))
-                  for i, j in pairs]
-        if min(angles) > best_angle:
-            best_angle, best_pairs = min(angles), pairs
-    return best_angle, best_pairs
