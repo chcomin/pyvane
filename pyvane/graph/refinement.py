@@ -169,6 +169,11 @@ def remove_false_anastomoses(
     (outside the two junctions) is below ``length_ratio_threshold`` times the smaller
     junction radius. Long capillary connections are preserved.
 
+    Edges that share both nodes with another edge (the two paths around a hole in the label,
+    or a real loop) are left to ``merge_tunnels``: both can look thin and short, and removing
+    both would cut the vessel. The candidates are removed one at a time, each only while its
+    two nodes are still junctions.
+
     Args:
         graph: The graph to modify in-place.
         edt_bg: Euclidean distance transform of the background (for the removed paths).
@@ -192,7 +197,9 @@ def remove_false_anastomoses(
     for u, v, key, data in list(graph.edges(keys=True, data=True)):
         if u == v:
             continue  # Ignore self-loops
-            
+        if graph.number_of_edges(u, v) > 1:
+            continue  # Paths around a hole, or a loop: decided by merge_tunnels
+
         if graph.degree(u) > 2 and graph.degree(v) > 2:
             r_u = vessel_radius(radius_map, graph.nodes[u]["center"])
             r_v = vessel_radius(radius_map, graph.nodes[v]["center"])
@@ -206,16 +213,15 @@ def remove_false_anastomoses(
             if is_thin and is_short:
                 edges_to_delete.append((u, v, key))
                 
-    if edges_to_delete:
-        for u, v, key in edges_to_delete:
-            if graph.has_edge(u, v, key):
-                trash_path = _extract_trash_path(graph, u, v, key, edt_bg)
-                if len(trash_path) > 0:
-                    trash_paths.append(trash_path)
-                graph.remove_edge(u, v, key)
-        return True, trash_paths
-        
-    return False, []
+    changed = False
+    for u, v, key in edges_to_delete:
+        if graph.has_edge(u, v, key) and graph.degree(u) > 2 and graph.degree(v) > 2:
+            trash_path = _extract_trash_path(graph, u, v, key, edt_bg)
+            if len(trash_path) > 0:
+                trash_paths.append(trash_path)
+            graph.remove_edge(u, v, key)
+            changed = True
+    return changed, trash_paths
 
 def _halfway_index(chain: np.ndarray) -> int:
     """Index of the voxel of a chain of adjacent voxels nearest half its length along it."""
