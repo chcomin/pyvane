@@ -472,9 +472,17 @@ b. **The axial sigma for the sharpening** (3D). Decided: an auxiliary function c
 
 c. **Resampling.** Decided: not inside the segmentation. The label is an artifact that is kept
    and reused, so the image is interpolated along Z to the XY spacing first, with no loss of
-   information, by a separate function (`pv.resample`, section 5.1). To check in migration
-   step 2: the interpolation order, against the real labels' recipe (the contrast was
-   interpolated in Z there).
+   information, by a separate function (`pv.resample`, section 5.1). Checked (vasynth E046):
+   - the noise level of the resampled contrast is 0.97-1.00 times the original slices', so
+     the calibrated k values carry over;
+   - against the evaluated orders, the graphs are as good, with 15-18 fewer spurs per window
+     on 10x dense and 20x, and other classes within about 2;
+   - linear interpolation (the confocal recipe's).
+
+   c2 (open): pyvane's measures and gap bridging work in um. The benchmark's labels use the
+   physical Z spacing: the stage step times 1.4, the mounting medium's refractive-index scale.
+   Should `read_czi` apply such a scale (a parameter, e.g. `axial_scale=1.4`), or leave the
+   stage step and document it?
 
 d. **Which steps are public.** Decided: all steps in the table, with `MergeDegreeTwo`,
    `PlaceLeafTips` and `MarkBorder` documented as housekeeping, not heuristics.
