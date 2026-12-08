@@ -570,3 +570,30 @@ def construct_attribute_volume(
     attribute_volume = lookup[labeled_volume]
 
     return attribute_volume
+
+def oriented_points(graph: nx.MultiGraph, u, v, k, start) -> np.ndarray:
+    """The voxels of edge (u, v, k) from node ``start`` to the other node, both centers included
+    (2D or 3D)."""
+    data = graph.edges[u, v, k]
+    other = v if start == u else u
+    a = np.asarray(graph.nodes[start]["center"], float)
+    b = np.asarray(graph.nodes[other]["center"], float)
+    path = np.asarray(data.get("path", np.zeros((0, len(a)))), float).reshape(-1, len(a))
+    if len(path) and np.linalg.norm(path[0] - a) > np.linalg.norm(path[-1] - a):
+        path = path[::-1]
+    return np.vstack([a, path, b])
+
+
+def add_path_edge(graph: nx.MultiGraph, u, v, points_from_u: np.ndarray, **attrs) -> None:
+    """Adds edge (u, v) whose path (the voxels between the two centers) is given from u, with
+    pyvane's conventions: the path is stored from the node of smaller id to the larger one, and
+    ``length`` is the arc length of the centers joined by the path. Every step that adds edges
+    must follow them: other functions (e.g. the degree-2 merge) rely on the path's direction."""
+    ndim = len(graph.nodes[u]["center"])
+    path = np.asarray(points_from_u).reshape(-1, ndim).astype(int)
+    chain = np.vstack([np.asarray(graph.nodes[u]["center"], float), path,
+                       np.asarray(graph.nodes[v]["center"], float)])
+    attrs["length"] = float(np.linalg.norm(np.diff(chain, axis=0), axis=1).sum())
+    if v < u:
+        path = path[::-1]
+    graph.add_edge(u, v, path=path, **attrs)

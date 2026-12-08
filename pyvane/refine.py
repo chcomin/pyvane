@@ -51,7 +51,7 @@ from pyvane.volume import as_volume
 __all__ = [
     "Decision", "Context", "Step", "Refiner", "RefineResult", "default", "from_knobs",
     "MergeDegreeTwo", "RemoveContacts", "PruneSpurs", "CollapseJunctions", "MergeTunnels",
-    "PlaceLeafTips", "MarkBorder",
+    "PlaceLeafTips", "MarkBorder", "SplitCrossings", "BridgeGaps",
 ]
 
 
@@ -309,6 +309,56 @@ class MarkBorder:
         return []
 
 
+@dataclass(frozen=True)
+class SplitCrossings:
+    """2D only. Splits the places where two vessels at different depths cross in the image: a
+    node with four arms (or a few close junctions) whose arms pair into two nearly straight
+    lines (each pair's bend at most ``bend`` degrees) of similar widths becomes two edges that
+    pass through each other with no node, marked ``crossing=True``
+    (``graph.crossings.split_crossings``, vasynth E042). For branch-point counts on clean
+    images: on noisy labels it splits wrongly more often. Higher ``bend``: more crossings split,
+    more real junctions split."""
+
+    bend: float = 45.0
+    name: str = field(default="SplitCrossings", init=False)
+    ndims: tuple = field(default=(2,), init=False)
+
+    def prepare(self, graph, ctx):
+        pass
+
+    def __call__(self, graph, ctx):
+        from pyvane.graph.crossings import split_crossings
+        found = split_crossings(graph, ctx.edt_bg, self.bend)
+        return [Decision(self.name, "split_crossing", f["nodes"], np.atleast_2d(f["center"]),
+                         value=max(f["bends"]), threshold=self.bend) for f in found]
+
+
+@dataclass(frozen=True)
+class BridgeGaps:
+    """Joins two leaf tips that face each other across a gap of at most ``max_gap`` tip radii,
+    each pointing at the other within 45 degrees (``graph.gaps.bridge_gaps``, vasynth E045).
+    The same rule in 2D and 3D, in um. The degree-2 nodes it leaves are merged. Higher
+    ``max_gap``: more breaks closed, more false joins."""
+
+    max_gap: float = 6.0
+    name: str = field(default="BridgeGaps", init=False)
+    ndims: tuple = field(default=(2, 3), init=False)
+
+    def prepare(self, graph, ctx):
+        pass
+
+    def __call__(self, graph, ctx):
+        from pyvane.graph.gaps import bridge_gaps
+        from pyvane.graph.util import calculate_edge_lengths
+        edt_um = distance_transform_edt(ctx.label, sampling=ctx.spacing)
+        bridges = bridge_gaps(graph, edt_um, ctx.spacing, self.max_gap)
+        if bridges:
+            remove_degree_two_nodes(graph, keep_rings=ctx.keep_rings)
+            calculate_edge_lengths(graph)
+        return [Decision(self.name, "join_tips", b["nodes"], b["voxels"], value=b["gap"], threshold=self.max_gap)
+                for b in bridges]
+
+
 def _guide(ctx: Context, reach: float):
     """The projection guide of the label pruned with ``reach`` (3D), built once per reach."""
     from pyvane.graph.guided import projection_guide
@@ -452,13 +502,14 @@ def default(ndim: int) -> Refiner:
 
     - 3D: ``MergeDegreeTwo``, ``RemoveContacts``, ``PruneSpurs(reach=2.0)``,
       ``CollapseJunctions(reach=1.5)``, ``MergeTunnels(width=3.0)``; then ``PlaceLeafTips``,
-      ``MarkBorder``;
-    - 2D: the same with ``PruneSpurs(reach=2.5)``; then ``MarkBorder``.
+      ``MarkBorder``, ``BridgeGaps(max_gap=6)``;
+    - 2D: the same with ``PruneSpurs(reach=2.5)``; then ``MarkBorder``. ``SplitCrossings`` and
+      ``BridgeGaps`` are options: ``default(2).append(SplitCrossings(), BridgeGaps())``.
     """
     if ndim == 3:
         return Refiner(steps=(MergeDegreeTwo(), RemoveContacts(), PruneSpurs(reach=2.0),
                               CollapseJunctions(reach=1.5), MergeTunnels(width=3.0)),
-                       then=(PlaceLeafTips(), MarkBorder()))
+                       then=(PlaceLeafTips(), MarkBorder(), BridgeGaps(max_gap=6.0)))
     if ndim == 2:
         return Refiner(steps=(MergeDegreeTwo(), RemoveContacts(), PruneSpurs(reach=2.5),
                               CollapseJunctions(reach=1.5), MergeTunnels(width=3.0)),

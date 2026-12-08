@@ -1,0 +1,108 @@
+"""Gap bridging: joining two leaf tips that face each other across a gap in the label, in 2D or
+3D (docs/interface_design.md, section 5.4; evaluated in vasynth, logs E034, E042, E045).
+
+A vessel broken by the segmentation ends in two leaf tips that point at each other. A **bridge**
+joins them by a straight edge when:
+- the gap between the tips is at most ``max_gap`` tip radii (the larger of the two);
+- each tip points at the other within ``ANGLE`` degrees, the tip's direction taken over
+  ``SPAN`` tip radii of its edge.
+
+The tip radius is the median distance to the background along the tip's edge. Positions,
+directions and radii are in um (the grid spacing), so the rule means the same on an anisotropic
+3D grid as on a 2D image. Border tips (``border=True``) are not bridged. Bridges are taken in
+order of their gap times (1 + the larger angle in radians), each tip once. A bridge whose voxels
+cross another edge passes under it with no node (``crossing=True``). Every bridge gets
+``bridge=True``.
+"""
+
+from __future__ import annotations
+
+import networkx as nx
+import numpy as np
+from scipy.spatial import cKDTree
+
+from pyvane.graph.util import add_path_edge, oriented_points
+
+ANGLE = 45.0        # degrees
+SPAN = 2.0          # tip radii
+
+
+def straight_voxels(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """The voxels on the segment from a to b (rounded, evenly spaced), without a and b."""
+    n = int(np.ceil(np.abs(b - a).max()))
+    t = np.linspace(0, 1, n + 1)[1:-1, None]
+    return np.round(a + t * (b - a)).astype(int)
+
+
+def _angle(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.degrees(np.arccos(np.clip(a @ b, -1.0, 1.0))))
+
+
+def leaf_tips(graph: nx.MultiGraph, edt_um: np.ndarray, spacing: np.ndarray) -> list[tuple]:
+    """Per leaf tip: (node, position in voxels, position in um, unit direction in um pointing
+    out of the tip, radius in um)."""
+    shape = np.array(edt_um.shape) - 1
+    tips = []
+    for n in graph.nodes:
+        if graph.degree(n) != 1 or graph.nodes[n].get("border"):
+            continue
+        u, v, k = next(iter(graph.edges(n, keys=True)))
+        if u == v:
+            continue
+        points = oriented_points(graph, u, v, k, n)
+        index = tuple(np.clip(np.round(points).astype(int), 0, shape).T)
+        radius = max(float(np.median(edt_um[index])), float(spacing.min()))
+        um = points * spacing
+        d = np.linalg.norm(um - um[0], axis=1)
+        far = np.flatnonzero(d >= SPAN * radius)
+        vec = um[0] - (um[far[0]] if len(far) else um[-1])
+        if np.linalg.norm(vec) < 1e-9:
+            continue
+        tips.append((n, points[0], um[0], vec / np.linalg.norm(vec), radius))
+    return tips
+
+
+def bridge_gaps(graph: nx.MultiGraph, edt_um: np.ndarray, spacing, max_gap: float) -> list[dict]:
+    """Adds the bridges (module docstring) to ``graph`` in place and returns them as
+    [{"nodes": (a, b), "voxels": the bridge's voxels, tips included, "gap": in tip radii,
+    "crossing": bool}].
+
+    Args:
+        graph: The refined graph.
+        edt_um: The distance transform of the label in um (``distance_transform_edt(label,
+            sampling=spacing)``).
+        spacing: The voxel size in um.
+        max_gap: The largest gap bridged, in tip radii.
+    """
+    spacing = np.asarray(spacing, float)
+    tips = leaf_tips(graph, edt_um, spacing)
+    if len(tips) < 2:
+        return []
+    position = np.array([t[2] for t in tips])
+    largest = max(t[4] for t in tips)
+    candidates = []
+    for i, j in cKDTree(position).query_pairs(max_gap * largest):
+        (_, _, pa, da, ra), (_, _, pb, db, rb) = tips[i], tips[j]
+        gap = float(np.linalg.norm(pb - pa))
+        if gap > max_gap * max(ra, rb) or gap < 1e-9:
+            continue
+        g = (pb - pa) / gap
+        worst = max(_angle(da, g), _angle(db, -g))
+        if worst <= ANGLE:
+            candidates.append((gap * (1.0 + np.radians(worst)), i, j, gap / max(ra, rb)))
+    shape = np.array(edt_um.shape) - 1
+    drawn = np.zeros(edt_um.shape, bool)
+    for u, v, k in graph.edges(keys=True):
+        drawn[tuple(np.clip(np.round(oriented_points(graph, u, v, k, u)).astype(int), 0, shape).T)] = True
+    used, bridges = set(), []
+    for _, i, j, gap in sorted(candidates):
+        if i in used or j in used:
+            continue
+        (na, va, _, _, _), (nb, vb, _, _, _) = tips[i], tips[j]
+        a, b = np.round(va).astype(int), np.round(vb).astype(int)
+        body = straight_voxels(a, b)
+        crosses = bool(drawn[tuple(body.T)].any()) if len(body) else False
+        add_path_edge(graph, na, nb, body, crossing=crosses, bridge=True)
+        used |= {i, j}
+        bridges.append({"nodes": (na, nb), "voxels": np.vstack([a, body, b]), "gap": gap, "crossing": crosses})
+    return bridges

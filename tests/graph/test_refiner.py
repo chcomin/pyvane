@@ -83,7 +83,7 @@ def test_a_3d_only_step_raises_on_2d_data():
 def test_defaults_per_dimension():
     spurs = lambda r: next(s for s in r.steps if isinstance(s, ref.PruneSpurs)).reach
     assert spurs(ref.default(3)) == 2.0 and spurs(ref.default(2)) == 2.5
-    assert [s.name for s in ref.default(3).then] == ["PlaceLeafTips", "MarkBorder"]
+    assert [s.name for s in ref.default(3).then] == ["PlaceLeafTips", "MarkBorder", "BridgeGaps"]
     assert [s.name for s in ref.default(2).then] == ["MarkBorder"]
 
 

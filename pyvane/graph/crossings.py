@@ -1,0 +1,171 @@
+"""Crossing detection in 2D images (docs/interface_design.md, section 5.4; evaluated in vasynth,
+log E042).
+
+In a 2D image of a thick section, or a projection of a stack, two vessels at different depths
+that cross look like a junction: one node of degree 4, or close nodes of degree 3. The detector
+finds such places in the graph and splits them: the two vessels become two edges that pass
+through each other with no shared node, marked ``crossing=True``. In a 3D stack vessels at
+different depths do not touch, so the detector is 2D only.
+
+Terms (r: the label's distance transform, the local vessel radius in pixels):
+- **candidate**: nodes of degree >= 3 joined by edges no longer than ``REACH`` times the sum of
+  their radii (grouped transitively); its center is the mean of their centers and its radius R
+  the largest of theirs (at least 1 pixel).
+- **arms**: the edges leaving the candidate. A self-loop at the candidate means it is not a
+  crossing.
+- **arm direction**: from the arm's first point farther than ``SKIP`` * R from the center to its
+  first point farther than (``SKIP`` + ``SPAN``) * R, so the blob where the vessels overlap is
+  skipped (short arms use their last point).
+- **bend** of a pair of arms: 180 degrees minus the angle between their directions (0: one
+  straight line).
+- **crossing**: a candidate with exactly 4 arms whose best pairing (the smallest larger bend)
+  has both bends <= ``bend``, the two arms of each pair of similar width: |r_a - r_b| <=
+  ``WIDTH`` * max(r_a, r_b), with r the median radius along the arm between the two distances
+  above. A candidate with 5 or more arms gives up its straightest pair when its bend is <=
+  ``bend`` / 2 (a vessel passing next to a junction); the other arms meet at a new node.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from itertools import combinations
+
+import networkx as nx
+import numpy as np
+from skimage.draw import line
+
+from pyvane.graph.util import add_path_edge, loop_erased, oriented_points
+
+REACH = 1.0     # sums of the two radii
+SKIP = 1.5      # candidate radii
+SPAN = 2.0      # candidate radii
+WIDTH = 0.4     # share of the larger radius
+
+
+@dataclass
+class Arm:
+    key: tuple                  # (u, v, k) of the edge
+    inner: object               # its node in the candidate
+    outer: object               # its other node
+    points: np.ndarray          # from the candidate's side to the outer node, centers included
+    direction: np.ndarray       # unit vector pointing away from the candidate
+    radius: float
+
+
+def candidates(graph: nx.MultiGraph, edt: np.ndarray) -> list[set]:
+    radius = {n: float(edt[tuple(np.round(graph.nodes[n]["center"]).astype(int))]) for n in graph.nodes}
+    joined = nx.Graph()
+    joined.add_nodes_from(n for n in graph.nodes if graph.degree(n) >= 3)
+    for u, v, k in graph.edges(keys=True):
+        if u != v and graph.degree(u) >= 3 and graph.degree(v) >= 3:
+            length = np.linalg.norm(np.diff(oriented_points(graph, u, v, k, u), axis=0), axis=1).sum()
+            if length <= REACH * (radius[u] + radius[v]):
+                joined.add_edge(u, v)
+    return [set(c) for c in nx.connected_components(joined)]
+
+
+def arms_of(graph: nx.MultiGraph, group: set, edt: np.ndarray):
+    """The candidate's center, radius and arms (None when it cannot be a crossing)."""
+    centers = np.array([graph.nodes[n]["center"] for n in group], float)
+    center = centers.mean(axis=0)
+    big = max(max(float(edt[tuple(np.round(c).astype(int))]) for c in centers), 1.0)
+    arms = []
+    for n in group:
+        for u, v, k in graph.edges(n, keys=True):
+            if u == v:
+                return center, big, None
+            other = v if u == n else u
+            if other in group:
+                continue
+            points = oriented_points(graph, u, v, k, n)
+            d = np.linalg.norm(points - center, axis=1)
+            beyond = points[d >= SKIP * big]
+            if len(beyond) == 0:
+                beyond = points[-1:]
+            start = beyond[0]
+            stop_at = np.flatnonzero(d >= (SKIP + SPAN) * big)
+            stop = points[stop_at[0]] if len(stop_at) else points[-1]
+            vec = stop - start if np.linalg.norm(stop - start) > 0.5 else points[-1] - center
+            if np.linalg.norm(vec) == 0:
+                return center, big, None
+            ring = beyond[np.linalg.norm(beyond - center, axis=1) <= (SKIP + SPAN) * big]
+            ring = ring if len(ring) else beyond[:1]
+            index = tuple(np.clip(np.round(ring).astype(int), 0, np.array(edt.shape) - 1).T)
+            arms.append(Arm((u, v, k), n, other, points, vec / np.linalg.norm(vec), float(np.median(edt[index]))))
+    return center, big, arms
+
+
+def bend(a: Arm, b: Arm) -> float:
+    return float(np.degrees(np.arccos(np.clip(-a.direction @ b.direction, -1.0, 1.0))))
+
+
+def _pair_ok(a: Arm, b: Arm, limit: float) -> bool:
+    return bend(a, b) <= limit and abs(a.radius - b.radius) <= WIDTH * max(a.radius, b.radius, 1e-6)
+
+
+def find_pairs(arms: list[Arm], max_bend: float) -> list[tuple[Arm, Arm]]:
+    if len(arms) == 4:
+        best = None
+        for i in (1, 2, 3):
+            p = (arms[0], arms[i])
+            q = tuple(a for a in arms[1:] if a is not arms[i])
+            worst = max(bend(*p), bend(*q))
+            if best is None or worst < best[0]:
+                best = (worst, p, q)
+        _, p, q = best
+        return [p, q] if _pair_ok(*p, max_bend) and _pair_ok(*q, max_bend) else []
+    if len(arms) >= 5:
+        a, b = min(combinations(arms, 2), key=lambda ab: bend(*ab))
+        return [(a, b)] if _pair_ok(a, b, max_bend / 2.0) else []
+    return []
+
+
+def _segment(p: np.ndarray, q: np.ndarray) -> np.ndarray:
+    rr, cc = line(*np.round(p).astype(int), *np.round(q).astype(int))
+    return np.column_stack([rr, cc]).astype(float)
+
+
+def _outside(arm: Arm, center: np.ndarray, radius: float) -> np.ndarray:
+    far = np.flatnonzero(np.linalg.norm(arm.points - center, axis=1) > radius)
+    return arm.points[far[0]:] if len(far) else arm.points[-1:]
+
+
+def split_crossings(graph: nx.MultiGraph, edt: np.ndarray, max_bend: float) -> list[dict]:
+    """Splits the crossings of a 2D graph in place (module docstring) and returns them as
+    [{"nodes": the candidate's nodes, "center": (y, x), "bends": per pair}].
+
+    Args:
+        graph: The refined 2D graph.
+        edt: The distance transform of the label, in pixels.
+        max_bend: The largest bend of a pair of arms, in degrees.
+    """
+    found = []
+    for group in candidates(graph, edt):
+        if not all(n in graph for n in group):
+            continue
+        center, big, arms = arms_of(graph, group, edt)
+        if not arms or len(arms) < 4:
+            continue
+        pairs = find_pairs(arms, max_bend)
+        if not pairs:
+            continue
+        paired = {id(a) for p in pairs for a in p}
+        rest = [a for a in arms if id(a) not in paired]
+        new_center = None
+        if rest:
+            new_center = max(graph.nodes) + 1
+            graph.add_node(new_center, center=np.round(center).astype(int), pixels=np.round(center).astype(int)[None])
+        # each arm is cut where it leaves the candidate's disk and joined straight through the
+        # center, so the new paths do not run back over the arms' common pixels
+        for a, b in pairs:
+            pa, pb = _outside(a, center, big), _outside(b, center, big)
+            through = loop_erased(np.round(np.vstack([pa[::-1], _segment(pa[0], center)[1:],
+                                                      _segment(center, pb[0])[1:-1], pb])).astype(int))
+            add_path_edge(graph, a.outer, b.outer, through[1:-1], crossing=True)
+        for a in rest:
+            pa = _outside(a, center, big)
+            points = loop_erased(np.round(np.vstack([_segment(np.round(center), pa[0])[:-1], pa])).astype(int))
+            add_path_edge(graph, new_center, a.outer, points[1:-1])
+        graph.remove_nodes_from(group)
+        found.append({"nodes": tuple(group), "center": center, "bends": [bend(a, b) for a, b in pairs]})
+    return found
