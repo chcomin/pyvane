@@ -50,3 +50,28 @@ def as_volume(data, spacing=None) -> Volume:
             raise ValueError(f"spacing {spacing} given for a Volume with spacing {data.spacing}")
         return data
     return Volume(data, spacing)
+
+
+def resample(vol: Volume, z_spacing: float | None = None) -> Volume:
+    """The stack interpolated linearly along Z to slices ``z_spacing`` apart (default: the X
+    spacing, so the voxels become cubes when Y and X are equal). The first slice is kept; the
+    last new slice is the last one within the stack. Done before the segmentation, so the label
+    is made on the finer grid with no information thrown away (docs/interface_design.md, 9c).
+    The result is float32; ``meta["resampled_from"]`` keeps the original spacing.
+
+    Args:
+        vol: A 3D Volume.
+        z_spacing: The new slice spacing, in the units of ``vol.spacing``.
+    """
+    if vol.ndim != 3:
+        raise ValueError("resample works on 3D stacks; a 2D image needs none")
+    dz, dy, dx = vol.spacing
+    step = dx if z_spacing is None else float(z_spacing)
+    data = vol.data.astype(np.float32)
+    positions = np.arange(0, (data.shape[0] - 1) * dz + 1e-9, step) / dz
+    out = np.empty((len(positions),) + data.shape[1:], np.float32)
+    for i, z in enumerate(positions):
+        j = min(int(z), data.shape[0] - 2)
+        w = np.float32(z - j)
+        out[i] = (1 - w) * data[j] + w * data[j + 1]
+    return Volume(out, (step, dy, dx), {**vol.meta, "resampled_from": vol.spacing})

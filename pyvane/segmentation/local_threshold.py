@@ -3,7 +3,7 @@
 import numpy as np
 import scipy.ndimage as ndi
 
-from pyvane.util.image import Image
+from pyvane.volume import Volume
 from pyvane.util.misc import remove_small_comp
 
 
@@ -15,7 +15,7 @@ def vessel_segmentation(img, threshold, sigma=None, radius=40, comp_size=500, ho
     region centred on the pixel. Small connected components are removed afterwards.
 
     Args:
-        img: Input image (2D or 3D). Accepts an Image object or a plain ndarray.
+        img: Input image (2D or 3D), a ``Volume`` or a plain ndarray.
         threshold: Pixels with values above the local average by more than this value
             are classified as vessels.
         sigma: Gaussian standard deviations for pre-smoothing, in physical units. If
@@ -27,8 +27,11 @@ def vessel_segmentation(img, threshold, sigma=None, radius=40, comp_size=500, ho
             filled. Not applied to 3D images.
 
     Returns:
-        Binary image with segmented vessels. Returns an ndarray if the input was an
-        ndarray, otherwise returns an Image object.
+        Binary image with segmented vessels: an ndarray if the input was an ndarray, else a
+        ``Volume`` with the input's spacing.
+
+    The threshold is in raw intensity units. ``pyvane.segment.LocalThreshold`` thresholds in
+    units of the contrast's noise level, which carries over from one image to another.
     """
 
     ndim = img.ndim
@@ -45,8 +48,8 @@ def vessel_segmentation(img, threshold, sigma=None, radius=40, comp_size=500, ho
         return_array = True
     else:
         img_data = img.data
-        pix_size = img.pix_size
-        img_path = img.path
+        pix_size = img.spacing
+        img_path = img.meta
 
     if img_data.dtype!=float:
         img_data = img_data.astype(float)
@@ -63,7 +66,7 @@ def vessel_segmentation(img, threshold, sigma=None, radius=40, comp_size=500, ho
     if return_array:
         return img_final
 
-    return Image(img_final.astype(np.uint8), img_path, pix_size=pix_size)
+    return Volume(np.asarray(img_final, bool), tuple(pix_size), dict(img_path))
 
 def _vessel_segmentation_2d(img_data, threshold, radius=40, comp_size=500, hole_size=None):
     """Blood vessel segmentation of a 2D image. See function `vessel_segmentation` for details."""

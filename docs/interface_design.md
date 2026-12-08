@@ -182,17 +182,17 @@ segmenter.last_info               # noise level, threshold, and the contrast (re
 - **The sharpening is a separate object.** The segmenter works without it, and other
   sharpenings, such as a Wiener filter (E031), could be added with the same interface.
   `AxialSharpening` has no 2D meaning and raises on a 2D Volume.
-- **The axial sigma** (9b) is given in um, or computed by `pv.optics.axial_sigma(na=,
-  wavelength_um=, refractive_index=1.4)` (or from `vol.meta`):
-  - the widefield axial width, FWHM = 0.88 lambda / (n - sqrt(n^2 - NA^2)), as a Gaussian
-    sigma, converted to stage Z (divided by n);
-  - times an empirical factor of 1.84: the axial blur fitted to the real cortex stacks in
-    vasynth (E001) is 1.86 (10x, NA 0.45) and 1.82 (20x, NA 0.8) times that width. The
-    formula gets the ratio between objectives right; tissue scattering and aberrations widen
-    the blur;
-  - for Apotome and widefield images only. A confocal pinhole narrows the blur (the fitted
-    confocal value is 1.30 times the widefield width), so confocal needs the sigma given or a
-    pinhole term; the helper raises for confocal metadata.
+- **The axial sigma** (9b) is given in um, or computed by `pv.optics.axial_sigma` from the
+  parameters in the image file (numerical aperture, emission wavelength, refractive index 1.4).
+  Correction (2026-12-08, step 2): an earlier draft said that one empirical factor (1.84) turns
+  the widefield formula into the blur fitted on real stacks. That compared stale numbers. The
+  values the sharpening was evaluated with (stage um: 10x 2.93, 20x 0.59, confocal 4.67) are
+  1.58, 1.08 and 1.10 times the widefield formula's (FWHM = 0.88 lambda / (n - sqrt(n^2 -
+  NA^2)), as a Gaussian sigma, divided by n). And the real 10x blur measured on real stacks is
+  about 1.4 times the simulated one (E027), so about 2.2 times the formula; at 20x the real and
+  simulated profiles agree with the formula. The formula alone under-sharpens 10x stacks
+  (E027: a sigma too small loses the gain, one too large up to x2 is safe). How the helper
+  should handle this is open (question 9b2).
 - **The contrast is kept** in `last_info`, and `extract` passes it to the refinement for the
   steps that read it (R1 in 3D).
 - **Not adopted (E042-E044, user 2026-12-08):** other backgrounds (a median or percentile
@@ -465,9 +465,10 @@ a. **Default threshold k, per dimension.** Decided: 3D 2.5, 2D 0.2 (noise units)
 
 b. **The axial sigma for the sharpening** (3D). Decided: an auxiliary function computes it from
    the parameters in the image file (the CZI files hold the numerical aperture and the emission
-   wavelength; the refractive index is usually 1.4); it can also be given in um. Section 5.2
-   states the formula and its empirical factor (1.84, from vasynth's fit to real stacks);
-   confocal needs the sigma given until a pinhole term is added.
+   wavelength; the refractive index is usually 1.4); it can also be given in um.
+
+   b2 (open, step 2): the widefield formula matches the measured blur at 20x but is about 2.2
+   times too small at 10x (section 5.2), so a formula-only helper under-sharpens 10x stacks.
 
 c. **Resampling.** Decided: not inside the segmentation. The label is an artifact that is kept
    and reused, so the image is interpolated along Z to the XY spacing first, with no loss of

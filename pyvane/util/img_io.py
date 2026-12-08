@@ -1,4 +1,5 @@
-"""Utility functions for reading 3D images."""
+"""Low-level readers of image files (data and pixel size). Use ``pyvane.io.read_image``, which
+returns a ``Volume``."""
 
 from pathlib import Path
 from typing import Any
@@ -25,71 +26,6 @@ try:
 except ImportError:
     _czifile_available = False
 
-from .image import Image
-
-
-def read_img(
-        path: str | Path,
-        channel: int | None = None,
-        read_pix_size: bool = True,
-        ) -> Image:
-    """Reads an image from disk.
-
-    Supported formats: 'tif', 'tiff', 'oib', 'lsm', 'czi'. The function also
-    attempts to read the pixel size from file metadata if `read_pix_size=True`,
-    but this may fail since the format is not standardized across software.
-
-    Args:
-        path: Path to the image file.
-        channel: Image channel to read. If None, all channels are read.
-        read_pix_size: If True, attempts to read the pixel size from file metadata.
-
-    Returns:
-        The image read from disk.
-    """
-
-    file_type = str(path).split(".")[-1]
-
-    if (file_type == "tif") or (file_type == "tiff"):
-        reader_func = read_tiff
-    elif file_type == "oib":
-        reader_func = read_oib
-    elif file_type == "lsm":
-        reader_func = read_lsm
-    elif file_type == "czi":
-        reader_func = read_czi
-    else:
-        raise RuntimeError(f"Image type '{file_type}' is not supported by the image reader."
-            " Current supported extensions: 'tif/tiff', 'oib', 'lsm', 'czi'.")
-
-    img_data = reader_func(path, read_pix_size)
-    if read_pix_size:
-        img_data, pix_size = img_data
-
-    img_data = img_data.squeeze()
-    shape = img_data.shape
-    if not read_pix_size:
-        pix_size = len(shape)*[1.]
-
-    pix_size = np.array(pix_size)
-
-    if len(shape)==2:
-        pass
-    elif len(shape)==3:
-        min_dim = np.min(shape)
-        if min_dim<=4:
-            print("Warning, image seems to be 2D with colors")
-    elif len(shape)==4:                  # 3D color image
-        pass
-    else:
-        raise ValueError(f"Image has unrecognized shape: {shape}")
-    
-    if channel is not None:
-        img_data = img_data[channel]
-
-    img = Image(img_data, path, pix_size=pix_size)
-
-    return img
 
 def read_tiff(
         path: str | Path,
