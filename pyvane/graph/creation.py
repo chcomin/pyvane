@@ -568,6 +568,20 @@ def map_foreground_to_graph(
     
     return labeled_volume, id_cl_map, id_node_map
 
+def build(skel_img: np.ndarray, keep_rings: bool = True) -> nx.MultiGraph:
+    """The graph of a skeleton before refinement (docs/interface_design.md, section 5.3): every
+    skeleton branch as an edge, the pixel clusters at junctions collapsed into single nodes and
+    the degree-2 nodes this leaves merged (``graph_from_skeleton``, ``remove_clusters``), as
+    ``create_graph`` builds it before refining. Works in 2D and 3D; no knobs.
+
+    Args:
+        skel_img: The skeleton, a binary array.
+        keep_rings: Whether pure rings (isolated loops) are kept.
+    """
+    return remove_clusters(graph_from_skeleton(skel_img, keep_rings=keep_rings), remove_degree_two=True,
+                           keep_rings=keep_rings)
+
+
 def create_graph(
     skel_img: np.ndarray, 
     bin_img: np.ndarray, 
@@ -653,23 +667,19 @@ def create_graph(
     params = {"spur_reach": SPUR_REACH, "junction_reach": JUNCTION_REACH,
               "tunnel_width": TUNNEL_WIDTH, **knobs}
 
-    # Create initial graph that represents all skeleton pixels as accurately as possible
-    init_graph = graph_from_skeleton(skel_img, keep_rings = keep_rings)
-
-    # Remove clusters and degree-2 nodes to get a cleaner graph topology before refinement.
-    cond_graph = remove_clusters(init_graph, remove_degree_two = True, keep_rings = keep_rings)
-
-    # Refine the graph topology
-    simple_graph, edt_bg, trash_paths = refine_graph(
-        cond_graph, bin_img, keep_rings=keep_rings, **params)
-
-    assign_node_radii_and_outer_props(simple_graph, edt_bg)
+    # The skeleton's graph (pixel clusters at junctions collapsed), then the refinement as an
+    # ordered list of steps (pyvane.refine; the same graph as refine_graph's loop).
+    from pyvane import refine
+    bin_img = np.asarray(bin_img, bool)
+    refiner = refine.from_knobs(bin_img.ndim, keep_rings=keep_rings, **params)
+    result = refiner.run(build(skel_img, keep_rings=keep_rings), bin_img)
+    simple_graph = result.graph
     simple_graph.graph["params"] = params
-    
+
     if not full_output:
         return simple_graph
-    
-    return simple_graph, edt_bg, trash_paths
+
+    return simple_graph, result.edt_bg, result.trash_paths
 
 def create_graph_with_mapping(
     skel_img: np.ndarray, 
