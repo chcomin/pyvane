@@ -87,6 +87,39 @@ def test_defaults_per_dimension():
     assert [s.name for s in ref.default(2).then] == ["MarkBorder"]
 
 
+def test_z_lengths(draw):
+    """The default refiner divides lengths along z by the label's elongation; create_graph's
+    refiner counts them in pixels. Both round-trip through plain data."""
+    assert ref.default(3).z_lengths == "elongation" and ref.from_knobs(3).z_lengths == "pixels"
+    collapse = next(s for s in ref.default(3).steps if isinstance(s, ref.CollapseJunctions))
+    assert collapse.reach == 1.0
+    for refiner in (ref.default(3), ref.from_knobs(3)):
+        assert ref.from_dict(refiner.to_dict()) == refiner
+    with pytest.raises(ValueError, match="z_lengths"):
+        ref.Refiner(z_lengths="um")
+    # a label three times taller than wide, on slices twice the pixel size apart
+    label = np.zeros((40, 30, 60), bool)
+    label[5:35, 12:18, 5:55] = True
+    graph = build(skeletonize(label, method="lee"))
+    ctx = ref.Context(label, (2.0, 1.0, 1.0))
+    ctx.measure_elongation(graph)
+    assert ctx.z_step_pixels == 2.0
+    assert ctx.z_scale == pytest.approx(2.0 / (ctx.elongation * 2.0))
+    assert ref.Context(label, (2.0, 1.0, 1.0), z_lengths="pixels").z_scale == 2.0
+
+
+def test_edge_length_in_pixels():
+    import networkx as nx
+    from pyvane.graph.util import edge_length_in_pixels
+    graph = nx.MultiGraph()
+    graph.add_node(0, center=np.array([0, 0, 0]))
+    graph.add_node(1, center=np.array([3, 0, 4]))
+    key = graph.add_edge(0, 1, path=np.array([[1, 0, 1], [2, 0, 3]]), length=-1.0)
+    assert edge_length_in_pixels(graph, 0, 1, key) == -1.0          # z_scale 1: the stored length
+    expected = sum(np.hypot(2 * dz, dx) for dz, dx in ((1, 1), (1, 2), (1, 1)))
+    assert edge_length_in_pixels(graph, 1, 0, key, z_scale=2.0) == pytest.approx(expected)
+
+
 def test_variations_and_decisions(draw):
     label = next(labels_3d(draw))
     graph = build(skeletonize(label, method="lee"))

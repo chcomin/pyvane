@@ -101,6 +101,16 @@ def test_stages_are_checked_against_the_dimension(image_2d):
         pv.extract(image_2d, skeleton="nope")
 
 
+def test_axial_correction_changes_the_measures_not_the_graph(stack_3d):
+    vol = pv.Volume(stack_3d.data, (2.0, 1.0, 1.0))
+    plain, corrected = pv.extract(vol), pv.extract(vol.with_axial_correction(1.4))
+    assert signature(corrected.graph) == signature(plain.graph)
+    assert corrected.measures()["region"] == pytest.approx(1.4 * plain.measures()["region"])
+    # a length grows by at most 1.4 (all along z) and at least 1 (all in the plane)
+    ratio = corrected.measures()["total_length_um"] / plain.measures()["total_length_um"]
+    assert 1.0 < ratio < 1.4
+
+
 def test_summary_measures(image_2d):
     net = pv.extract(image_2d)
     m = net.measures()

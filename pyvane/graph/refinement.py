@@ -16,6 +16,7 @@ from pyvane.graph.label_geometry import (
 )
 from pyvane.graph.util import (
     compute_arc_length,
+    edge_length_in_pixels,
     get_euclidean_trim_indices,
     get_outer_path_radii,
     loop_erased,
@@ -162,6 +163,7 @@ def remove_false_anastomoses(
         radius_map: np.ndarray,
         radius_ratio_threshold: float = 0.7, 
         length_ratio_threshold: float = 1.0,
+        z_scale: float = 1.0,
         report: list | None = None,
         ) -> tuple[bool, list[np.ndarray]]:
     """Removes thin, short H-bridge edges that spuriously connect two thicker vessels.
@@ -184,6 +186,8 @@ def remove_false_anastomoses(
             bridge minimum radius is considered thin.
         length_ratio_threshold: Largest exposed length of a removed bridge, in units of the
             smaller junction radius.
+        z_scale: How many pixels a step along z counts in the bridge length (3D;
+            ``refine.Context.z_scale``: one over the label's elongation).
         report: If a list, one ``(u, v, bridge min radius / smaller junction radius,
             radius_ratio_threshold)`` is appended per removed bridge.
 
@@ -212,7 +216,8 @@ def remove_false_anastomoses(
                 
             r_min = min(r_u, r_v)
             is_thin = min_radius < radius_ratio_threshold * r_min
-            is_short = max(0.0, data["length"] - (r_u + r_v)) < length_ratio_threshold * r_min
+            length = edge_length_in_pixels(graph, u, v, key, z_scale)
+            is_short = max(0.0, length - (r_u + r_v)) < length_ratio_threshold * r_min
             
             if is_thin and is_short:
                 edges_to_delete.append((u, v, key, min_radius / r_min))
@@ -381,6 +386,7 @@ def collapse_internal_bridges(
         graph: nx.MultiGraph, 
         radius_map: np.ndarray, 
         collapse_length_ratio_threshold: float = 1.5,
+        z_scale: float = 1.0,
         report: list | None = None,
         ) -> bool:
     """Collapses short internal bridges between adjacent branching junctions.
@@ -403,6 +409,8 @@ def collapse_internal_bridges(
         radius_map: Vessel radius map (``label_geometry.vessel_radius_map``).
         collapse_length_ratio_threshold: An edge is collapsed if its length divided by
             the sum of the connected node radii is below this value.
+        z_scale: How many pixels a step along z counts in the bridge length (3D;
+            ``refine.Context.z_scale``: one over the label's elongation).
         report: If a list, one ``(u, v, bridge length / (r_u + r_v),
             collapse_length_ratio_threshold)`` is appended per collapse (v is merged into u).
 
@@ -427,7 +435,7 @@ def collapse_internal_bridges(
             if not _is_collapsible_bridge(graph, u, v):
                 continue
 
-            bridge_length = next(iter(graph[u][v].values()))["length"]
+            bridge_length = edge_length_in_pixels(graph, u, v, next(iter(graph[u][v])), z_scale)
 
             # Get radii of the two branching nodes
             r_u = vessel_radius(radius_map, graph.nodes[u]["center"])

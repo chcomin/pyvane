@@ -42,16 +42,34 @@ class Volume:
     def shape(self) -> tuple[int, ...]:
         return self.data.shape
 
+    @property
+    def axial_correction(self) -> float:
+        """The factor the measures apply to Z distances (``meta["axial_correction"]``, 1 if
+        none was set)."""
+        return float(self.meta.get("axial_correction", 1.0))
+
+    @property
+    def measure_spacing(self) -> tuple[float, ...]:
+        """The spacing the measures use: ``spacing`` with Z multiplied by the
+        ``axial_correction``."""
+        if self.ndim == 2:
+            return self.spacing
+        return (self.spacing[0] * self.axial_correction,) + self.spacing[1:]
+
     def with_axial_correction(self, factor: float) -> "Volume":
-        """The same data with the Z spacing multiplied by ``factor``, e.g. the focus shift of a
-        mounting medium whose refractive index differs from the immersion's (``pyvane.io``).
-        ``meta["axial_correction"]`` holds the product of the factors applied."""
+        """The same data and spacing, with Z distances in the measures multiplied by ``factor``,
+        e.g. the focus shift of a mounting medium whose refractive index differs from the
+        immersion's, or a correction for tissue shrinkage (``pyvane.io``). ``meta["axial_correction"]``
+        holds the product of the factors applied.
+
+        The spacing itself is left as recorded (the stage step for Z), so the graph does not
+        depend on the correction: the processing works on the stack as the microscope sampled
+        it, and only the lengths, radii and densities are corrected (vasynth E049)."""
         if self.ndim != 3:
             raise ValueError("an axial correction applies to 3D stacks")
         if factor <= 0:
             raise ValueError(f"the factor must be positive, got {factor}")
-        meta = {**self.meta, "axial_correction": self.meta.get("axial_correction", 1.0) * factor}
-        return Volume(self.data, (self.spacing[0] * factor,) + self.spacing[1:], meta)
+        return Volume(self.data, self.spacing, {**self.meta, "axial_correction": self.axial_correction * factor})
 
 
 def as_volume(data, spacing=None) -> Volume:
@@ -65,7 +83,8 @@ def as_volume(data, spacing=None) -> Volume:
 
 def resample(vol: Volume, z_spacing: float | None = None) -> Volume:
     """The stack interpolated linearly along Z to slices ``z_spacing`` apart (default: the X
-    spacing, so the voxels become cubes when Y and X are equal). The first slice is kept; the
+    spacing, so the voxels become cubes in the units of the recorded spacing, the stage step for
+    Z, whatever the ``axial_correction``). The first slice is kept; the
     last new slice is the last one within the stack. Done before the segmentation, so the label
     is made on the finer grid with no information thrown away (docs/interface_design.md, 9c).
     The result is float32; ``meta["resampled_from"]`` keeps the original spacing.

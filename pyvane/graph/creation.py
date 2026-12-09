@@ -585,7 +585,7 @@ def build(skel_img, keep_rings: bool = True, spacing=None) -> nx.MultiGraph:
     vol = as_volume(skel_img, spacing)
     graph = remove_clusters(graph_from_skeleton(vol.data, keep_rings=keep_rings), remove_degree_two=True,
                             keep_rings=keep_rings)
-    graph.graph.update({"ndim": vol.ndim, "spacing": vol.spacing})
+    graph.graph.update({"ndim": vol.ndim, "spacing": vol.spacing, "axial_correction": vol.axial_correction})
     return graph
 
 

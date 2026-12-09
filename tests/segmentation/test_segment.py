@@ -102,10 +102,12 @@ def test_read_czi_reads_the_optics():
         assert vol.meta[key] is not None
 
 
-def test_axial_correction_scales_z_only():
+def test_axial_correction_scales_the_measures_z_only():
     vol = Volume(np.zeros((4, 5, 6)), (1.0, 0.5, 0.5))
     corrected = vol.with_axial_correction(1.4).with_axial_correction(2.0)
-    assert np.allclose(corrected.spacing, (2.8, 0.5, 0.5)) and np.isclose(corrected.meta["axial_correction"], 2.8)
+    assert corrected.spacing == vol.spacing                     # the processing's spacing is kept
+    assert np.allclose(corrected.measure_spacing, (2.8, 0.5, 0.5)) and np.isclose(corrected.axial_correction, 2.8)
+    assert vol.measure_spacing == vol.spacing
     with pytest.raises(ValueError):
         Volume(np.zeros((5, 6))).with_axial_correction(1.4)
 
@@ -130,4 +132,5 @@ def test_estimate_axial_sigma_on_thin_vessels_blurred_along_z():
 def test_read_czi_axial_correction():
     plain = io.read_czi(CZI[0], channel="488")
     corrected = io.read_czi(CZI[0], channel="488", axial_correction=1.4)
-    assert np.isclose(corrected.spacing[0], 1.4 * plain.spacing[0]) and corrected.spacing[1:] == plain.spacing[1:]
+    assert corrected.spacing == plain.spacing
+    assert np.isclose(corrected.measure_spacing[0], 1.4 * plain.spacing[0])

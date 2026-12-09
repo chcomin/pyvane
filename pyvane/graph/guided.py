@@ -335,17 +335,18 @@ def _column_center(mask_column: np.ndarray, z: int) -> float:
     return (bottom + top) / 2
 
 
-def _off_axis_tail(points: np.ndarray, radius_map: np.ndarray, radius: float) -> int:
+def _off_axis_tail(points: np.ndarray, radius_map: np.ndarray, radius: float,
+                   z_scale: float = 1.0) -> int:
     """Number of points at the end of a leaf branch (points from the parent center to the
     tip) that lie more than ``radius`` off the vessel axis along z: the axis of a vessel in a
     label taller than wide is at the middle of the label run along z of each column, and the
-    end of the skeleton climbs onto the end cap or a bump. The parent center and the first
-    path point are never counted."""
+    end of the skeleton climbs onto the end cap or a bump. A step along z counts ``z_scale``
+    pixels. The parent center and the first path point are never counted."""
     n_off = 0
     for point in points[:1:-1]:
         z, y, x = (int(round(value)) for value in point)
         column = radius_map[:, y, x] > 0
-        if not column[z] or abs(z - _column_center(column, z)) <= radius:
+        if not column[z] or abs(z - _column_center(column, z)) * z_scale <= radius:
             break
         n_off += 1
     return n_off
@@ -360,7 +361,8 @@ def _leaf_points(graph: nx.MultiGraph, parent, tip, data: dict) -> np.ndarray:
 
 
 def place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: ProjectionGuide,
-                    match_distance: float = 3.0, direction_length: float = 3.0) -> None:
+                    match_distance: float = 3.0, direction_length: float = 3.0,
+                    z_scale: float = 1.0) -> None:
     """Places the tips of the leaf branches of a 3D graph where the vessel ends (in place).
 
     In labels taller than wide, the end cap of a vessel is a tall half-ellipsoid whose medial
@@ -386,6 +388,8 @@ def place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Project
         guide: ``projection_guide`` of the binary image.
         match_distance: Largest XY distance between a tip and its guide tip, in leaf radii.
         direction_length: Length of the branch end used for its direction, in leaf radii.
+        z_scale: How many pixels a step along z counts in the distance of a point to the
+            axis (``refine.Context.z_step_pixels``: the slice spacing over the pixel size).
     """
     leaves = []         # (tip, parent, key, points cut at the z tail, radius, n points cut)
     for tip in [node for node in graph.nodes if graph.degree(node) == 1]:
@@ -393,7 +397,7 @@ def place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Project
         parent = v if u == tip else u
         points = _leaf_points(graph, parent, tip, data)
         radius = _leaf_radius(points, radius_map)
-        n_cut = _off_axis_tail(points, radius_map, radius)
+        n_cut = _off_axis_tail(points, radius_map, radius, z_scale)
         leaves.append((tip, parent, key, points[:len(points) - n_cut], radius, n_cut))
 
     candidates = []     # (distance, leaf index, guide index)

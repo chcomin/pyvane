@@ -3,7 +3,9 @@
 ``extract(vol)`` runs every stage with its default for the data's dimension:
 
 1. 3D only: ``resample``, which interpolates the stack along Z to slices as far apart as the
-   pixels in X, so the label is made on a grid of nearly cubic voxels (vasynth E046);
+   pixels in X, so the label is made on a grid of nearly cubic voxels in the units the file
+   records (the stage step for Z; vasynth E046). Every stage works in these units; an axial
+   correction (``Volume.with_axial_correction``) changes the measures only (E049);
 2. ``segment.LocalThreshold``: in 3D with ``AxialSharpening`` (vasynth E027), whose axial blur
    is estimated from the stack as acquired, before resampling (``optics.estimate_axial_sigma``,
    E047). If the stack has too few bright thin vessels for the estimate, the sharpening is left
@@ -134,7 +136,8 @@ class Network:
     config: Config
 
     def measures(self) -> dict:
-        """Summary measures of the network, with the spacing taken as um:
+        """Summary measures of the network, with the spacing taken as um and Z distances
+        multiplied by the stack's axial correction (``Volume.measure_spacing``):
 
         - ``region``: the image's volume (um3) or area (um2);
         - ``total_length_um``: the summed length of the edges;
@@ -149,11 +152,12 @@ class Network:
         paths' lengths and no radius or tortuosity.
         """
         graph = self.graph
-        region = float(np.prod(np.array(self.label.shape) * np.array(self.label.spacing)))
+        spacing = np.array(self.label.measure_spacing)
+        region = float(np.prod(np.array(self.label.shape) * spacing))
         mm_region = region * 1e-3 ** self.label.ndim
         edges = [d for *_, d in graph.edges(data=True)]
         if self.config.measure is None:
-            total = metrics.total_length(graph, np.array(self.label.spacing), geometry="voxel")
+            total = metrics.total_length(graph, spacing, geometry="voxel")
             radius = tortuosity = float("nan")
         else:
             lengths = np.array([d["measured_length"] for d in edges], float)
@@ -200,7 +204,7 @@ def extract(vol, spacing=None, *, segmentation: seg.LocalThreshold | None = None
 
     image = resample_volume(vol) if config.resample else vol
     label = config.segmentation.apply(image)
-    skeleton_vol = Volume(skeletonize(label.data, method=config.skeleton), label.spacing)
+    skeleton_vol = Volume(skeletonize(label.data, method=config.skeleton), label.spacing, label.meta)
     raw_graph = build(skeleton_vol)
     result = config.refinement.run(raw_graph, label)
     graph = result.graph

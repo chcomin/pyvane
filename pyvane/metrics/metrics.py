@@ -40,8 +40,9 @@ def _get_pix_size(
         pix_size: tuple | np.ndarray | None = None
         ) -> np.ndarray:
     """The pixel or voxel size used by the measures: ``pix_size`` if given, else the graph's
-    ``spacing`` (set by ``pyvane.graph.build`` and ``Refiner.run``), else its ``pix_size``
-    attribute, else ones.
+    ``spacing`` (set by ``pyvane.graph.build`` and ``Refiner.run``) with Z multiplied by its
+    ``axial_correction`` (``Volume.with_axial_correction``), else its ``pix_size`` attribute,
+    else ones.
 
     Args:
         graph: The input graph.
@@ -54,7 +55,10 @@ def _get_pix_size(
     """
 
     img_shape = _get_img_shape(graph, img_shape)
-    for candidate in (pix_size, graph.graph.get("spacing"), graph.graph.get("pix_size")):
+    spacing = graph.graph.get("spacing")
+    if pix_size is None and spacing is not None and len(spacing) == 3:
+        spacing = (spacing[0] * graph.graph.get("axial_correction", 1.0),) + tuple(spacing[1:])
+    for candidate in (pix_size, spacing, graph.graph.get("pix_size")):
         if candidate is not None:
             pix_size = np.array(candidate, dtype=float)
             break
@@ -544,15 +548,16 @@ def measure_edges(
         graph: Graph from ``pyvane.graph.build`` and a ``Refiner`` (or ``create_graph``).
         bin_img: The binary image the graph was made from, an array or a ``Volume``.
         method: "smoothed" or "voxel".
-        pix_size: Physical size of each pixel per dimension. Defaults to the spacing of
-            ``bin_img`` if it is a Volume, else the graph's ``spacing``, else ones.
+        pix_size: Physical size of each pixel per dimension. Defaults to the
+            ``measure_spacing`` of ``bin_img`` if it is a Volume (Z with its axial correction),
+            else the graph's (``_get_pix_size``), else ones.
         smooth_sigma: Smoothing of the "voxel" ``radii`` (see ``assign_centerline_radii``).
     """
 
     if method not in GEOMETRIES:
         raise ValueError(f'Unknown method "{method}"; use one of {GEOMETRIES}.')
     if isinstance(bin_img, Volume):
-        pix_size = bin_img.spacing if pix_size is None else pix_size
+        pix_size = bin_img.measure_spacing if pix_size is None else pix_size
         bin_img = bin_img.data
     pix_size = _get_pix_size(graph, bin_img.shape, pix_size)
 

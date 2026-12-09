@@ -16,7 +16,7 @@ threshold it compared it with, in the same units:
 - ``RemoveContacts``: the bridge's smallest radius over the smaller junction radius, against
   0.7 (its exposed length must also be under one junction radius);
 - ``CollapseJunctions``: the bridge's length over the sum of the two junction radii, against
-  ``reach``;
+  ``reach`` (lengths along z as set by ``Refiner.z_lengths``, also in ``RemoveContacts``);
 - ``MergeTunnels``: the largest distance between the two paths, in local label widths,
   against ``width``;
 - ``BridgeGaps``: the gap in radii of the larger tip, against ``max_gap``;
@@ -95,17 +95,20 @@ class Decision:
 
 class Context:
     """What the steps of one run share: the label, its spacing and dimension, the optional
-    image contrast, and maps computed on first use (the distance transform of the label and the
-    in-plane vessel radius map). Steps keep their own extras in ``extras``."""
+    image contrast, how a step along z counts in lengths (``z_lengths``, see ``Refiner``), and
+    maps computed on first use (the distance transform of the label and the in-plane vessel
+    radius map). Steps keep their own extras in ``extras``."""
 
     def __init__(self, label: np.ndarray, spacing: tuple, contrast: np.ndarray | None = None,
-                 keep_rings: bool = True):
+                 keep_rings: bool = True, z_lengths: str = "elongation"):
         self.label = np.asarray(label, bool)
         self.spacing = tuple(spacing)
         self.ndim = self.label.ndim
         self.contrast = contrast
         self.keep_rings = keep_rings
+        self.z_lengths = z_lengths
         self.extras: dict = {}
+        self.elongation = 1.0
         self.trash_paths: list[np.ndarray] = []
         self._edt_bg = None
         self._radius_map = None
@@ -117,6 +120,36 @@ class Context:
         if self._edt_bg is None:
             self._edt_bg = distance_transform_edt(self.label)
         return self._edt_bg
+
+    def measure_elongation(self, graph: nx.MultiGraph) -> None:
+        """Sets ``elongation``: in 3D, how many times taller than wide the label is at the
+        graph's skeleton points, in voxels (``label_geometry.label_elongation``); 1 in 2D."""
+        if self.ndim != 3:
+            self.elongation = 1.0
+            return
+        paths = [np.asarray(d["path"], int).reshape(-1, 3) for *_, d in graph.edges(data=True)]
+        skeleton_voxels = np.vstack(paths) if paths else np.zeros((0, 3), int)
+        self.elongation = label_elongation(self.label, self.radius_map, skeleton_voxels)
+
+    @property
+    def z_scale(self) -> float:
+        """How many pixels a step along z counts in the lengths that decide whether a piece of
+        the skeleton stays inside a vessel's body (``RemoveContacts``, ``CollapseJunctions``).
+        With ``z_lengths`` "elongation", a length along z is measured relative to the label's
+        height as a length in the plane is relative to its width: the z step in pixels divided
+        by the label's height over width in the same units (an axially blurred vessel is taller
+        than wide), at least 1 (a label no taller than wide keeps the z step). With "pixels",
+        the z step in pixels. 1 in 2D."""
+        if self.z_lengths == "pixels":
+            return self.z_step_pixels
+        height_over_width = max(1.0, self.elongation * self.z_step_pixels)
+        return self.z_step_pixels / height_over_width
+
+    @property
+    def z_step_pixels(self) -> float:
+        """The slice spacing over the pixel size (1 in 2D): how many pixels a step along z
+        counts in positions, such as the distance of a point to a vessel's axis."""
+        return float(self.spacing[0] / self.spacing[-1]) if self.ndim == 3 else 1.0
 
     @property
     def radius_map(self) -> np.ndarray:
@@ -228,7 +261,8 @@ class RemoveContacts:
 
         def run():
             report = []
-            changed, trash = remove_false_anastomoses(graph, ctx.edt_bg, ctx.radius_map, report=report)
+            changed, trash = remove_false_anastomoses(graph, ctx.edt_bg, ctx.radius_map, z_scale=ctx.z_scale,
+                                                     report=report)
             ctx.trash_paths.extend(trash)
             measured.update({_pair(u, v): (value, threshold) for u, v, value, threshold in report})
             return changed
@@ -286,7 +320,8 @@ class CollapseJunctions:
 
         def run():
             report = []
-            changed = collapse_internal_bridges(graph, ctx.radius_map, self.reach, report=report)
+            changed = collapse_internal_bridges(graph, ctx.radius_map, self.reach, z_scale=ctx.z_scale,
+                                                report=report)
             for kept, merged, value, threshold in report:
                 measured[(merged,)] = measured[_pair(kept, merged)] = (value, threshold)
             return changed
@@ -298,25 +333,19 @@ class CollapseJunctions:
 class MergeTunnels:
     """Merges edges between the same nodes (or the two halves of a self-loop) that stay within
     ``width`` local label widths of each other: paths around a hole in the label
-    (``merge_tunnels``). In 3D the label's elongation along z, measured on the graph before the
-    first pass, scales the width. Higher ``width``: fewer label holes, more tight real loops
-    merged."""
+    (``merge_tunnels``). In 3D, distances along z are divided by the label's elongation
+    (``Context.elongation``, measured on the graph before the first pass). Higher ``width``:
+    fewer label holes, more tight real loops merged."""
 
     width: float = TUNNEL_WIDTH
     name: str = field(default="MergeTunnels", init=False, repr=False)
     ndims: tuple = field(default=(2, 3), init=False, repr=False)
 
     def prepare(self, graph, ctx):
-        elongation = 1.0
-        if self.width > 0 and ctx.ndim == 3:
-            paths = [np.asarray(d["path"], int).reshape(-1, 3) for *_, d in graph.edges(data=True)]
-            skeleton_voxels = np.vstack(paths) if paths else np.zeros((0, 3), int)
-            elongation = label_elongation(ctx.label, ctx.radius_map, skeleton_voxels)
-        ctx.extras[("elongation", id(self))] = elongation
+        pass
 
     def __call__(self, graph, ctx):
-        elongation = ctx.extras[("elongation", id(self))]
-
+        elongation = ctx.elongation
         measured = {}
 
         def run():
@@ -347,7 +376,7 @@ class PlaceLeafTips:
     def __call__(self, graph, ctx):
         from pyvane.graph.guided import place_leaf_tips
         guide = ctx.extras[("tips_guide", id(self))]
-        return _recorded(self.name, graph, lambda: place_leaf_tips(graph, ctx.radius_map, guide) or False,
+        return _recorded(self.name, graph, lambda: place_leaf_tips(graph, ctx.radius_map, guide, z_scale=ctx.z_step_pixels) or False,
                          "remove_node", "remove_edge")
 
 
@@ -452,6 +481,11 @@ class Refiner:
             warning is issued if it is reached.
         keep_rings: Whether pure rings (isolated loops) are kept, as in ``create_graph``.
         record: Whether the decisions are kept in the result.
+        z_lengths: 3D: how a step along z counts in the lengths that decide whether a piece of
+            the skeleton stays inside a vessel's body (``Context.z_scale``): "elongation"
+            divides it by the label's height over width (an axially blurred vessel is taller
+            than wide; vasynth E049), "pixels" counts its size in pixels (``create_graph``'s
+            behaviour).
     """
 
     steps: tuple = ()
@@ -459,10 +493,13 @@ class Refiner:
     max_passes: int = 50
     keep_rings: bool = True
     record: bool = True
+    z_lengths: str = "elongation"
 
     def __post_init__(self):
         object.__setattr__(self, "steps", tuple(self.steps))
         object.__setattr__(self, "then", tuple(self.then))
+        if self.z_lengths not in ("elongation", "pixels"):
+            raise ValueError(f"z_lengths must be 'elongation' or 'pixels', got {self.z_lengths!r}")
 
     # variations
     def replace(self, step) -> "Refiner":
@@ -513,11 +550,12 @@ class Refiner:
         """
         vol = as_volume(label, spacing)
         self.check(vol.ndim)
-        ctx = Context(vol.data, vol.spacing, contrast, self.keep_rings)
+        ctx = Context(vol.data, vol.spacing, contrast, self.keep_rings, self.z_lengths)
         spurs = [s for s in self.steps if isinstance(s, PruneSpurs)]
         if spurs:
             ctx.extras["spur_reach"] = spurs[0].reach
         graph = graph.copy()
+        ctx.measure_elongation(graph)
         for step in self.steps + self.then:
             step.prepare(graph, ctx)
         decisions, passes, changed = [], 0, True
@@ -543,7 +581,7 @@ class Refiner:
                 callback(step.name, graph, made)
         assign_node_radii_and_outer_props(graph, ctx.edt_bg)
         graph.graph.update({"params": self.to_dict(), "ndim": vol.ndim, "spacing": vol.spacing,
-                            "img_shape": vol.shape})
+                            "axial_correction": vol.axial_correction, "img_shape": vol.shape})
         return RefineResult(graph, decisions, passes, ctx.trash_paths, ctx.edt_bg)
 
     def to_dict(self) -> dict:
@@ -553,7 +591,7 @@ class Refiner:
             return {k: v for k, v in vars(s).items() if k not in ("name", "ndims")}
         return {"steps": [[s.name, knobs(s)] for s in self.steps],
                 "then": [[s.name, knobs(s)] for s in self.then],
-                "max_passes": self.max_passes, "keep_rings": self.keep_rings}
+                "max_passes": self.max_passes, "keep_rings": self.keep_rings, "z_lengths": self.z_lengths}
 
 
 def from_dict(d: dict, steps: dict | None = None) -> Refiner:
@@ -572,7 +610,7 @@ def from_dict(d: dict, steps: dict | None = None) -> Refiner:
             raise ValueError(f"unknown steps {unknown}; pass their classes in `steps`")
         return tuple(known[name](**knobs) for name, knobs in entries)
     return Refiner(steps=build(d["steps"]), then=build(d["then"]), max_passes=d.get("max_passes", 50),
-                   keep_rings=d.get("keep_rings", True))
+                   keep_rings=d.get("keep_rings", True), z_lengths=d.get("z_lengths", "elongation"))
 
 
 def default(ndim: int) -> Refiner:
@@ -580,14 +618,16 @@ def default(ndim: int) -> Refiner:
     sections 5.4 and 5.7):
 
     - 3D: ``MergeDegreeTwo``, ``RemoveContacts``, ``PruneSpurs(reach=2.0)``,
-      ``CollapseJunctions(reach=1.5)``, ``MergeTunnels(width=3.0)``; then ``PlaceLeafTips``,
-      ``MarkBorder``, ``BridgeGaps(max_gap=6)``;
+      ``CollapseJunctions(reach=1.0)``, ``MergeTunnels(width=3.0)``; then ``PlaceLeafTips``,
+      ``MarkBorder``, ``BridgeGaps(max_gap=6)``. Lengths along z are divided by the label's
+      elongation (``Refiner.z_lengths``); with it, a junction reach of 1.0 keeps the junctions
+      found with 1.5 and z in pixels, with fewer extra ones (vasynth E049);
     - 2D: the same with ``PruneSpurs(reach=2.5)``; then ``MarkBorder``. ``SplitCrossings`` and
       ``BridgeGaps`` are options: ``default(2).append(SplitCrossings(), BridgeGaps())``.
     """
     if ndim == 3:
         return Refiner(steps=(MergeDegreeTwo(), RemoveContacts(), PruneSpurs(reach=2.0),
-                              CollapseJunctions(reach=1.5), MergeTunnels(width=3.0)),
+                              CollapseJunctions(reach=1.0), MergeTunnels(width=3.0)),
                        then=(PlaceLeafTips(), MarkBorder(), BridgeGaps(max_gap=6.0)))
     if ndim == 2:
         return Refiner(steps=(MergeDegreeTwo(), RemoveContacts(), PruneSpurs(reach=2.5),
@@ -599,13 +639,14 @@ def default(ndim: int) -> Refiner:
 def from_knobs(ndim: int, spur_reach: float = SPUR_REACH, junction_reach: float = JUNCTION_REACH,
                tunnel_width: float = TUNNEL_WIDTH, keep_rings: bool = True) -> Refiner:
     """The refiner that ``create_graph`` and ``refine_graph`` run with these knobs: the steps in
-    pyvane's order, then (3D) ``PlaceLeafTips`` and ``MarkBorder``. As there, ``spur_reach=0``
-    leaves out the leaf pruning and the tip placement."""
+    pyvane's order, then (3D) ``PlaceLeafTips`` and ``MarkBorder``, with lengths along z in
+    pixels (``z_lengths="pixels"``). As there, ``spur_reach=0`` leaves out the leaf pruning and
+    the tip placement."""
     spurs = (PruneSpurs(reach=spur_reach),) if spur_reach > 0 else ()
     tips = (PlaceLeafTips(),) if spur_reach > 0 and ndim == 3 else ()
     return Refiner(steps=(MergeDegreeTwo(), RemoveContacts(), *spurs, CollapseJunctions(reach=junction_reach),
                           MergeTunnels(width=tunnel_width)),
-                   then=(*tips, MarkBorder()), keep_rings=keep_rings)
+                   then=(*tips, MarkBorder()), keep_rings=keep_rings, z_lengths="pixels")
 
 
 # pyvane's steps by name, for ``from_dict``

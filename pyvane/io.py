@@ -14,8 +14,9 @@ Zeiss CZI file into ``Volume.meta``:
 The spacing is the one stored in the file. For Z that is the stage step, which is not the
 distance in the sample when the mounting medium's refractive index differs from the
 immersion's (e.g. an air objective into a medium of index about 1.4 moves the focus about 1.4 um
-per um of stage). ``axial_correction`` multiplies the Z spacing (1: none); the same can be done
-after reading with ``Volume.with_axial_correction``.
+per um of stage). ``axial_correction`` is a factor on the Z distances of the measures (1: none),
+e.g. 1.4 for that medium, or a correction for tissue shrinkage; the spacing itself stays the one
+stored in the file, so the graph does not depend on it (``Volume.with_axial_correction``).
 """
 
 from __future__ import annotations
@@ -63,7 +64,7 @@ def read_czi(path: str | Path, channel: int | str | None = None, axial_correctio
         path: The file.
         channel: The channel's index or a part of its name (e.g. "488"); may be omitted when
             the file has one channel.
-        axial_correction: A factor on the Z spacing read from the file (module docstring).
+        axial_correction: A factor on the Z distances of the measures (module docstring).
     """
     import czifile
     path = Path(path)

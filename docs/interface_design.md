@@ -226,8 +226,18 @@ class Step(Protocol):
   image contrast (for R1 in 3D), and lazily computed
   maps: the distance transform of the background and the in-plane radius map.
 - A step builds its own extras in `prepare`: `PruneSpurs` builds the projection guide with its
-  own reach (3D), and `MergeTunnels` computes the label's elongation (3D). An unused step costs
-  nothing.
+  own reach (3D). An unused step costs nothing.
+- The context measures the label's elongation once, before the first pass (3D: how many times
+  taller than wide the label is at the skeleton, `label_geometry.label_elongation`).
+- **How z enters a length (step 5, vasynth E049).** Every rule but the angles compares a length
+  with a local in-plane vessel radius (the in-plane distance to the background). An axially
+  blurred vessel is taller than wide, so a piece of skeleton running along z can stay inside one
+  vessel's body over a length of several radii. The rules that ask whether a piece stays inside
+  a body (`RemoveContacts`' exposed length, `CollapseJunctions`' bridge length, `MergeTunnels`'
+  path distance) divide its z extent by the label's elongation (`Refiner(z_lengths=
+  "elongation")`, the default; `Context.z_scale`). `PlaceLeafTips`, which asks whether a tip
+  lies on the vessel axis, counts the z step at its size in pixels (`Context.z_step_pixels`).
+  `create_graph` keeps z in pixels (`z_lengths="pixels"`), so it returns the same graphs.
 
 **A decision:**
 
@@ -259,7 +269,7 @@ merged junction moved onto the kept one). Checked on 32 2D window labels and 9 3
 ```python
 refiner = ref.Refiner(
     steps=[ref.MergeDegreeTwo(), ref.RemoveContacts(), ref.PruneSpurs(reach=2.0),
-           ref.CollapseJunctions(reach=1.5), ref.MergeTunnels(width=3.0)],
+           ref.CollapseJunctions(reach=1.0), ref.MergeTunnels(width=3.0)],
     then=[ref.PlaceLeafTips(), ref.MarkBorder(), ref.BridgeGaps(max_gap=6.0)],
     max_passes=50,
 )
@@ -287,7 +297,7 @@ result = refiner.run(raw_graph, label, contrast=...)   # result.graph, .decision
 | `MergeDegreeTwo` | `remove_degree_two_nodes` | none | | default | default |
 | `RemoveContacts` | `remove_false_anastomoses` | none (two fixed ratios, 0.7 and 1.0) | | default | default |
 | `PruneSpurs` | `guided.prune_leaves`, with the projection guide in 3D | `reach`, in radii (3D 2.0, 2D 2.5) | fewer spurs, more short real branches lost | default | default (the reach rule alone) |
-| `CollapseJunctions` | `collapse_internal_bridges` | `reach`, in radii (1.5) | fewer junctions split in two, more close real junctions merged | default | default |
+| `CollapseJunctions` | `collapse_internal_bridges` | `reach`, in radii (3D 1.0, 2D 1.5) | fewer junctions split in two, more close real junctions merged | default | default |
 | `MergeTunnels` | `merge_tunnels` | `width`, in radii (3.0) | fewer label holes, more tight real loops merged | default | default (without the elongation) |
 | `PlaceLeafTips` | `guided.place_leaf_tips` | none | | default (then) | raises |
 | `MarkBorder` | `border.mark_border` | none | | default (then) | default (then; the image edges) |
@@ -296,8 +306,10 @@ result = refiner.run(raw_graph, label, contrast=...)   # result.graph, .decision
 | `CutDippedZBridges` | vasynth `refinements.dipped_z_bridges` (R1); needs the image | `dip` (0.5) | fewer cuts | option for dense stacks | raises |
 
 **Defaults per dimension:**
-- `ref.default(ndim=3)`: the list above with `PruneSpurs(reach=2.0)`, then `PlaceLeafTips`,
-  `MarkBorder`, `BridgeGaps(max_gap=6)`.
+- `ref.default(ndim=3)`: the list above with `PruneSpurs(reach=2.0)` and
+  `CollapseJunctions(reach=1.0)` (with z over the elongation, 1.0 keeps the junctions that 1.5
+  found with z in pixels, with fewer extra ones; E049), then `PlaceLeafTips`, `MarkBorder`,
+  `BridgeGaps(max_gap=6)`.
 - `ref.default(ndim=2)`: `MergeDegreeTwo`, `RemoveContacts`, `PruneSpurs(reach=2.5)`,
   `CollapseJunctions(reach=1.5)`, `MergeTunnels(width=3.0)`, then `MarkBorder`. This is today's
   2D refinement written out; the 2D evaluation found no knob setting that beats it (E042,
@@ -481,12 +493,19 @@ both dimensions.
 5. **Confirmation and docs.**
    - One confirmation run of the new defaults through vasynth on the test windows, 3D and 2D:
      it must reproduce E034's best 3D pipeline and E044's 2D runs.
-   - Open (found in step 4): vasynth segments on the stage's Z grid and refines and measures
-     with the physical Z spacing (stage step x 1.4). A pyvane user who reads a stack with
-     `axial_correction=1.4` runs every stage on the physical spacing, so the resampled grid
-     has 1.4 times more slices and the segmentation's Z smoothing and smallest component
-     change meaning. The confirmation run should include this order, to see whether the
-     graphs change and which order the documentation recommends.
+   - Done (2026-12-09, vasynth E048): pyvane's stages reproduce the evaluated pipelines; the
+     single defaults cost where an objective's recipe differs, so the guide gives a
+     per-objective table (decided).
+   - The axial order (found in step 4), decided after vasynth E049: the processing works in
+     the file's units, the axial correction changes the measures only (c2 above). E049 also
+     found:
+     - no resampling (the native grid) is not better: on the same reference it makes 25
+       fewer spurs per window on confocal and 14-17 more on 10x dense and 20x; the
+       resampling stays;
+     - the rules' units: `z_lengths="elongation"` with `CollapseJunctions(reach=1.0)` in the
+       3D default (section 5.4);
+     - vasynth's scorer judges each grid against its own reference, whose tolerance grows
+       with the voxel size, so grids must be compared on one reference.
    - pyvane's tests.
    - Then the public doc: per-group suggestions, knob sensitivity and interactions (E033,
      E044), options, and the radius caveat.
@@ -553,10 +572,14 @@ c. **Resampling.** Decided: not inside the segmentation. The label is an artifac
      on 10x dense and 20x, and other classes within about 2;
    - linear interpolation (the confocal recipe's).
 
-   c2 (decided 2026-12-08): `read_czi(..., axial_correction=1.0)` multiplies the Z spacing read
-   from the file; `Volume.with_axial_correction(factor)` does the same after reading. The
-   default leaves the stage step. The estimated blur follows the spacing's units, so the
-   sharpening is the same either way.
+   c2 (decided 2026-12-08, changed 2026-12-09 after vasynth E049): every stage works in the
+   units the file records (the stage step for Z), and the stack is resampled to cubic voxels
+   in those units. `read_czi(..., axial_correction=1.0)` and
+   `Volume.with_axial_correction(factor)` record a factor that the measures apply to Z
+   distances (`Volume.measure_spacing`, `graph.graph["axial_correction"]`): the refractive
+   index or the tissue shrinkage are often unknown, and the graph must not depend on them.
+   Before, the factor multiplied the spacing, so a corrected stack was resampled to 1.4 times
+   more slices and gave a different graph.
 
 d. **Which steps are public.** Decided: all steps in the table, with `MergeDegreeTwo`,
    `PlaceLeafTips` and `MarkBorder` documented as housekeeping, not heuristics.

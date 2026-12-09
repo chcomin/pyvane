@@ -247,6 +247,20 @@ def compute_arc_length(path: np.ndarray, u: int, v: int, graph: nx.MultiGraph) -
 
     return _compute_arc_length_numba(path, center_u, center_v)    
 
+def edge_length_in_pixels(graph: nx.MultiGraph, u: int, v: int, key, z_scale: float = 1.0) -> float:
+    """Arc length of an edge, from one node center along the path to the other (as ``length``),
+    in units of the pixel size, with a step along z counted as ``z_scale`` pixels. With
+    ``z_scale`` 1 it is the stored ``length``."""
+    data = graph[u][v][key]
+    if z_scale == 1.0:
+        return float(data["length"])
+    first, last = min(u, v), max(u, v)
+    n_dims = len(graph.nodes[first]["center"])
+    points = np.vstack([graph.nodes[first]["center"], np.asarray(data["path"]).reshape(-1, n_dims),
+                        graph.nodes[last]["center"]]).astype(float)
+    points[:, 0] *= z_scale
+    return float(np.linalg.norm(np.diff(points, axis=0), axis=1).sum())
+
 def calculate_edge_lengths(graph: nx.MultiGraph) -> None:
     """Computes and assigns arc-length to every edge in the graph in-place.
 
