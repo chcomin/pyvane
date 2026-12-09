@@ -10,6 +10,7 @@ from pyvane.graph.border import mark_border
 from pyvane.graph.label_geometry import (
     label_elongation,
     paths_close,
+    paths_separation,
     vessel_radius,
     vessel_radius_map,
 )
@@ -160,7 +161,8 @@ def remove_false_anastomoses(
         edt_bg: np.ndarray, 
         radius_map: np.ndarray,
         radius_ratio_threshold: float = 0.7, 
-        length_ratio_threshold: float = 1.0
+        length_ratio_threshold: float = 1.0,
+        report: list | None = None,
         ) -> tuple[bool, list[np.ndarray]]:
     """Removes thin, short H-bridge edges that spuriously connect two thicker vessels.
 
@@ -182,6 +184,8 @@ def remove_false_anastomoses(
             bridge minimum radius is considered thin.
         length_ratio_threshold: Largest exposed length of a removed bridge, in units of the
             smaller junction radius.
+        report: If a list, one ``(u, v, bridge min radius / smaller junction radius,
+            radius_ratio_threshold)`` is appended per removed bridge.
 
     Returns:
         A tuple (changed, trash_paths) where ``changed`` is True if the topology was
@@ -211,11 +215,13 @@ def remove_false_anastomoses(
             is_short = max(0.0, data["length"] - (r_u + r_v)) < length_ratio_threshold * r_min
             
             if is_thin and is_short:
-                edges_to_delete.append((u, v, key))
+                edges_to_delete.append((u, v, key, min_radius / r_min))
                 
     changed = False
-    for u, v, key in edges_to_delete:
+    for u, v, key, radius_ratio in edges_to_delete:
         if graph.has_edge(u, v, key) and graph.degree(u) > 2 and graph.degree(v) > 2:
+            if report is not None:
+                report.append((u, v, radius_ratio, radius_ratio_threshold))
             trash_path = _extract_trash_path(graph, u, v, key, edt_bg)
             if len(trash_path) > 0:
                 trash_paths.append(trash_path)
@@ -249,7 +255,7 @@ def _path_centrality(path: np.ndarray, edt_bg: np.ndarray) -> float:
 
 def merge_tunnels(
         graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarray, elongation: float,
-        tunnel_width: float = 3.0) -> tuple[bool, list[np.ndarray]]:
+        tunnel_width: float = 3.0, report: list | None = None) -> tuple[bool, list[np.ndarray]]:
     """Merges the edges that run around a hole in the label into one (in place).
 
     A hole through a vessel's label (a tunnel) makes its skeleton split into two paths
@@ -278,6 +284,9 @@ def merge_tunnels(
         radius_map: Vessel radius map (``label_geometry.vessel_radius_map``).
         elongation: Label elongation (``label_geometry.label_elongation``); ignored in 2D.
         tunnel_width: Largest distance between the two paths, in local label widths.
+        report: If a list, one ``(u, v, largest distance between the two paths in label
+            widths, tunnel_width)`` is appended per removed edge or opened self-loop (u = v);
+            ``label_geometry.paths_separation``.
 
     Returns:
         A tuple (changed, trash_paths) where ``changed`` is True if any edge was removed or
@@ -300,6 +309,9 @@ def merge_tunnels(
             path = np.asarray(graph[u][v][key]["path"]).reshape(-1, n_dims)
             if paths_close(main_path, path, radius_map, elongation, tunnel_width):
                 to_remove.append((u, v, key))
+                if report is not None:
+                    report.append((u, v, paths_separation(main_path, path, radius_map, elongation),
+                                   tunnel_width))
     loops_to_open = []
     for node in [n for n in graph.nodes if graph.has_edge(n, n)]:
         center = np.asarray(graph.nodes[node]["center"])
@@ -307,10 +319,15 @@ def merge_tunnels(
             path = np.asarray(data["path"]).reshape(-1, n_dims)
             if len(path) < 2:                   # not a loop around a hole: removed
                 to_remove.append((node, node, key))
+                if report is not None:
+                    report.append((node, node, 0.0, tunnel_width))
                 continue
             far = _far_point_index(path, center)
             if paths_close(path[:far + 1], path[far:], radius_map, elongation, tunnel_width):
                 loops_to_open.append((node, key, far))
+                if report is not None:
+                    report.append((node, node, paths_separation(path[:far + 1], path[far:], radius_map,
+                                                                elongation), tunnel_width))
     trash_paths = []
     for u, v, key in to_remove:
         if graph.has_edge(u, v, key):
@@ -364,6 +381,7 @@ def collapse_internal_bridges(
         graph: nx.MultiGraph, 
         radius_map: np.ndarray, 
         collapse_length_ratio_threshold: float = 1.5,
+        report: list | None = None,
         ) -> bool:
     """Collapses short internal bridges between adjacent branching junctions.
 
@@ -385,6 +403,8 @@ def collapse_internal_bridges(
         radius_map: Vessel radius map (``label_geometry.vessel_radius_map``).
         collapse_length_ratio_threshold: An edge is collapsed if its length divided by
             the sum of the connected node radii is below this value.
+        report: If a list, one ``(u, v, bridge length / (r_u + r_v),
+            collapse_length_ratio_threshold)`` is appended per collapse (v is merged into u).
 
     Returns:
         True if at least one bridge was collapsed, False otherwise.
@@ -416,6 +436,8 @@ def collapse_internal_bridges(
             # Criterion: Junctions geometrically overlap into a single body
             if bridge_length >= (r_u + r_v) * collapse_length_ratio_threshold:
                 continue
+            if report is not None:
+                report.append((u, v, bridge_length / (r_u + r_v), collapse_length_ratio_threshold))
 
             # The merged node: halfway along the bridge, or u itself if u has a self-loop (the
             # loop keeps its node)

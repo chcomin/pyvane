@@ -1,7 +1,8 @@
 # pyvane's interface: a design proposal
 
 Draft 2 for review, 2026-12-08; the user's answers to section 9 are recorded there (same day).
-Nothing here is implemented yet.
+Implemented on the branch interface-v3 (not merged): migration steps 1-3 (section 7), except
+`CutDippedZBridges`.
 
 Draft 1 (2026-12-06) had defaults for 3D stacks only. Draft 2 adds the 2D column, from vasynth's
 2D evaluation (logs E037-E044) and the decisions the user took on 2026-12-08. The interface is
@@ -39,8 +40,9 @@ real VessMAP crops; decisions of 2026-12-08):
     images (E042: a projection draws two vessels at different depths crossing as a junction;
     the detector splits about 85% correctly on clean labels, but finds only 15-30% of
     crossings and costs a few junctions on noisy ones).
-- **Measures:** the "smoothed" estimator, which is accurate in 2D (E044: length within 1-2.4%,
-  radius within 1-2% on drawn shapes).
+- **Measures:** the "smoothed" estimator, which is accurate in 2D (E044: length within 1-2.4%
+  on drawn shapes; radius within 2.5% on rings and inclined bands, 11-32% large on bands along
+  the pixel axes or diagonals).
 
 Adding these to the current functions would add more flags to `create_graph`, and some of them
 need inputs that it does not take today, such as the image and the voxel size. This document
@@ -243,6 +245,15 @@ class Decision:
 The margin `value - threshold` shows how close each decision was, so a user can see which
 decisions a small change of the knob would flip. vasynth can score each decision directly.
 
+As implemented (step 3), the wrapped functions report what they measured through an optional
+`report` list, without changing their result: the leaf's reach in parent radii, the contact's
+smallest radius over the smaller junction radius, the bridge's length over the sum of the
+junction radii, the largest distance between a tunnel's two paths in label widths. Changes made
+as a consequence of a decision have their own action and no value: "merge_degree_two" and
+"merge_edge" (the node a removed leaf leaves with two edges), "move_edge" (the edges of a
+merged junction moved onto the kept one). Checked on 32 2D window labels and 9 3D stacks
+(about 34,000 decisions): every value lies on the removing side of its threshold.
+
 **The refiner:**
 
 ```python
@@ -339,8 +350,9 @@ Notes on the steps:
 - **In 2D:**
   - "smoothed" is today 3D only. vasynth measured 2D graphs by lifting them to a one-slice 3D
     graph. On drawn shapes of known length and radius this gave length within 1-2.4% and
-    radius within 1-2%, except for bands along the pixel axes, where the distance transform
-    adds half a pixel (E044).
+    radius within 2.5%, except for bands along the pixel axes or diagonals, where the nearest
+    background pixel lies 0.2-1 pixel beyond the drawn edge: 11-32% large at radii of 2-3
+    pixels (E044; the log first named only the axis-aligned bands, corrected 2026-12-09).
   - Proposal: pyvane's 2D path does the same lift internally first. A native 2D version can
     replace it later and must reproduce it on the same shapes, which become a test.
   - The "voxel" method in 2D: length up to 8% long on inclined vessels (staircase paths).
@@ -436,6 +448,13 @@ both dimensions.
      labels (`make_2d_l2.py`) exactly on the 2D windows.
 3. **Measures.** The "smoothed" default in both dimensions; the spacing read from the graph;
    the 2D path through the internal lift, with the drawn 2D shapes of E044 as a test.
+   - Done (2026-12-09). `measure_edges(graph, label)` defaults to "smoothed" and takes a
+     Volume; `graph.build` and `Refiner.run` record `spacing`, `ndim` and `img_shape` in
+     `graph.graph`, which the measures and densities read (`create_graph` leaves the spacing
+     unset, as it receives none). The "voxel" method now also runs in 2D.
+   - Check: the internal lift equals vasynth's lift exactly, edge by edge, on 16 2D window
+     labels (about 3,900 edges) and on the drawn shapes; the drawn shapes are pyvane tests.
+   - The decisions' values and thresholds (section 5.4) were added in this step.
 4. **Top layer.** `extract`, `Network`, the config dicts; the example notebooks updated, with
    one 2D and one 3D example.
 5. **Confirmation and docs.**

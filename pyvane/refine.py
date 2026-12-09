@@ -9,9 +9,24 @@ Each step declares the dimensions it works in (``ndims``). ``Refiner.run`` raise
 first pass if a step does not fit the data, instead of skipping it silently.
 
 Every change a step makes is returned as a ``Decision``: the step, the action, the nodes
-involved and where (a node center or a removed path). The steps wrap pyvane's tested functions,
-which do not report the value they measured or the threshold they compared it with yet, so
-``value`` and ``threshold`` are NaN for now.
+involved, where (a node center or a removed path), and the value the step measured with the
+threshold it compared it with, in the same units:
+
+- ``PruneSpurs``: the leaf's reach out of its parent, in parent radii, against ``reach``;
+- ``RemoveContacts``: the bridge's smallest radius over the smaller junction radius, against
+  0.7 (its exposed length must also be under one junction radius);
+- ``CollapseJunctions``: the bridge's length over the sum of the two junction radii, against
+  ``reach``;
+- ``MergeTunnels``: the largest distance between the two paths, in local label widths,
+  against ``width``;
+- ``BridgeGaps``: the gap in um, against ``max_gap``; ``SplitCrossings``: the largest bend,
+  against ``bend``.
+
+The changes a step makes as a consequence of its decisions get their own action and NaN:
+``PruneSpurs`` merges the node a removed leaf leaves with two edges ("merge_degree_two",
+"merge_edge"), and ``CollapseJunctions`` moves the edges of the merged junction onto the
+kept one ("move_edge"). The decisions of ``MergeDegreeTwo``, ``PlaceLeafTips`` and
+``MarkBorder`` have no measure (NaN).
 
 Usage::
 
@@ -64,7 +79,8 @@ class Decision:
         action: What was done, e.g. "remove_node", "remove_edge".
         nodes: The node ids involved, before the change.
         where: Coordinates, one row per point (a node center, or a removed path).
-        value: What the step measured (NaN while the wrapped function does not report it).
+        value: What the step measured (module docstring); NaN when no measure is behind the
+            decision.
         threshold: What it compared the value with, in the same units (NaN likewise).
     """
 
@@ -149,14 +165,32 @@ def _changes(step: str, graph: nx.MultiGraph, before: tuple[set, set], centers: 
 
 
 def _recorded(step: str, graph: nx.MultiGraph, run: Callable[[], bool], node_action: str,
-              edge_action: str) -> list[Decision]:
+              edge_action: str, measured: dict | None = None,
+              unmeasured: tuple[str, str] | None = None) -> list[Decision]:
     """Runs ``run`` (which changes the graph and returns whether it did) and returns the
-    decisions from the graph's change."""
+    decisions from the graph's change. ``measured`` maps the nodes of a decision (one node,
+    or a sorted pair for an edge) to its (value, threshold); ``run`` may fill it. The node and
+    edge decisions it has no entry for get the actions ``unmeasured`` if given: changes the
+    step makes as a consequence of its decisions (e.g. merging the degree-2 node a removed
+    leaf leaves behind)."""
     before = _snapshot(graph)
     centers = {n: np.asarray(d["center"]) for n, d in graph.nodes(data=True)}
     paths = {_edge_key(u, v, k): d.get("path", ()) for u, v, k, d in graph.edges(keys=True, data=True)}
     changed = bool(run())
-    return _changes(step, graph, before, centers, paths, changed, node_action, edge_action)
+    decisions = _changes(step, graph, before, centers, paths, changed, node_action, edge_action)
+    measured = measured or {}
+    out = []
+    for d in decisions:
+        if d.nodes in measured:
+            d = dc_replace(d, value=measured[d.nodes][0], threshold=measured[d.nodes][1])
+        elif unmeasured is not None and d.action in (node_action, edge_action):
+            d = dc_replace(d, action=unmeasured[0] if d.action == node_action else unmeasured[1])
+        out.append(d)
+    return out
+
+
+def _pair(u, v) -> tuple:
+    return (min(u, v), max(u, v))
 
 
 # ----- the steps -----------------------------------------------------------------------------
@@ -189,11 +223,15 @@ class RemoveContacts:
         pass
 
     def __call__(self, graph, ctx):
+        measured = {}
+
         def run():
-            changed, trash = remove_false_anastomoses(graph, ctx.edt_bg, ctx.radius_map)
+            report = []
+            changed, trash = remove_false_anastomoses(graph, ctx.edt_bg, ctx.radius_map, report=report)
             ctx.trash_paths.extend(trash)
+            measured.update({_pair(u, v): (value, threshold) for u, v, value, threshold in report})
             return changed
-        return _recorded(self.name, graph, run, "remove_node", "remove_contact")
+        return _recorded(self.name, graph, run, "remove_node", "remove_contact", measured)
 
 
 @dataclass(frozen=True)
@@ -215,12 +253,18 @@ class PruneSpurs:
         from pyvane.graph.guided import prune_leaves
         guide = ctx.extras.get(("guide", self.reach)) if ctx.ndim == 3 else None
 
+        measured = {}
+
         def run():
+            report = []
             changed, trash = prune_leaves(graph, ctx.edt_bg, ctx.radius_map, guide, spur_reach=self.reach,
-                                          keep_rings=ctx.keep_rings)
+                                          keep_rings=ctx.keep_rings, report=report)
             ctx.trash_paths.extend(trash)
+            for parent, tip, value, threshold in report:
+                measured[(tip,)] = measured[_pair(parent, tip)] = (value, threshold)
             return changed
-        return _recorded(self.name, graph, run, "remove_leaf", "remove_edge")
+        return _recorded(self.name, graph, run, "remove_leaf", "remove_edge", measured,
+                         unmeasured=("merge_degree_two", "merge_edge"))
 
 
 @dataclass(frozen=True)
@@ -237,8 +281,16 @@ class CollapseJunctions:
         pass
 
     def __call__(self, graph, ctx):
-        return _recorded(self.name, graph, lambda: collapse_internal_bridges(graph, ctx.radius_map, self.reach),
-                         "merge_junctions", "remove_edge")
+        measured = {}
+
+        def run():
+            report = []
+            changed = collapse_internal_bridges(graph, ctx.radius_map, self.reach, report=report)
+            for kept, merged, value, threshold in report:
+                measured[(merged,)] = measured[_pair(kept, merged)] = (value, threshold)
+            return changed
+        return _recorded(self.name, graph, run, "merge_junctions", "remove_edge", measured,
+                         unmeasured=("merge_junctions", "move_edge"))
 
 
 @dataclass(frozen=True)
@@ -264,11 +316,16 @@ class MergeTunnels:
     def __call__(self, graph, ctx):
         elongation = ctx.extras[("elongation", id(self))]
 
+        measured = {}
+
         def run():
-            changed, trash = merge_tunnels(graph, ctx.edt_bg, ctx.radius_map, elongation, self.width)
+            report = []
+            changed, trash = merge_tunnels(graph, ctx.edt_bg, ctx.radius_map, elongation, self.width,
+                                           report=report)
             ctx.trash_paths.extend(trash)
+            measured.update({_pair(u, v): (value, threshold) for u, v, value, threshold in report})
             return changed
-        return _recorded(self.name, graph, run, "remove_node", "merge_tunnel")
+        return _recorded(self.name, graph, run, "remove_node", "merge_tunnel", measured)
 
 
 @dataclass(frozen=True)
@@ -484,7 +541,8 @@ class Refiner:
             if callback is not None:
                 callback(step.name, graph, made)
         assign_node_radii_and_outer_props(graph, ctx.edt_bg)
-        graph.graph["params"] = self.to_dict()
+        graph.graph.update({"params": self.to_dict(), "ndim": vol.ndim, "spacing": vol.spacing,
+                            "img_shape": vol.shape})
         return RefineResult(graph, decisions, passes, ctx.trash_paths, ctx.edt_bg)
 
     def to_dict(self) -> dict:

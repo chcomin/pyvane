@@ -225,7 +225,7 @@ def prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarra
                  guide: ProjectionGuide | None = None, spur_reach: float = 2.5,
                  match_distance: float = 3.0, direction_length: float = 3.0,
                  face_distance: float = 0.0,
-                 keep_rings: bool = True) -> tuple[bool, list[np.ndarray]]:
+                 keep_rings: bool = True, report: list | None = None) -> tuple[bool, list[np.ndarray]]:
     """Removes the leaf branches that do not reach out of their parent vessel (in place).
 
     Distances are in units of the vessel radius at the leaf's parent junction. Repeats until
@@ -255,6 +255,8 @@ def prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarra
         face_distance: Leaves whose tip is this close to the top or bottom face are kept (0:
             only tips on the face). Not used in 2D.
         keep_rings: Passed to ``remove_degree_two_nodes``.
+        report: If a list, one ``(parent, tip, reach / parent radius, spur_reach)`` is appended
+            per removed leaf.
 
     Returns:
         A tuple (changed, trash_paths), as the other refinement steps: whether any branch was
@@ -276,7 +278,7 @@ def prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarra
                 continue
             incident_edges = list(graph.edges(node, keys=True, data=True))
             radius = _parent_radius(graph, node, radius_map)
-            removable = []      # (length, tip, u, v, key)
+            removable = []      # (length, tip, u, v, key, reach in parent radii)
             for u, v, key, data in incident_edges:
                 tip = v if u == node else u
                 if graph.degree(tip) != 1 or tip in kept_tips:
@@ -286,11 +288,12 @@ def prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarra
                     if (tip_z <= face_distance * radius
                             or tip_z >= depth - 1 - face_distance * radius):
                         continue
-                if _xy_reach(graph, tip, node, data, radius_map) >= spur_reach * radius:
+                reach = _xy_reach(graph, tip, node, data, radius_map)
+                if reach >= spur_reach * radius:
                     continue
                 if is_border_leaf(graph, tip, node, data, radius_map):
                     continue
-                removable.append((data["length"], tip, u, v, key))
+                removable.append((data["length"], tip, u, v, key, reach / radius))
             if not removable:
                 continue
             n_other_edges = len(incident_edges) - len(removable)
@@ -299,8 +302,10 @@ def prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarra
             edges_to_delete += removable[max(0, 2 - n_other_edges):]
         if not edges_to_delete:
             break
-        for _, tip, u, v, key in edges_to_delete:
+        for _, tip, u, v, key, relative_reach in edges_to_delete:
             if graph.has_edge(u, v, key):
+                if report is not None:
+                    report.append((u if tip == v else v, tip, relative_reach, spur_reach))
                 trash_path = _extract_trash_path(graph, u, v, key, edt_bg)
                 if len(trash_path):
                     trash_paths.append(trash_path)

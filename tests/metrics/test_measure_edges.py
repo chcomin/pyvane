@@ -97,3 +97,18 @@ def test_smoothing_lowers_the_scale_tortuosity_of_a_straight_diagonal_tube():
     assert metrics.tortuosity(graph, scale=5, geometry="voxel") == voxel_value
     assert 0 <= metrics.tortuosity(graph, scale=5) < 0.5 * voxel_value
 
+
+
+def test_3d_spacing_comes_from_the_refined_graph():
+    import pyvane as pv
+    from pyvane.graph.creation import build
+    img = draw((17, 60, 80), T_SEGMENTS, 3)
+    label = pv.Volume(img, (2.0, 0.5, 0.5))
+    graph = pv.refine.default(3).without(pv.refine.BridgeGaps).run(build(skeletonize(img)), label).graph
+    assert graph.graph["spacing"] == (2.0, 0.5, 0.5) and graph.graph["img_shape"] == img.shape
+    metrics.measure_edges(graph, img)
+    from_graph = [d["measured_length"] for *_, d in graph.edges(data=True)]
+    metrics.measure_edges(graph, img, pix_size=(2.0, 0.5, 0.5))
+    assert [d["measured_length"] for *_, d in graph.edges(data=True)] == pytest.approx(from_graph)
+    assert metrics.vessel_density(graph) == pytest.approx(
+        sum(from_graph) / np.prod(np.array(img.shape) * (2.0, 0.5, 0.5)))

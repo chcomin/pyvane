@@ -10,6 +10,13 @@ for length and tortuosity, and in-plane radii.
 - The in-plane distance to the background is the vessel radius whatever the vessel's
   orientation (a tilted tube cuts every slice in an ellipse of minor semi-axis r) and is not
   inflated by the axial blur, while the 3D distance is limited by the label's z extent.
+
+2D graphs are measured by lifting them to a one-slice 3D graph first (z = 0 prepended to node
+centers and edge paths, the label as a single slice, no elongation), and the results are put
+back on the 2D graph. On drawn bands and rings of known length and radius (tests/metrics,
+vasynth E044) the length is within 2% of the label's; the radius is within 2.5% on rings and
+inclined bands, but 11-32% large on bands along the pixel axes or diagonals, where the nearest
+background pixel lies 0.2-1 pixel beyond the drawn edge.
 """
 
 import networkx as nx
@@ -23,11 +30,11 @@ MIN_RADIUS = 0.5
 
 def edge_centerline(graph: nx.MultiGraph, u, v, key) -> np.ndarray:
     """Points of an edge from the center of node min(u, v), along the edge path, to the center
-    of node max(u, v), as float voxel coordinates (n, 3)."""
+    of node max(u, v), as float voxel coordinates (n, ndim)."""
     first_node, last_node = sorted((u, v))
-    path = np.asarray(graph[u][v][key]["path"], float).reshape(-1, 3)
     first_center = np.asarray(graph.nodes[first_node]["center"], float)
     last_center = np.asarray(graph.nodes[last_node]["center"], float)
+    path = np.asarray(graph[u][v][key]["path"], float).reshape(-1, len(first_center))
     return np.vstack([first_center[None], path, last_center[None]])
 
 
@@ -194,13 +201,13 @@ def measure_edge(graph: nx.MultiGraph, u, v, key, bin_img: np.ndarray, edt_xy: n
             "tortuosity": tortuosity}
 
 
-def measure_edges(graph: nx.MultiGraph, bin_img: np.ndarray, pix_size=(1.0, 1.0, 1.0),
+def measure_edges(graph: nx.MultiGraph, bin_img: np.ndarray, pix_size=None,
                   edt_xy: np.ndarray | None = None, elongation: float | None = None,
                   sigma: float | str = "auto", extend_tips: bool = True) -> None:
     """Stores the smoothed geometry and in-plane radii of every edge (in place).
 
     Edge attributes written (the same as the "voxel" measurement):
-    - ``points``: (n, 3) float voxels from the center of min(u, v) to the center of
+    - ``points``: (n, ndim) float voxels from the center of min(u, v) to the center of
       max(u, v), smoothed, with leaf tips extended to the label surface;
     - ``radii``: in-plane radius at each voxel of ``path`` (NaN off the label);
     - ``mean_radius``, ``min_radius``, ``max_radius``: of the in-plane radius along
@@ -209,12 +216,13 @@ def measure_edges(graph: nx.MultiGraph, bin_img: np.ndarray, pix_size=(1.0, 1.0,
     - ``measured_length``: arc length of ``points``;
     - ``tortuosity``: ``measured_length`` / end-to-end distance (NaN for self-loops).
     Radii and lengths are in units of ``pix_size`` (radii, measured within z slices, use the
-    in-plane pixel size). Also sets ``graph.graph["elongation"]``.
+    in-plane pixel size). In 3D, also sets ``graph.graph["elongation"]``. A 2D graph is
+    measured through the one-slice lift of the module docstring.
 
     Args:
         graph: Graph with node ``center`` and edge ``path``.
-        bin_img: The 3D binary image the graph was made from.
-        pix_size: Voxel size.
+        bin_img: The 2D or 3D binary image the graph was made from.
+        pix_size: Pixel or voxel size, one value per axis (None: ones).
         edt_xy: In-plane distance transform of ``bin_img`` (``label_geometry.inplane_edt``);
             computed if None.
         elongation: Label elongation (``label_geometry.label_elongation``); taken from
@@ -222,6 +230,13 @@ def measure_edges(graph: nx.MultiGraph, bin_img: np.ndarray, pix_size=(1.0, 1.0,
         sigma: Smoothing in points, or "auto" (``auto_sigma``).
         extend_tips: Continue leaf edges to the label surface (at most two mean radii).
     """
+    if pix_size is None:
+        pix_size = (1.0,) * np.ndim(bin_img)
+    if len(pix_size) != np.ndim(bin_img):
+        raise ValueError(f"pix_size {tuple(pix_size)} does not match a {np.ndim(bin_img)}D image")
+    if np.ndim(bin_img) == 2:
+        _measure_edges_2d(graph, bin_img, pix_size, edt_xy, sigma, extend_tips)
+        return
     if edt_xy is None:
         edt_xy = inplane_edt(bin_img)
     if elongation is None:
@@ -237,3 +252,33 @@ def measure_edges(graph: nx.MultiGraph, bin_img: np.ndarray, pix_size=(1.0, 1.0,
         geometry = measure_edge(graph, u, v, key, bin_img, edt_xy, elongation, sigma,
                                 extend_tips, pix_size)
         graph[u][v][key].update(geometry)
+
+
+MEASURED_ATTRIBUTES = ("radii", "mean_radius", "min_radius", "max_radius", "measured_length",
+                       "tortuosity")
+
+
+def lift_to_one_slice(graph: nx.MultiGraph) -> nx.MultiGraph:
+    """A copy of a 2D graph on the one-slice 3D grid: z = 0 prepended to node centers and edge
+    paths."""
+    lifted = nx.MultiGraph(**graph.graph)
+    for node, data in graph.nodes(data=True):
+        lifted.add_node(node, **{**data, "center": np.r_[0, np.asarray(data["center"])]})
+    for u, v, key, data in graph.edges(keys=True, data=True):
+        path = np.asarray(data["path"]).reshape(-1, 2)
+        lifted.add_edge(u, v, key, **{**data, "path": np.column_stack([np.zeros(len(path), path.dtype), path])})
+    return lifted
+
+
+def _measure_edges_2d(graph: nx.MultiGraph, bin_img: np.ndarray, pix_size, edt_xy, sigma,
+                      extend_tips: bool) -> None:
+    """``measure_edges`` of a 2D graph through the one-slice lift (module docstring)."""
+    lifted = lift_to_one_slice(graph)
+    measure_edges(lifted, np.asarray(bin_img)[None], (1.0, *np.asarray(pix_size, float)),
+                  edt_xy=None if edt_xy is None else np.asarray(edt_xy)[None], elongation=1.0,
+                  sigma=sigma, extend_tips=extend_tips)
+    for u, v, key, data in lifted.edges(keys=True, data=True):
+        target = graph[u][v][key]
+        target["points"] = data["points"][:, 1:]
+        for name in MEASURED_ATTRIBUTES:
+            target[name] = data[name]

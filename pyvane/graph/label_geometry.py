@@ -139,6 +139,24 @@ def label_elongation_no_skeleton(bin_img: np.ndarray, edt_xy: np.ndarray | None 
     return float(np.median(half_height[keep] / half_width[keep]))
 
 
+def paths_separation(path_a: np.ndarray, path_b: np.ndarray, edt_xy: np.ndarray,
+                     elongation: float) -> float:
+    """The largest distance from a point of either path to the other path, in local label
+    widths (as in ``paths_close``, which compares it with its ``width``); 0 if a path is
+    empty."""
+    if len(path_a) == 0 or len(path_b) == 0:
+        return 0.0
+    scale = np.ones(edt_xy.ndim)
+    if edt_xy.ndim == 3:
+        scale[0] = 1.0 / elongation
+    largest = 0.0
+    for path, other_path in ((path_a, path_b), (path_b, path_a)):
+        distances, _ = cKDTree(other_path * scale).query(path * scale)
+        inplane_radii = np.minimum(edt_xy[tuple(np.asarray(path, int).T)], MAX_RADIUS)
+        largest = max(largest, float(np.max(distances / (2.0 * inplane_radii + 1.0))))
+    return largest
+
+
 def paths_close(path_a: np.ndarray, path_b: np.ndarray, edt_xy: np.ndarray,
                 elongation: float, width: float = 1.0) -> bool:
     """Whether two paths stay within ``width`` local label widths of each other.

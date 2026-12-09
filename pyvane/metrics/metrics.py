@@ -1,12 +1,16 @@
-"""Blood vessel morphometry analysis.
+"""Blood vessel morphometry analysis, for 2D and 3D graphs.
 
 Edge geometry can be measured in two ways, which write the same edge
 attributes:
-- "voxel": the voxel path of the skeleton and the 3D distance transform
-  (``assign_edge_radius``, ``assign_centerline_radii``);
-- "smoothed": paths smoothed along their length, leaf tips extended to the label surface and
-  in-plane radii (``pyvane.metrics.smoothed``). Less biased for length, tortuosity and
-  radius, in particular in labels that the axial blur makes taller than wide.
+- "smoothed" (the default): paths smoothed along their length, leaf tips extended to the label
+  surface and in-plane radii (``pyvane.metrics.smoothed``). Less biased for length, tortuosity
+  and radius, in particular in labels that the axial blur makes taller than wide;
+- "voxel": the voxel path of the skeleton and the distance transform
+  (``assign_edge_radius``, ``assign_centerline_radii``).
+
+The spacing and the image shape are read from the graph (``graph.graph["spacing"]`` and
+``["img_shape"]``, set by ``pyvane.graph.build`` and ``Refiner.run``) unless given. Densities
+are per volume for 3D graphs and per area for 2D ones.
 
 ``measure_edges`` records the method in ``graph.graph["geometry"]``, and the graph metrics
 (``vessel_density``, ``tortuosity``) use the matching edge geometry unless told otherwise:
@@ -21,6 +25,7 @@ import scipy.ndimage as ndi
 from pyvane.metrics import smoothed
 from pyvane.metrics.tortuosity import tortuosity as tort_func
 from pyvane.util.misc import gaussian_filter_with_anchors
+from pyvane.volume import Volume
 
 GEOMETRIES = ("voxel", "smoothed")
 
@@ -30,31 +35,44 @@ def avg_func(x):
     return sum(x)/len(x)
 
 def _get_pix_size(
-        graph: nx.MultiGraph, 
-        img_shape: tuple | np.ndarray, 
+        graph: nx.MultiGraph,
+        img_shape: tuple | np.ndarray | None = None,
         pix_size: tuple | np.ndarray | None = None
         ) -> np.ndarray:
-    """Determines the pixel size to be used for metric calculations.
+    """The pixel or voxel size used by the measures: ``pix_size`` if given, else the graph's
+    ``spacing`` (set by ``pyvane.graph.build`` and ``Refiner.run``), else its ``pix_size``
+    attribute, else ones.
 
     Args:
-        graph: The input graph. Used to access the graph's ``pix_size`` attribute if
-            ``pix_size`` is not provided.
-        img_shape: Size of the image per dimension. Used for validating the length of
-            ``pix_size`` if provided.
-        pix_size: Optional physical size of each pixel per dimension. If None, the graph's
-            ``pix_size`` attribute is used if available; otherwise, a default of ones is
-            used.
+        graph: The input graph.
+        img_shape: Size of the image per dimension (default: the graph's ``img_shape``); the
+            spacing must have one value per dimension.
+        pix_size: Optional physical size of each pixel per dimension.
 
     Returns:
         Numpy array containing the pixel size per dimension.
     """
 
-    pix_size = pix_size if pix_size is not None else graph.graph.get("pix_size", None)
-    if pix_size is None:
+    img_shape = _get_img_shape(graph, img_shape)
+    for candidate in (pix_size, graph.graph.get("spacing"), graph.graph.get("pix_size")):
+        if candidate is not None:
+            pix_size = np.array(candidate, dtype=float)
+            break
+    else:
         pix_size = np.ones(len(img_shape), dtype=float)
-    pix_size = np.array(pix_size)
+    if len(pix_size) != len(img_shape):
+        raise ValueError(f"The spacing {tuple(pix_size)} does not match a {len(img_shape)}D image.")
 
     return pix_size
+
+def _get_img_shape(graph: nx.MultiGraph, img_shape: tuple | np.ndarray | None = None) -> tuple:
+    """``img_shape`` if given, else the graph's ``img_shape`` (set when it is built)."""
+
+    if img_shape is None:
+        img_shape = graph.graph.get("img_shape")
+    if img_shape is None:
+        raise ValueError("The graph has no img_shape attribute; give img_shape.")
+    return tuple(img_shape)
 
 def _get_geometry(graph: nx.MultiGraph, geometry: str | None = None) -> str:
     """The edge geometry to use: ``geometry`` if given, otherwise the one recorded by
@@ -147,7 +165,7 @@ def measure_rois(graph, img_roi, mea_funcs, to_volume=False, scale_factor=1):
 
     img_roi = labeled_roi(img_roi)
     if to_volume:
-        num_planes = graph.graph["shape"][0]
+        num_planes = graph.graph["img_shape"][0]
         img_roi = xy_roi_to_volume(img_roi, num_planes)
 
     structure = np.ones(img_roi.ndim*(3,))
@@ -246,7 +264,7 @@ def num_branch_points(graph, img_roi=None):
 
 def vessel_density(
         graph: nx.MultiGraph, 
-        img_shape: tuple | np.ndarray, 
+        img_shape: tuple | np.ndarray | None = None,
         pix_size: tuple | np.ndarray | None = None, 
         img_roi: np.ndarray | None = None, 
         scale_factor: float = 1.0,
@@ -256,7 +274,7 @@ def vessel_density(
 
     Args:
         graph: The input graph.
-        img_shape: Size of the image per dimension.
+        img_shape: Size of the image per dimension (default: the graph's ``img_shape``).
         pix_size: Physical size of each pixel per dimension. Defaults to the graph's
             ``pix_size`` attribute, or ones if not set.
         img_roi: Optional binary mask. Only vessels inside the mask are included.
@@ -272,11 +290,9 @@ def vessel_density(
             ``img_roi`` shape does not match ``img_shape``.
     """
 
+    img_shape = _get_img_shape(graph, img_shape)
     pix_size = _get_pix_size(graph, img_shape, pix_size)
 
-    if len(pix_size) != len(img_shape):
-        raise ValueError("The length of pix_size must match the length of img_shape.")
-    
     if img_roi is not None and img_roi.shape != img_shape:
         raise ValueError("The shape of img_roi must match the shape of img_shape.")
 
@@ -288,7 +304,7 @@ def vessel_density(
 
 def branch_point_density(
         graph: nx.MultiGraph, 
-        img_shape: tuple | np.ndarray, 
+        img_shape: tuple | np.ndarray | None = None,
         pix_size: tuple | np.ndarray | None = None,
         img_roi: np.ndarray | None = None, 
         scale_factor: float = 1.0
@@ -297,7 +313,7 @@ def branch_point_density(
 
     Args:
         graph: The input graph.
-        img_shape: Size of the image per dimension.
+        img_shape: Size of the image per dimension (default: the graph's ``img_shape``).
         pix_size: Physical size of each pixel per dimension. Defaults to the graph's
             ``pix_size`` attribute, or ones if not set.
         img_roi: Optional binary mask. Only branching points inside the mask are counted.
@@ -311,11 +327,9 @@ def branch_point_density(
             ``img_roi`` shape does not match ``img_shape``.
     """
 
+    img_shape = _get_img_shape(graph, img_shape)
     pix_size = _get_pix_size(graph, img_shape, pix_size)
 
-    if len(pix_size) != len(img_shape):
-        raise ValueError("The length of pix_size must match the length of img_shape.")
-    
     if img_roi is not None and img_roi.shape != img_shape:
         raise ValueError("The shape of img_roi must match the shape of img_shape.")
 
@@ -479,7 +493,7 @@ def tortuosity(
         Mean tortuosity across all sufficiently long edges.
     """
 
-    pix_size = _get_pix_size(graph, graph.graph["img_shape"], pix_size)
+    pix_size = _get_pix_size(graph, None, pix_size)
 
     length_threshold = scale/2**0.5
 
@@ -488,47 +502,58 @@ def tortuosity(
                      pix_size=pix_size, use_valid=use_valid,
                      path_attr=_edge_polyline_attr(_get_geometry(graph, geometry)))
 def measure_edges(
-        graph: nx.MultiGraph, 
-        bin_img: np.ndarray, 
-        method: str = "voxel", 
+        graph: nx.MultiGraph,
+        bin_img,
+        method: str = "smoothed",
         pix_size: tuple | np.ndarray | None = None,
         smooth_sigma: float = 1.0,
         ):
-    """Measures the geometry of every edge, in place, with the "voxel" or "smoothed" method.
+    """Measures the geometry of every edge, in place, with the "smoothed" (default) or "voxel"
+    method. Works on 2D and 3D graphs.
 
-    Both methods write the same edge attributes, in physical units (for "voxel", radii use
-    the mean of ``pix_size``, as an isotropic image is assumed; for "smoothed", the in-plane
-    pixel size):
+    Both methods write the same edge attributes, in physical units:
     - ``mean_radius``, ``min_radius``, ``max_radius``: radius of the vessel away from the
       junctions;
-    - ``radii``: radius at each voxel of the edge ``path``;
-    - ``points``: (n, 3) polyline of the vessel, in voxels, from the center of min(u, v) to
-      the center of max(u, v);
+    - ``radii``: radius at each pixel or voxel of the edge ``path``;
+    - ``points``: (n, ndim) polyline of the vessel, in pixels or voxels, from the center of
+      min(u, v) to the center of max(u, v);
     - ``measured_length``: arc length of ``points``;
     - ``tortuosity``: ``measured_length`` / end-to-end distance (NaN for self-loops).
 
     Methods:
-    - "voxel": radii from the 3D distance transform (``assign_edge_radius`` and
-      ``assign_centerline_radii``, which also writes ``outer_length``); ``points`` is the
-      voxel path with the node centers.
     - "smoothed": radii from the in-plane distance transform (not inflated by the axial
-      blur); ``points`` is smoothed along the path, with leaf tips extended to the label
-      surface (``pyvane.metrics.smoothed``). Needs a 3D image.
+      blur), in units of the in-plane pixel size; ``points`` is smoothed along the path, with
+      leaf tips extended to the label surface (``pyvane.metrics.smoothed``; 2D graphs through a
+      one-slice lift). On ideal 3D labels, length density within 2% of the GT and radius
+      within 2% (vasynth E036); on drawn 2D shapes, length within 2.5% (E044).
+    - "voxel": radii from the distance transform (``assign_edge_radius`` and
+      ``assign_centerline_radii``, which also writes ``outer_length``), scaled by the mean
+      of the spacing, as if the pixels were square or the voxels cubic; ``points`` is the
+      voxel path with the node centers. Biased: staircase paths make the length 7-11% long
+      on ideal 3D labels and up to 8% in 2D, and on anisotropic labels (Z spacing in um
+      larger than XY) the radius is 16-19% low (E036, E044).
+
+    The radius measured on a thresholded label is the label's half-width, which is larger
+    than the vessel's: by 16% to 51% at the benchmark's 3D segmentation defaults (E036) and
+    14% to 41% with the 2D defaults (E044), depending on the modality and on the threshold.
 
     The method is recorded in ``graph.graph["geometry"]``, which ``vessel_density`` and
     ``tortuosity`` use by default.
 
     Args:
-        graph: Graph from ``create_graph`` (either method).
-        bin_img: The binary image the graph was made from.
-        method: "voxel" or "smoothed".
-        pix_size: Physical size of each pixel per dimension. Defaults to the graph's
-            ``pix_size`` attribute, or ones if not set.
+        graph: Graph from ``pyvane.graph.build`` and a ``Refiner`` (or ``create_graph``).
+        bin_img: The binary image the graph was made from, an array or a ``Volume``.
+        method: "smoothed" or "voxel".
+        pix_size: Physical size of each pixel per dimension. Defaults to the spacing of
+            ``bin_img`` if it is a Volume, else the graph's ``spacing``, else ones.
         smooth_sigma: Smoothing of the "voxel" ``radii`` (see ``assign_centerline_radii``).
     """
 
     if method not in GEOMETRIES:
         raise ValueError(f'Unknown method "{method}"; use one of {GEOMETRIES}.')
+    if isinstance(bin_img, Volume):
+        pix_size = bin_img.spacing if pix_size is None else pix_size
+        bin_img = bin_img.data
     pix_size = _get_pix_size(graph, bin_img.shape, pix_size)
 
     if method == "smoothed":

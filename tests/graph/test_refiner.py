@@ -98,3 +98,29 @@ def test_variations_and_decisions(draw):
                for d in result.decisions)
     assert graph.number_of_nodes() >= result.graph.number_of_nodes()       # the input is not changed
     assert result.graph.graph["params"]["steps"][2] == ["PruneSpurs", {"reach": 3.0}]
+
+
+MEASURED = {("PruneSpurs", "remove_leaf"), ("PruneSpurs", "remove_edge"), ("RemoveContacts", "remove_contact"),
+            ("CollapseJunctions", "merge_junctions"), ("CollapseJunctions", "remove_edge"),
+            ("MergeTunnels", "merge_tunnel")}
+
+
+@pytest.mark.parametrize("path", IMAGES_2D, ids=lambda p: p.name)
+def test_decisions_carry_their_measured_value(path):
+    """Each removal's value lies on the removing side of its threshold; the changes made as
+    consequences (degree-2 merges after a leaf removal, edges moved onto a merged junction)
+    have their own actions and no value."""
+    label = label_2d(path)
+    result = ref.default(2).run(build(skeletonize(label, method="lee")), label)
+    for d in result.decisions:
+        if d.action in ("merge_degree_two", "merge_edge", "move_edge") or d.step == "MergeDegreeTwo":
+            assert np.isnan(d.value)
+        if not np.isfinite(d.value):
+            continue
+        assert (d.step, d.action) in MEASURED
+        if d.step == "MergeTunnels":
+            assert d.value <= d.threshold
+        else:
+            assert d.value < d.threshold
+    leaves = [d for d in result.decisions if (d.step, d.action) == ("PruneSpurs", "remove_leaf")]
+    assert all(np.isfinite(d.value) and d.threshold == 2.5 for d in leaves)

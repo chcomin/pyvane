@@ -568,18 +568,25 @@ def map_foreground_to_graph(
     
     return labeled_volume, id_cl_map, id_node_map
 
-def build(skel_img: np.ndarray, keep_rings: bool = True) -> nx.MultiGraph:
+def build(skel_img, keep_rings: bool = True, spacing=None) -> nx.MultiGraph:
     """The graph of a skeleton before refinement (docs/interface_design.md, section 5.3): every
     skeleton branch as an edge, the pixel clusters at junctions collapsed into single nodes and
     the degree-2 nodes this leaves merged (``graph_from_skeleton``, ``remove_clusters``), as
     ``create_graph`` builds it before refining. Works in 2D and 3D; no knobs.
 
+    ``graph.graph`` records ``img_shape``, ``ndim`` and ``spacing``, which the measures read.
+
     Args:
-        skel_img: The skeleton, a binary array.
+        skel_img: The skeleton, a binary array or a ``Volume``.
         keep_rings: Whether pure rings (isolated loops) are kept.
+        spacing: The pixel or voxel size in um (default: the Volume's, or ones).
     """
-    return remove_clusters(graph_from_skeleton(skel_img, keep_rings=keep_rings), remove_degree_two=True,
-                           keep_rings=keep_rings)
+    from pyvane.volume import as_volume
+    vol = as_volume(skel_img, spacing)
+    graph = remove_clusters(graph_from_skeleton(vol.data, keep_rings=keep_rings), remove_degree_two=True,
+                            keep_rings=keep_rings)
+    graph.graph.update({"ndim": vol.ndim, "spacing": vol.spacing})
+    return graph
 
 
 def create_graph(
@@ -675,6 +682,9 @@ def create_graph(
     result = refiner.run(build(skel_img, keep_rings=keep_rings), bin_img)
     simple_graph = result.graph
     simple_graph.graph["params"] = params
+    # No spacing is given here: leave it unset, so the measures read a pix_size set on the
+    # graph later, as before
+    del simple_graph.graph["spacing"]
 
     if not full_output:
         return simple_graph
