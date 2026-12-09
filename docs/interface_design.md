@@ -491,6 +491,29 @@ both dimensions.
    - Then the public doc: per-group suggestions, knob sensitivity and interactions (E033,
      E044), options, and the radius caveat.
 
+## 7b. Known problems left for after the redesign
+
+Found by the visual checks (`_visual_checks`, redone for the new interface on 2026-12-09) and
+older than the redesign (the same graphs on master), except the first, which the redesign
+exposes by putting `BridgeGaps` in the 3D default. Decided (user, 2026-12-09): finish the
+redesign first and return to them with vasynth.
+
+- **Gap bridging in tall labels.** In labels much taller than wide (the elongated variant, like
+  confocal labels), `PlaceLeafTips` leaves vessel ends 2-4 voxels above or below the axis, so
+  the end directions tilt along Z and `BridgeGaps` misses breaks that it bridges in round
+  labels; pieces at different depths whose labels overlap in Z are joined. A longer direction
+  span or Z divided by the label's elongation fixes only half of the cases (06_gap_bridging).
+  E045 evaluated the rule in 3D on 10x and 20x only.
+- **Leaf tips in tall labels** (`PlaceLeafTips`): the residual climb above (the cause).
+- **Tunnels and real loops** (`MergeTunnels`): at width 3, two thin vessels 18 voxels apart
+  (radius 2, about 14 voxels of background between them) are merged as the two paths around a
+  hole: the label width, 2 x the distance to the background + 1, is about 7 voxels there
+  (03_tunnel_width, real_loops).
+- **Border tips** (`MarkBorder`): a vessel leaving a face at 60 degrees is not flagged in a
+  round 3D label, and a vessel running along a face has one end flagged (04_border).
+- **A branch cut by the top face** is removed: the skeleton stops before the face (known since
+  2026-11-22; 01_spur_reach, z_branches).
+
 ## 8. Costs and risks
 
 - **More names to learn** (about a dozen classes). Mitigation: `pv.extract(vol)` with defaults
