@@ -1,0 +1,182 @@
+# Choosing settings
+
+`pv.extract(vol)` runs pyvane's defaults for the data's dimension. This guide says how well they
+work, when to change them, and what each setting trades. It is based on vasynth, a generator of
+synthetic stacks with a known vessel graph, built to match four real acquisitions of mouse
+cortex. Every number below comes from those stacks, unless it says "VessMAP" (real 2D images
+with manual labels).
+
+| objective | pixel size | Z step | images |
+|---|---|---|---|
+| Zeiss Apotome 10x/0.45, dense networks | 0.908 um | 1 um | stacks of about 50 um |
+| Zeiss Apotome 10x/0.45, sparse networks | 0.908 um | 1 um | stacks of about 50 um |
+| Zeiss Apotome 20x/0.8, superficial layers | 0.454 um | 1 um | stacks of about 33 um |
+| Zeiss LSM confocal 10x/0.3 | 0.3308 um | 1 um | sections shrunk to about 55 um |
+
+The 2D images are maximum projections of the same stacks, and the VessMAP crops (real
+Apotome projections). Counts are per 400 x 400 um field. The evaluation logs are in vasynth
+(`docs/logs/E0nn`); they are cited by id.
+
+## What the graph gets wrong
+
+The errors are counted by class: a **junction** missed or added, a vessel **end** missed or
+added (an added end is usually a **spur**, a short branch that is an artifact of the
+skeleton), a **loop** missed or added, and a **piece** (a connected part of the network) split
+or merged. The defaults' main errors:
+
+- **3D, dense 10x networks** are the hardest: about 100 of 240 junctions missed per field, mostly where vessels touch in the image or where the label is broken.
+- **Spurs** are the most common extra: the blur along Z makes each vessel's label taller than
+  wide, and its skeleton grows branches up and down.
+- **Two vessels in contact** (touching in the image, at different depths or side by side)
+  often become a false junction or a false loop.
+
+## Per-objective settings
+
+The defaults are one setting per dimension. Where an objective's evaluated setting differs, the
+defaults cost (vasynth E048): at 20x about 12 more missed ends per field; on confocal about 44
+more spurs; on dense 10x about 11 more missed junctions and 5 more split pieces; in 2D on dense
+10x about 13 more split pieces. With the settings below, `extract` reproduces the evaluated
+pipelines.
+
+### 3D
+
+| objective | `k` | `smoothing_um` (Z, Y, X) | `background_radius_px` | `min_component` (um3) |
+|---|---|---|---|---|
+| default | 2.5 | 1.0 | 40 | 412 |
+| Apotome 10x, dense | 2.34 | (0.5, 0.908, 0.908) | 40 | 412 |
+| Apotome 10x, sparse | 3.72 | (0.5, 0.908, 0.908) | 40 | 412 |
+| Apotome 20x | 4.5 | 1.0 | 40 | 103 |
+| confocal 10x | 2.36 | 1.0 | 200 | 547 |
+
+```python
+from dataclasses import replace
+import pyvane as pv
+
+vol = pv.io.read_czi("stack.czi", channel="488")
+seg = pv.pipeline.default_config(vol).segmentation       # the defaults, with the axial blur estimated from vol
+net = pv.extract(vol, segmentation=replace(seg, k=4.5, min_component=103))     # 20x
+
+# confocal: estimate the blur with the larger background window too
+sigma = pv.optics.estimate_axial_sigma(vol, background_radius_px=200)
+seg = replace(seg, k=2.36, background_radius_px=200, min_component=547,
+              sharpening=pv.segment.AxialSharpening(sigma))
+```
+
+### 2D
+
+| objective | `k` |
+|---|---|
+| default | 0.2 |
+| Apotome 10x, dense | 0.02 |
+| Apotome 10x, other | 0.60 |
+| Apotome 20x | 0.33 |
+
+These are the median thresholds of VessMAP's manual labels for each objective (E037). In 2D the
+threshold alone recovers the evaluated pipeline. There is no confocal value.
+
+```python
+net = pv.extract(image, segmentation=replace(pv.segment.default(2), k=0.33))
+```
+
+### Other objectives
+
+Start from the defaults and look at the label (`net.label`) over the image. The threshold `k` is
+in units of the image's noise (the robust standard deviation of the contrast), so it carries
+over between images of one objective, but not between objectives: what matters is how bright
+the thinnest vessels are against the noise. For an objective with smaller pixels, lower
+`min_component` with the pixel's area, as for 20x.
+
+## The settings and what they trade
+
+Every setting trades one kind of error for another; none has a value that is best for every
+class. Raising or lowering one moves the errors as below.
+
+### Segmentation (`pv.segment.LocalThreshold`)
+
+- **`k`**, the threshold in noise units. Higher: fewer background fragments and spurs, more
+  faint vessels missed and more vessels broken into pieces. The most important setting after
+  the leaf rule below.
+- **`min_component`**, the smallest piece of label kept. Lower: more real small pieces found,
+  many more background fragments kept. At 10x, 103 um3 instead of 412 finds about 3-14 fewer
+  missed ends per field but adds 60-100 spurs and 30-45 false pieces; at 20x and on confocal
+  206 um3 is a mild trade (E050).
+- **`background_radius_px`**, the window of the local background. A window too small for the
+  largest vessels lifts the background around them; confocal needs 200 pixels.
+- **`smoothing_um`**, the pre-smoothing. Less smoothing along Z (0.5 um) keeps vessels stacked
+  in Z apart at 10x.
+- **`sharpening`** (3D), an unsharp mask along Z with the objective's axial blur, estimated
+  from the stack (`pv.optics.estimate_axial_sigma`). It removes most of the blur above and
+  below vessels and is the largest single gain in 3D (E027). If the stack has too few thin
+  bright vessels for the estimate, `extract` warns and leaves it out; it can then be given by
+  hand: `pv.segment.AxialSharpening(axial_sigma_um)`.
+
+### Refinement (`pv.refine`)
+
+Every step compares a length with the local vessel radius (the distance to the background
+within the vessel's slice), so its setting is in radii and works at any pixel size. In 3D, the
+steps that judge whether a piece of the skeleton stays inside a vessel divide its length along
+Z by how many times taller than wide the label is.
+
+- **`PruneSpurs(reach)`**: a side branch is removed if it reaches less than `reach` radii out of
+  its parent vessel, in the image plane (3D 2.0, 2D 2.5). The critical setting: a step of 0.5
+  moves the spurs by 22-58% (E033). Lower: more short real branches and junctions kept, many
+  more spurs (dense 10x in 3D: from 2.5 to 1.0, about 280 more spurs per field). In 2D, 3
+  removes more spurs for a few more missed junctions and ends (E044). In 3D a branch whose end
+  matches an end of the graph of the label's projection along Z is kept.
+- **`CollapseJunctions(reach)`**: two junctions closer than `reach` times the sum of their
+  radii become one (3D 1.0, 2D 1.5). Higher: fewer junctions split in two, more close real
+  junctions merged (3D, from 1.0 to 1.5: about 4 more missed and 7 fewer extra junctions per
+  dense 10x field; E049). In 2D it moves little.
+- **`MergeTunnels(width)`**: two paths between the same junctions that stay within `width`
+  label widths of each other are merged, as the two sides of a hole in the label (3.0). Above
+  3 it changes little; lower adds false loops. It also merges real tight loops (see the
+  limitations).
+- **`BridgeGaps(max_gap)`**: two vessel ends that face each other across a gap of at most
+  `max_gap` radii of the larger end, each pointing at the other within 45 degrees, are joined
+  (6; 3D default, 2D option). Higher: more breaks closed, more false joins.
+- **`SplitCrossings(bend)`** (2D option): a junction where two vessels cross in the projection
+  is split into the two vessels, when their arms continue straight within `bend` degrees (45).
+  On clean labels it is right about 85% of the time (E042).
+- `RemoveContacts`, `MergeDegreeTwo`, `PlaceLeafTips` and `MarkBorder` have no setting: a thin
+  short bridge between two vessels is removed, nodes with two edges are merged, vessel ends are
+  moved to where the vessel ends, and ends on the image's edges are flagged (`border=True`).
+
+### The 2D options
+
+With `pv.refine.default(2).append(pv.refine.SplitCrossings(), pv.refine.BridgeGaps())`, per
+field: 3-31 fewer spurs and 2-15 fewer split pieces, for 1-4 more missed or extra junctions
+(E048). They are off by default because the crossing split costs junctions where the label is
+noisy.
+
+## Measures
+
+- **Lengths and radii** are measured on a smoothed centerline (`measure="smoothed"`), in um.
+  Length densities are within 2% of the true ones on the Apotome stacks and 7-12% high on
+  confocal.
+- **Radii are too large**: the radius is the label's half-width, which is larger than the
+  vessel's by 16-51% in 3D (E036) and 14-41% in 2D (E044), depending on the objective and the
+  threshold. Compare radii between images of one objective and threshold, not as absolute
+  values.
+- **The Z step.** The stack's Z spacing is the stage's step. When the mounting medium's
+  refractive index differs from the immersion's (an air objective into a medium of index about
+  1.4), the focus moves farther than the stage; the tissue may also have shrunk.
+  `axial_correction` (in `read_czi`, or `vol.with_axial_correction(1.4)`) multiplies the Z
+  distances of the measures only. Everything else works on the stack as the microscope
+  sampled it, so the graph does not depend on the correction, and it can be left at 1 when it
+  is unknown (E049). Only lengths along Z, volumes and densities per volume change with it.
+- **Densities** (`net.measures()`) are per mm3 in 3D and per mm2 in 2D.
+
+## Known limitations
+
+- **Real images.** On VessMAP's real projections, the graph finds 55-65% of the manually
+  labelled junctions, and 71-81% of its junctions are in the manual labels; two annotators
+  agree with each other far better (E044). Faint vessels that annotators draw are missed.
+- **Gaps in tall labels.** In labels much taller than wide (confocal), vessel ends are left a
+  few voxels above or below the vessel's axis, and `BridgeGaps` misses breaks it closes in
+  rounder labels.
+- **Tight real loops.** `MergeTunnels` at width 3 merges two thin vessels that join the same
+  junctions up to 3 label widths apart (18 pixels for vessels of radius 2), as if they were the
+  two sides of a hole.
+- **Edges of the image.** A vessel leaving the image at a steep angle may not be flagged as a
+  border end, and a vessel running along an edge may have one end flagged. A branch cut by the
+  top or bottom face of a stack is removed: its skeleton stops before the face.

@@ -21,7 +21,7 @@ net.measures()                                          # length and branch-poin
 net.graph                                               # a networkx MultiGraph
 ```
 
-`extract` segments the image, skeletonizes the label, builds and refines the graph and measures its edges. Each stage can be replaced (`segmentation=`, `refinement=`, ...), or called on its own: `pv.segment`, `pv.skeletonize`, `pv.graph.build`, `pv.refine`, `pv.metrics.measure_edges`. The configuration used is in `net.config`.
+`extract` segments the image, skeletonizes the label, builds and refines the graph and measures its edges. Each stage can be replaced (`segmentation=`, `refinement=`, ...), or called on its own: `pv.segment`, `pv.skeletonize`, `pv.graph.build`, `pv.refine`, `pv.metrics.measure_edges`. The configuration used is in `net.config`. [docs/guide.md](docs/guide.md) gives the settings per objective, what each setting trades, and the known limitations.
 
 
 ### 3D Blood Vessel Image

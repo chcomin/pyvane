@@ -506,9 +506,12 @@ both dimensions.
        3D default (section 5.4);
      - vasynth's scorer judges each grid against its own reference, whose tolerance grows
        with the voxel size, so grids must be compared on one reference.
-   - pyvane's tests.
-   - Then the public doc: per-group suggestions, knob sensitivity and interactions (E033,
-     E044), options, and the radius caveat.
+   - The default smallest component stays 412 um3 (vasynth E050: 10x keeps many more
+     background fragments at every lower value).
+   - pyvane's tests (1188 pass).
+   - Done (2026-12-09): the public guide, `docs/guide.md` (linked from the readme): the
+     per-objective settings (3D recipes, 2D k), what each setting trades, the 2D options, the
+     measures (radius caveat, axial correction), the known limitations (section 7b).
 
 ## 7b. Known problems left for after the redesign
 
