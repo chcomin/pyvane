@@ -8,9 +8,20 @@
 
 Functions are provided for measuring blood vessel density, number of bifurcation points and tortuosity, but other metrics can be implemented. The created graphs are objects from the [Networkx](https://networkx.org/) libray.
 
-🔴 **PyVaNe is undergoing significant changes! A new graph creation methodology has been implemented and neural network segmentation will be added soon. See the [graph creation](examples/Graph%20creation.ipynb) example for an overview of the graph functionalities.**
+🔴 **PyVaNe is undergoing significant changes.** The examples [2D image](examples/1%20-%20Graph%20creation.ipynb) and [3D stack](examples/2%20-%203D%20Analysis.ipynb) show the current interface.
 
-**The pipeline functionality has been temporarily removed. Please use the individual functions instead.**
+### Quick start
+
+```python
+import pyvane as pv
+
+vol = pv.io.read_czi("stack.czi", channel="488")       # or pv.io.read_image, or pv.Volume(array, spacing)
+net = pv.extract(vol)                                   # 2D or 3D: the defaults for the data's dimension
+net.measures()                                          # length and branch-point density, radius, tortuosity
+net.graph                                               # a networkx MultiGraph
+```
+
+`extract` segments the image, skeletonizes the label, builds and refines the graph and measures its edges. Each stage can be replaced (`segmentation=`, `refinement=`, ...), or called on its own: `pv.segment`, `pv.skeletonize`, `pv.graph.build`, `pv.refine`, `pv.metrics.measure_edges`. The configuration used is in `net.config`.
 
 
 ### 3D Blood Vessel Image

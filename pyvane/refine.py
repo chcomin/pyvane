@@ -64,7 +64,8 @@ from pyvane.graph.refinement import (
 from pyvane.volume import as_volume
 
 __all__ = [
-    "Decision", "Context", "Step", "Refiner", "RefineResult", "default", "from_knobs",
+    "Decision", "Context", "Step", "Refiner", "RefineResult", "default", "from_knobs", "from_dict",
+    "STEPS",
     "MergeDegreeTwo", "RemoveContacts", "PruneSpurs", "CollapseJunctions", "MergeTunnels",
     "PlaceLeafTips", "MarkBorder", "SplitCrossings", "BridgeGaps",
 ]
@@ -200,8 +201,8 @@ class MergeDegreeTwo:
     """Merges the two edges of every degree-2 node into one (``remove_degree_two_nodes``).
     Housekeeping, no knob."""
 
-    name: str = field(default="MergeDegreeTwo", init=False)
-    ndims: tuple = field(default=(2, 3), init=False)
+    name: str = field(default="MergeDegreeTwo", init=False, repr=False)
+    ndims: tuple = field(default=(2, 3), init=False, repr=False)
 
     def prepare(self, graph, ctx):
         pass
@@ -216,8 +217,8 @@ class RemoveContacts:
     """Removes thin, short bridges between two vessels (contacts), with two fixed ratios
     (``remove_false_anastomoses``). No knob."""
 
-    name: str = field(default="RemoveContacts", init=False)
-    ndims: tuple = field(default=(2, 3), init=False)
+    name: str = field(default="RemoveContacts", init=False, repr=False)
+    ndims: tuple = field(default=(2, 3), init=False, repr=False)
 
     def prepare(self, graph, ctx):
         pass
@@ -242,8 +243,8 @@ class PruneSpurs:
     is kept. Higher ``reach``: fewer spurs, more short real branches lost."""
 
     reach: float = SPUR_REACH
-    name: str = field(default="PruneSpurs", init=False)
-    ndims: tuple = field(default=(2, 3), init=False)
+    name: str = field(default="PruneSpurs", init=False, repr=False)
+    ndims: tuple = field(default=(2, 3), init=False, repr=False)
 
     def prepare(self, graph, ctx):
         if ctx.ndim == 3:
@@ -274,8 +275,8 @@ class CollapseJunctions:
     close real junctions merged."""
 
     reach: float = JUNCTION_REACH
-    name: str = field(default="CollapseJunctions", init=False)
-    ndims: tuple = field(default=(2, 3), init=False)
+    name: str = field(default="CollapseJunctions", init=False, repr=False)
+    ndims: tuple = field(default=(2, 3), init=False, repr=False)
 
     def prepare(self, graph, ctx):
         pass
@@ -302,8 +303,8 @@ class MergeTunnels:
     merged."""
 
     width: float = TUNNEL_WIDTH
-    name: str = field(default="MergeTunnels", init=False)
-    ndims: tuple = field(default=(2, 3), init=False)
+    name: str = field(default="MergeTunnels", init=False, repr=False)
+    ndims: tuple = field(default=(2, 3), init=False, repr=False)
 
     def prepare(self, graph, ctx):
         elongation = 1.0
@@ -336,8 +337,8 @@ class PlaceLeafTips:
     uses the reach of the refiner's ``PruneSpurs`` step (pyvane's behaviour since 2.0)."""
 
     guide_reach: float | None = None
-    name: str = field(default="PlaceLeafTips", init=False)
-    ndims: tuple = field(default=(3,), init=False)
+    name: str = field(default="PlaceLeafTips", init=False, repr=False)
+    ndims: tuple = field(default=(3,), init=False, repr=False)
 
     def prepare(self, graph, ctx):
         reach = self.guide_reach if self.guide_reach is not None else ctx.extras.get("spur_reach", SPUR_REACH)
@@ -355,8 +356,8 @@ class MarkBorder:
     """Marks the tips of vessels cut by the XY faces of the image (``border=True``) and moves
     them to the face (``border.mark_border``). Housekeeping, no knob."""
 
-    name: str = field(default="MarkBorder", init=False)
-    ndims: tuple = field(default=(2, 3), init=False)
+    name: str = field(default="MarkBorder", init=False, repr=False)
+    ndims: tuple = field(default=(2, 3), init=False, repr=False)
 
     def prepare(self, graph, ctx):
         pass
@@ -377,8 +378,8 @@ class SplitCrossings:
     more real junctions split."""
 
     bend: float = 45.0
-    name: str = field(default="SplitCrossings", init=False)
-    ndims: tuple = field(default=(2,), init=False)
+    name: str = field(default="SplitCrossings", init=False, repr=False)
+    ndims: tuple = field(default=(2,), init=False, repr=False)
 
     def prepare(self, graph, ctx):
         pass
@@ -398,8 +399,8 @@ class BridgeGaps:
     ``max_gap``: more breaks closed, more false joins."""
 
     max_gap: float = 6.0
-    name: str = field(default="BridgeGaps", init=False)
-    ndims: tuple = field(default=(2, 3), init=False)
+    name: str = field(default="BridgeGaps", init=False, repr=False)
+    ndims: tuple = field(default=(2, 3), init=False, repr=False)
 
     def prepare(self, graph, ctx):
         pass
@@ -546,12 +547,32 @@ class Refiner:
         return RefineResult(graph, decisions, passes, ctx.trash_paths, ctx.edt_bg)
 
     def to_dict(self) -> dict:
-        """The refiner as plain data: step names and knobs, in order."""
+        """The refiner as plain data: step names and knobs, in order (``from_dict`` rebuilds
+        it)."""
         def knobs(s):
             return {k: v for k, v in vars(s).items() if k not in ("name", "ndims")}
         return {"steps": [[s.name, knobs(s)] for s in self.steps],
                 "then": [[s.name, knobs(s)] for s in self.then],
                 "max_passes": self.max_passes, "keep_rings": self.keep_rings}
+
+
+def from_dict(d: dict, steps: dict | None = None) -> Refiner:
+    """The refiner recorded by ``Refiner.to_dict``.
+
+    Args:
+        d: The record.
+        steps: Step classes by name for steps that are not pyvane's (e.g. a user's own step);
+            pyvane's are in ``STEPS``.
+    """
+    known = {**STEPS, **(steps or {})}
+
+    def build(entries):
+        unknown = [name for name, _ in entries if name not in known]
+        if unknown:
+            raise ValueError(f"unknown steps {unknown}; pass their classes in `steps`")
+        return tuple(known[name](**knobs) for name, knobs in entries)
+    return Refiner(steps=build(d["steps"]), then=build(d["then"]), max_passes=d.get("max_passes", 50),
+                   keep_rings=d.get("keep_rings", True))
 
 
 def default(ndim: int) -> Refiner:
@@ -585,3 +606,8 @@ def from_knobs(ndim: int, spur_reach: float = SPUR_REACH, junction_reach: float 
     return Refiner(steps=(MergeDegreeTwo(), RemoveContacts(), *spurs, CollapseJunctions(reach=junction_reach),
                           MergeTunnels(width=tunnel_width)),
                    then=(*tips, MarkBorder()), keep_rings=keep_rings)
+
+
+# pyvane's steps by name, for ``from_dict``
+STEPS = {cls.__name__: cls for cls in (MergeDegreeTwo, RemoveContacts, PruneSpurs, CollapseJunctions,
+                                       MergeTunnels, PlaceLeafTips, MarkBorder, SplitCrossings, BridgeGaps)}

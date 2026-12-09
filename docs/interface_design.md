@@ -1,7 +1,7 @@
 # pyvane's interface: a design proposal
 
 Draft 2 for review, 2026-12-08; the user's answers to section 9 are recorded there (same day).
-Implemented on the branch interface-v3 (not merged): migration steps 1-3 (section 7), except
+Implemented on the branch interface-v3 (not merged): migration steps 1-4 (section 7), except
 `CutDippedZBridges`.
 
 Draft 1 (2026-12-06) had defaults for 3D stacks only. Draft 2 adds the 2D column, from vasynth's
@@ -382,6 +382,22 @@ pv.extract(vol, **pv.config_from_dict(d))   # rebuild a run from its record
 
 - `extract` is a short function, not a stateful object. Users who want to stop after one stage
   call the stages directly.
+- As implemented (step 4, `pyvane/pipeline.py`): `extract(vol, spacing=None, *, segmentation,
+  resample, skeleton, refinement, measure)`.
+  - In 3D, by default it resamples the stack along Z first (`resample=True`) and, when no
+    segmentation is given, sharpens with the axial blur estimated from the stack as acquired
+    (E046, E047). If the estimate fails (fewer than 20 usable peaks), it warns and leaves the
+    sharpening out. The estimated blur is written into `net.config`, so a rebuilt run does
+    not estimate again.
+  - `Network` holds `volume` (the image segmented, resampled in 3D), `label`, `skeleton`,
+    `raw_graph`, `graph`, `decisions` and `config`. `measures()` gives the region size, total
+    length, length density (mm / mm3 or mm / mm2), branch points and their density, and the
+    length-weighted mean radius and tortuosity, with the spacing taken as um.
+  - `Config.to_dict()` is JSON data, stored in `graph.graph["params"]`;
+    `config_from_dict(d, steps=None)` returns `extract`'s keyword arguments. Refinement steps
+    are rebuilt by name from `refine.STEPS`; a user's own steps are passed in `steps`.
+  - `Config.check(ndim)` runs before any stage: sharpening, resampling or a 3D-only step on
+    2D data, or an unknown skeleton or measure method, raise.
 - It checks that every given stage fits `vol.ndim`, so a 3D configuration passed with a 2D
   image raises at once.
 
@@ -457,9 +473,20 @@ both dimensions.
    - The decisions' values and thresholds (section 5.4) were added in this step.
 4. **Top layer.** `extract`, `Network`, the config dicts; the example notebooks updated, with
    one 2D and one 3D example.
+   - Done (2026-12-09): section 5.6. The notebooks `examples/1 - Graph creation.ipynb` (2D, a
+     20x VessMAP crop at 0.454 um) and `examples/2 - 3D Analysis.ipynb` (3D) use `extract`, the
+     stages one by one, the decisions and the measures, and were run to fill their outputs.
+     `tests/test_pipeline.py`: the stages equal the calls one by one, the configuration's
+     round trip through JSON gives the same graph, and the dimension checks.
 5. **Confirmation and docs.**
    - One confirmation run of the new defaults through vasynth on the test windows, 3D and 2D:
      it must reproduce E034's best 3D pipeline and E044's 2D runs.
+   - Open (found in step 4): vasynth segments on the stage's Z grid and refines and measures
+     with the physical Z spacing (stage step x 1.4). A pyvane user who reads a stack with
+     `axial_correction=1.4` runs every stage on the physical spacing, so the resampled grid
+     has 1.4 times more slices and the segmentation's Z smoothing and smallest component
+     change meaning. The confirmation run should include this order, to see whether the
+     graphs change and which order the documentation recommends.
    - pyvane's tests.
    - Then the public doc: per-group suggestions, knob sensitivity and interactions (E033,
      E044), options, and the radius caveat.

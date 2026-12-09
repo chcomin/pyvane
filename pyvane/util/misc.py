@@ -211,7 +211,7 @@ def graph_to_img(
     Args:
         graph: Graph whose nodes contain 'pixels' and optionally 'center' attributes,
             and whose edges contain a 'path' attribute.
-        img_shape: Shape of the output image. If None, uses `graph.graph['shape']`.
+        img_shape: Shape of the output image. If None, uses `graph.graph['img_shape']`.
         node_color: RGB color for the center pixel of each node.
         node_pixels_color: RGB color for all non-center pixels of each node.
         edge_color: RGB color for the edge path pixels.
@@ -223,7 +223,7 @@ def graph_to_img(
     """
 
     if img_shape is None:
-        img_shape = graph.graph["shape"]
+        img_shape = graph.graph["img_shape"]
 
     if out_img is None:
         out_img = np.zeros((*img_shape, 3), dtype=np.uint8)

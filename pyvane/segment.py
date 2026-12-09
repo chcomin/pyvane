@@ -94,6 +94,23 @@ class LocalThreshold:
             data = self.sharpening.apply(data, vol.spacing[0])
         return data
 
+    def to_dict(self) -> dict:
+        """The segmenter as plain data (``from_dict`` rebuilds it)."""
+        smoothing = self.smoothing_um
+        return {"k": self.k, "smoothing_um": list(smoothing) if np.ndim(smoothing) else smoothing,
+                "background_radius_px": self.background_radius_px, "min_component": self.min_component,
+                "max_hole": self.max_hole,
+                "sharpening": None if self.sharpening is None else vars(self.sharpening).copy()}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "LocalThreshold":
+        """The segmenter recorded by ``to_dict``."""
+        d = dict(d)
+        sharpening = d.pop("sharpening", None)
+        smoothing = d.pop("smoothing_um", 1.0)
+        return cls(**d, smoothing_um=tuple(smoothing) if np.ndim(smoothing) else smoothing,
+                   sharpening=None if sharpening is None else AxialSharpening(**sharpening))
+
     def apply(self, vol: Volume | np.ndarray, spacing=None) -> Volume:
         """The boolean label of ``vol``, a Volume with its spacing. ``last_info`` then holds the
         noise level, the threshold and the contrast."""
