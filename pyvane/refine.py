@@ -19,8 +19,8 @@ threshold it compared it with, in the same units:
   ``reach``;
 - ``MergeTunnels``: the largest distance between the two paths, in local label widths,
   against ``width``;
-- ``BridgeGaps``: the gap in um, against ``max_gap``; ``SplitCrossings``: the largest bend,
-  against ``bend``.
+- ``BridgeGaps``: the gap in radii of the larger tip, against ``max_gap``;
+  ``SplitCrossings``: the larger bend of the two lines, in degrees, against ``bend``.
 
 The changes a step makes as a consequence of its decisions get their own action and NaN:
 ``PruneSpurs`` merges the node a removed leaf leaves with two edges ("merge_degree_two",

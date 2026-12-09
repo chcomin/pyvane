@@ -14,14 +14,17 @@ import pandas as pd
 
 from labels import Sample
 from pipeline import (
-    DEFAULT_KNOBS,
+    OFF,
     GraphResult,
     build_graph,
     knob_sweep,
     leaf_notes,
+    step_of,
     trace_steps,
 )
 from plots import slice_viewer, sweep_figure
+
+from pyvane import refine as ref
 
 OUTPUT_DIR = Path(__file__).parent / "output"
 
@@ -61,41 +64,50 @@ class Report:
         # last results of each sample and variant, for the viewer
         self.results: dict[tuple[str, str], dict[str, GraphResult]] = {}
 
-    def sweep(self, sample: Sample, knob: str, values, annotate_border: bool = False,
-              annotate_leaves: bool = False, **fixed) -> dict[str, dict[str, GraphResult]]:
-        """Graphs of every variant of a sample for several values of one knob.
+    def sweep(self, sample: Sample, step_class, knob: str | None, values,
+              expected_value="default", annotate_border: bool = False,
+              annotate_leaves: bool = False) -> dict[str, dict[str, GraphResult]]:
+        """Graphs of every variant of a sample for several values of one step's knob
+        (``pipeline.with_knob``; ``OFF`` leaves the step out), the other steps as in the
+        default refiner of the variant's dimension.
 
-        The other knobs keep their defaults (or the values in ``fixed``). The counts at the
-        default value of the knob are compared with the expected counts of the sample.
-        ``annotate_leaves`` annotates the leaves of the first column (``pipeline.leaf_notes``;
-        meant for a first value of 0, which keeps every leaf).
+        The counts of the column of ``expected_value`` ("default": the value in the default
+        refiner of that dimension, ``OFF`` if it has no such step) are compared with the
+        expected counts of the sample. ``annotate_leaves`` annotates the leaves of the first
+        column (``pipeline.leaf_notes``; meant for a first value ``OFF``, which keeps every
+        leaf).
 
         Returns:
             {variant: {column name: GraphResult}}.
         """
-        default = DEFAULT_KNOBS[knob]
         by_variant = {}
         for variant, label in sample.labels().items():
-            sweep = knob_sweep(label, knob, values, **fixed)
-            columns = {self._column_name(knob, value, default): result
+            default = _knob_value(step_of(ref.default(label.ndim), step_class), knob)
+            target = default if expected_value == "default" else expected_value
+            sweep = knob_sweep(label, step_class, knob, values)
+            columns = {self._column_name(step_class, knob, value, default): result
                        for value, result in sweep.items()}
             self._record(sample, variant, columns,
-                         expected_column=self._column_name(knob, default, default)
-                         if default in sweep else None)
+                         expected_column=self._column_name(step_class, knob, target, default)
+                         if target in sweep else None)
             first = next(iter(columns))
-            notes = {first: leaf_notes(columns[first])} if annotate_leaves else None
-            self._figure(sample, variant, columns, f"{knob} sweep", annotate_border, notes)
+            notes = None
+            if annotate_leaves:
+                reach = step_of(ref.default(label.ndim), ref.PruneSpurs).reach
+                notes = {first: leaf_notes(columns[first], reach)}
+            self._figure(sample, variant, columns, f"{step_class.__name__} sweep",
+                         annotate_border, notes)
             by_variant[variant] = columns
         self._show_counts(sample.name)
         return by_variant
 
-    def compare(self, sample: Sample, settings: dict[str, dict], expected_column: str,
+    def compare(self, sample: Sample, settings: dict, expected_column: str,
                 annotate_border: bool = False) -> dict[str, dict[str, GraphResult]]:
-        """Graphs of every variant of a sample for several named settings.
+        """Graphs of every variant of a sample for several named refiners.
 
         Args:
             sample: The sample.
-            settings: {column name: keyword arguments of ``build_graph``}.
+            settings: {column name: function of the dimension returning a ``Refiner``}.
             expected_column: Column whose counts are compared with the expected ones.
             annotate_border: Write the ``border_fraction`` of the edges.
 
@@ -106,8 +118,8 @@ class Report:
         for variant, label in sample.labels().items():
             skeleton = None
             columns = {}
-            for name, kwargs in settings.items():
-                columns[name] = build_graph(label, skeleton, **kwargs)
+            for name, make_refiner in settings.items():
+                columns[name] = build_graph(label, skeleton, make_refiner(label.ndim))
                 skeleton = columns[name].skeleton
             self._record(sample, variant, columns, expected_column)
             self._figure(sample, variant, columns, "", annotate_border)
@@ -115,9 +127,10 @@ class Report:
         self._show_counts(sample.name)
         return by_variant
 
-    def trace(self, sample: Sample, variant: str, **knobs) -> pd.DataFrame:
-        """Table of the counts after each refine step that changed the graph."""
-        table = pd.DataFrame(trace_steps(sample.labels()[variant], **knobs))
+    def trace(self, sample: Sample, variant: str, refiner: ref.Refiner | None = None) -> pd.DataFrame:
+        """Table of the counts after each refine step that changed the graph (default refiner
+        of the variant's dimension unless given)."""
+        table = pd.DataFrame(trace_steps(sample.labels()[variant], refiner))
         table.to_csv(self.out_dir / f"{sample.name}_{_slug(variant)}_trace.csv", index=False)
         return table
 
@@ -140,11 +153,14 @@ class Report:
     # -------------------------------------------------------------------------------- helpers
 
     @staticmethod
-    def _column_name(knob: str, value, default) -> str:
-        name = f"{knob} = {value:g}"
-        if value == default:
-            return f"{name} (default)"
-        return f"{name} (off)" if value == 0 else name
+    def _column_name(step_class, knob: str | None, value, default) -> str:
+        if value is OFF:
+            name = f"{step_class.__name__} off"
+        elif knob is None:
+            name = step_class.__name__
+        else:
+            name = f"{knob} = {value:g}"
+        return f"{name} (default)" if value == default else name
 
     def _record(self, sample: Sample, variant: str, columns: dict[str, GraphResult],
                 expected_column: str | None):
@@ -173,13 +189,22 @@ class Report:
     def _show_counts(self, sample_name: str):
         table = pd.DataFrame([row for row in self.rows if row["sample"] == sample_name])
         columns = ["variant", "graph", "branch_points", "leaves", "border_leaves",
-                   "multi_pairs", "self_loops", "length", "problems", "expected", "expected_ok"]
+                   "multi_pairs", "self_loops", "components", "bridges", "splits", "length",
+                   "problems", "expected", "expected_ok"]
         _show(table[columns].set_index(["variant", "graph"]))
         for variant_results in [self.results[key] for key in self.results
                                 if key[0] == sample_name]:
             for name, result in variant_results.items():
                 for problem in result.problems:
                     print(f"check_graph, {name}: {problem}")
+
+
+def _knob_value(step, knob: str | None):
+    """The value of ``knob`` in ``step``: ``OFF`` if the step is absent, True for a step
+    without knob."""
+    if step is None:
+        return OFF
+    return getattr(step, knob) if knob else True
 
 
 def _slug(text: str) -> str:

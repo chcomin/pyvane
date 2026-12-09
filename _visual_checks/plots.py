@@ -9,7 +9,8 @@ top) and along y (XZ, bottom, z upward), so that branches growing along z are vi
   largest z is drawn. One color in 2D;
 - removed paths (outside the junction spheres): light gray;
 - nodes: shape by degree (circle 1, diamond 2 (rings), triangle 3, square 4+), filled with
-  their z color, outlined in magenta if ``border=True``.
+  their z color, outlined in magenta if ``border=True``;
+- bridges added by ``BridgeGaps``: lime; crossings split by ``SplitCrossings``: white X.
 
 Interactive viewer (``slice_viewer``): one slice of the label with toggles for the layers.
 """
@@ -25,6 +26,7 @@ DEPTH_CMAP = plt.get_cmap("turbo")
 COLOR_2D = "#33c3ff"            # skeleton and paths in 2D
 LABEL_GRAY = 0.28
 REMOVED_COLOR = (0.8, 0.8, 0.8, 0.55)
+BRIDGE_COLOR = "lime"
 BORDER_COLOR = "magenta"
 PANEL_INCHES = 3.4
 
@@ -121,6 +123,24 @@ def _draw_nodes(ax, result: GraphResult, view: str | None, size: float = 55):
                    linewidths=2.4 if border else 0.7, zorder=5)
 
 
+def _draw_decisions(ax, result: GraphResult, view: str | None):
+    """Draws the bridges (lime, their voxels) and the split crossings (white X)."""
+    label = result.label
+    for decision in result.decisions:
+        points = np.asarray(decision.where, float).reshape(-1, label.ndim)
+        if decision.action not in ("join_tips", "split_crossing") or len(points) == 0:
+            continue
+        if label.ndim == 3:
+            _, vertical, horizontal = _projection_axes(view)
+            ys, xs = points[:, vertical], points[:, horizontal]
+        else:
+            ys, xs = points[:, 0], points[:, 1]
+        if decision.action == "join_tips":
+            ax.plot(xs, ys, color=BRIDGE_COLOR, linewidth=2.5, zorder=4)
+        else:
+            ax.scatter(xs, ys, marker="x", s=90, c="white", linewidths=2, zorder=6)
+
+
 def _annotate_border_fraction(ax, result: GraphResult, view: str | None):
     """Writes the ``border_fraction`` of each edge with a positive one at its path middle."""
     label = result.label
@@ -172,7 +192,8 @@ def counts_title(result: GraphResult) -> str:
     counts = result.counts
     text = (f"bp {counts['branch_points']}  leaves {counts['leaves']}"
             f" (border {counts['border_leaves']})\nmulti {counts['multi_pairs']}"
-            f"  loops {counts['self_loops']}  len {counts['length']:.0f}")
+            f"  loops {counts['self_loops']}  pieces {counts['components']}"
+            f"\nbridges {counts['bridges']}  splits {counts['splits']}  len {counts['length']:.0f}")
     if result.problems:
         text += f"\n{len(result.problems)} check_graph problems"
     return text
@@ -197,7 +218,7 @@ def sweep_figure(results: dict[str, GraphResult], title: str,
     n_columns = len(results) + 1
     heights = [label.shape[1], label.shape[0]] if label.ndim == 3 else [label.shape[0]]
     width = label.shape[-1]
-    fig_height = PANEL_INCHES * sum(heights) / width + 1.1
+    fig_height = PANEL_INCHES * sum(heights) / width + 1.5
     fig, axes = plt.subplots(len(views), n_columns, squeeze=False,
                              figsize=(PANEL_INCHES * n_columns, fig_height),
                              gridspec_kw={"height_ratios": heights})
@@ -212,6 +233,7 @@ def sweep_figure(results: dict[str, GraphResult], title: str,
             _draw_label(ax, label, view)
             _draw_removed(ax, result, view)
             _draw_points(ax, graph_points(result), label, view)
+            _draw_decisions(ax, result, view)
             _draw_nodes(ax, result, view)
             if annotate_border:
                 _annotate_border_fraction(ax, result, view)
@@ -238,6 +260,9 @@ def _add_legend(fig, label: np.ndarray):
                           markerfacecolor="white", markeredgecolor=BORDER_COLOR,
                           markeredgewidth=2.4, label="border=True"))
     handles.append(Line2D([], [], color=REMOVED_COLOR[:3], linewidth=4, label="removed path"))
+    handles.append(Line2D([], [], color=BRIDGE_COLOR, linewidth=3, label="bridge"))
+    handles.append(Line2D([], [], marker="x", linestyle="", markersize=8, markeredgecolor="gray",
+                          markeredgewidth=2, label="split crossing"))
     fig.legend(handles=handles, loc="lower left", ncol=len(handles), fontsize=8,
                frameon=False)
     if label.ndim == 3:

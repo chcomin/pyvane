@@ -1,14 +1,16 @@
 # %% [markdown]
-# # tunnel_width: paths around holes in the label
+# # MergeTunnels: paths around holes in the label
 #
-# Rule (`refinement.merge_tunnels`): a hole through a vessel's label makes its skeleton split
+# Rule (`MergeTunnels(width)`, `refinement.merge_tunnels`): a hole through a vessel's label makes its skeleton split
 # into two paths around the hole: two edges between the same nodes (a multi-edge pair), or a
 # self-loop. For each pair of nodes joined by several edges, the most central edge is kept and
-# every other edge that stays within `tunnel_width` local label widths of it is removed. A
-# self-loop whose two halves stay within `tunnel_width` label widths of each other is removed.
+# every other edge that stays within `width` local label widths of it is removed. A
+# self-loop whose two halves stay within `width` label widths of each other is opened into a
+# leaf (the more central half is kept).
 # In 3D, the label width accounts for the label elongation along z.
 #
-# Sweep: 0 (off), 1.5, 3 (default), 6. The other knobs keep their defaults.
+# Sweep: off (the step left out), 1.5, 3 (default in 2D and 3D), 6. The other steps are
+# those of the default refiner of the dimension.
 # Figures: see `README.md` for the legend. In 3D, the bottom row is the XZ projection.
 
 # %%
@@ -19,10 +21,13 @@ HERE = Path(__file__).parent if "__file__" in globals() else Path.cwd()
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 
 from labels import Sample, Scene  # noqa: E402
+from pipeline import OFF  # noqa: E402
 from report import Report  # noqa: E402
 
+from pyvane import refine as ref  # noqa: E402
+
 report = Report("03_tunnel_width")
-TUNNEL_VALUES = [0, 1.5, 3, 6]
+TUNNEL_VALUES = [OFF, 1.5, 3, 6]
 MID = 8
 
 # %% [markdown]
@@ -31,7 +36,7 @@ MID = 8
 # (in y) and 10 voxels long (in x), centered on the axis.
 #
 # **What to look for**
-# - At 0, each hole wide enough to split the skeleton gives a multi-edge pair (two edges
+# - Off, each hole wide enough to split the skeleton gives a multi-edge pair (two edges
 #   between the same two junctions).
 # - At the default (and 1.5), the pairs are merged: one edge from end to end, no branch
 #   points, the kept path through the middle of the tube.
@@ -44,7 +49,7 @@ for x, width in [(30, 1), (70, 2), (110, 3)]:
 holed_sample = Sample(
     "holes_along_z", holed, "holes 1-3 voxels wide through the tube along z",
     expected={"all": {"branch_points": 0, "leaves": 2, "multi_pairs": 0, "self_loops": 0}})
-holed_results = report.sweep(holed_sample, "tunnel_width", TUNNEL_VALUES)
+holed_results = report.sweep(holed_sample, ref.MergeTunnels, "width", TUNNEL_VALUES)
 
 # %%
 report.viewer(holed_sample, "3D round")
@@ -68,7 +73,7 @@ slits_sample = Sample(
     "holes_along_y", slits, "slits 1-3 slices thick through the tube along y",
     expected={"all": {"branch_points": 0, "leaves": 2, "multi_pairs": 0, "self_loops": 0}},
     only=("3D round", "3D elongated"))
-slits_results = report.sweep(slits_sample, "tunnel_width", TUNNEL_VALUES)
+slits_results = report.sweep(slits_sample, ref.MergeTunnels, "width", TUNNEL_VALUES)
 
 # %% [markdown]
 # ## Real loops
@@ -98,7 +103,7 @@ for start, next_start, separation in zip(starts, [*starts[1:], 194], [6, 18, 24]
 loops_sample = Sample(
     "real_loops", loops, "loops 1.5, 4.5 and 6 label widths wide",
     expected={"all": {"branch_points": 4, "leaves": 2, "multi_pairs": 2}})
-loops_results = report.sweep(loops_sample, "tunnel_width", TUNNEL_VALUES)
+loops_results = report.sweep(loops_sample, ref.MergeTunnels, "width", TUNNEL_VALUES)
 
 # %%
 report.viewer(loops_sample, "3D elongated")
@@ -124,11 +129,11 @@ for x, ring_radius in [(40, 4), (92, 12)]:
 rings_sample = Sample(
     "rings_on_stems", rings, "small and large ring on stems",
     expected={"all": {"branch_points": 3, "leaves": 3, "self_loops": 1}})
-rings_results = report.sweep(rings_sample, "tunnel_width", TUNNEL_VALUES)
+rings_results = report.sweep(rings_sample, ref.MergeTunnels, "width", TUNNEL_VALUES)
 
 # %% [markdown]
 # ## Step trace
-# Counts after each refine step that changed the graph (default knobs), for the elongated
+# Counts after each refine step that changed the graph (default refiner), for the elongated
 # real loops: which step changes the loops.
 
 # %%

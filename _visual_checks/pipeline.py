@@ -1,17 +1,23 @@
-"""Runs pyvane's refine method on a label and summarizes the graph."""
+"""Runs pyvane's refiner (``pyvane.refine``) on a label and summarizes the graph.
+
+A graph is made by ``pyvane.graph.build`` on the label's Lee skeleton, then a ``Refiner``: by
+default ``refine.default(ndim)``, the default of the label's dimension. A knob is swept by
+replacing its step in that refiner (``with_knob``); "off" leaves the step out, and a step that
+the default does not have (the 2D options ``SplitCrossings`` and ``BridgeGaps``) is added at the
+end of ``then``. The labels have unit spacing, so lengths are in voxels.
+"""
 
 from dataclasses import dataclass
 
 import networkx as nx
 import numpy as np
 
-from pyvane.graph.creation import create_graph, graph_from_skeleton, remove_clusters
-from pyvane.graph.refinement import JUNCTION_REACH, SPUR_REACH, TUNNEL_WIDTH, refine_graph
+from pyvane import refine as ref
+from pyvane.graph.creation import build
 from pyvane.graph.validate import check_graph
 from pyvane.skeletonization import skeletonize as pyvane_skeletonize
 
-DEFAULT_KNOBS = {"spur_reach": SPUR_REACH, "junction_reach": JUNCTION_REACH,
-                 "tunnel_width": TUNNEL_WIDTH}
+OFF = None          # a knob value that leaves the step out
 
 
 @dataclass
@@ -23,26 +29,29 @@ class GraphResult:
         skeleton: Its skeleton (``pyvane.skeletonization.skeletonize``, method "lee").
         graph: The refined graph.
         removed_paths: The paths removed by the refinement, outside the junction spheres.
+        decisions: The refiner's decisions (``refine.Decision``).
         counts: ``graph_counts`` of the graph.
         problems: ``check_graph`` of the graph and label (empty if the graph is valid).
-        settings: The knob values and ``keep_rings``.
+        refiner: The refiner used.
     """
     label: np.ndarray
     skeleton: np.ndarray
     graph: nx.MultiGraph
     removed_paths: list
+    decisions: list
     counts: dict
     problems: list
-    settings: dict
+    refiner: ref.Refiner
 
 
 def skeletonize(label: np.ndarray) -> np.ndarray:
-    """Skeleton of a label with the corrected thinning (no lost even-width ends)."""
+    """Skeleton of a label with Lee's thinning."""
     return pyvane_skeletonize(label, method="lee")
 
 
-def graph_counts(graph: nx.MultiGraph) -> dict:
-    """Counts of the structures each heuristic changes."""
+def graph_counts(graph: nx.MultiGraph, decisions: list) -> dict:
+    """Counts of the structures each heuristic changes. ``bridges`` and ``splits`` count the
+    ``BridgeGaps`` and ``SplitCrossings`` decisions (their edges are merged with others after)."""
     degrees = dict(graph.degree())
     multi_pairs = {(min(u, v), max(u, v)) for u, v in graph.edges()
                    if u != v and graph.number_of_edges(u, v) > 1}
@@ -52,46 +61,68 @@ def graph_counts(graph: nx.MultiGraph) -> dict:
         "border_leaves": sum(bool(border) for _, border in graph.nodes(data="border")),
         "multi_pairs": len(multi_pairs),
         "self_loops": nx.number_of_selfloops(graph),
+        "components": nx.number_connected_components(graph),
+        "bridges": sum(d.action == "join_tips" for d in decisions),
+        "splits": sum(d.action == "split_crossing" for d in decisions),
         "edges": graph.number_of_edges(),
         "length": round(sum(length for *_, length in graph.edges(data="length")), 1),
     }
 
 
-def build_graph(label: np.ndarray, skeleton: np.ndarray | None = None, keep_rings: bool = True,
-                **knobs) -> GraphResult:
-    """Refined graph of a label (``create_graph`` with the refine method).
+def step_of(refiner: ref.Refiner, step_class):
+    """The refiner's step of ``step_class``, or None."""
+    return next((s for s in refiner.steps + refiner.then if isinstance(s, step_class)), None)
+
+
+def with_knob(refiner: ref.Refiner, step_class, knob: str | None, value) -> ref.Refiner:
+    """The refiner with the step of ``step_class`` set to ``value`` of ``knob`` (``OFF``: the
+    step left out; ``knob`` None: a step without knob, present). A step the refiner lacks is
+    added at the end of ``then``."""
+    if value is OFF:
+        return refiner.without(step_class)
+    step = step_class(**({knob: value} if knob else {}))
+    if step_of(refiner, step_class) is not None:
+        return refiner.replace(step)
+    return refiner.append(step)
+
+
+def build_graph(label: np.ndarray, skeleton: np.ndarray | None = None,
+                refiner: ref.Refiner | None = None) -> GraphResult:
+    """Refined graph of a label.
 
     Args:
-        label: Binary 2D or 3D label.
+        label: Binary 2D or 3D label (unit spacing).
         skeleton: Its skeleton, if already computed.
-        keep_rings: Passed to ``create_graph``.
-        **knobs: ``spur_reach``, ``junction_reach``, ``tunnel_width``; the others keep their
-            defaults.
+        refiner: The refiner (default: ``refine.default(label.ndim)``).
     """
     if skeleton is None:
         skeleton = skeletonize(label)
-    graph, _, removed_paths = create_graph(skeleton, label, keep_rings=keep_rings,
-                                           full_output=True, **knobs)
-    settings = {**DEFAULT_KNOBS, **knobs, "keep_rings": keep_rings}
-    return GraphResult(label, skeleton, graph, list(removed_paths), graph_counts(graph),
-                       check_graph(graph, label), settings)
+    if refiner is None:
+        refiner = ref.default(label.ndim)
+    result = refiner.run(build(skeleton), label)
+    return GraphResult(label, skeleton, result.graph, list(result.trash_paths), result.decisions,
+                       graph_counts(result.graph, result.decisions),
+                       check_graph(result.graph, with_bridges(label, result.decisions)), refiner)
 
 
-def knob_sweep(label: np.ndarray, knob: str, values, **fixed) -> dict[float, GraphResult]:
-    """Refined graphs of one label for several values of one knob.
+def with_bridges(label: np.ndarray, decisions: list) -> np.ndarray:
+    """The label with the voxels of the bridges added by ``BridgeGaps``: a bridge crosses the
+    background by design, so ``check_graph`` counts its voxels as label."""
+    label = label.copy()
+    for decision in decisions:
+        if decision.action == "join_tips":
+            label[tuple(np.asarray(decision.where, int).T)] = True
+    return label
 
-    Args:
-        label: Binary 2D or 3D label.
-        knob: "spur_reach", "junction_reach" or "tunnel_width".
-        values: Values of the knob; 0 turns its step off.
-        **fixed: Other settings, the same for every value (the remaining knobs keep their
-            defaults).
 
-    Returns:
-        A dict {value: GraphResult}.
-    """
+def knob_sweep(label: np.ndarray, step_class, knob: str | None, values,
+               base: ref.Refiner | None = None) -> dict:
+    """Refined graphs of one label for several values of one step's knob, the other steps as
+    in ``base`` (default: ``refine.default(label.ndim)``). Returns {value: GraphResult}."""
+    base = ref.default(label.ndim) if base is None else base
     skeleton = skeletonize(label)
-    return {value: build_graph(label, skeleton, **fixed, **{knob: value}) for value in values}
+    return {value: build_graph(label, skeleton, with_knob(base, step_class, knob, value))
+            for value in values}
 
 
 @dataclass
@@ -115,13 +146,14 @@ class LeafNote:
         return f"{self.reach:.1f}" + (f" {flags}" if flags else "")
 
 
-def leaf_notes(result: GraphResult) -> tuple[list[LeafNote], np.ndarray]:
+def leaf_notes(result: GraphResult, guide_reach: float) -> tuple[list[LeafNote], np.ndarray]:
     """The quantities the leaf rule (``guided.prune_leaves``) uses, for the leaves attached to
-    a junction of a graph (normally made with ``spur_reach=0``, so that every leaf is there).
+    a junction of a graph (normally made without ``PruneSpurs``, so that every leaf is there).
 
-    The guide matching is the first pass of ``prune_leaves`` (with its default distances), on
-    the final graph, whose border tips were already moved to the face: the values can differ
-    slightly from those seen during the refinement.
+    The guide is the label's projection pruned with ``guide_reach`` (the reach of the default
+    ``PruneSpurs``). The guide matching is the first pass of ``prune_leaves`` (with its default
+    distances), on the final graph, whose border tips were already moved to the face: the values
+    can differ slightly from those seen during the refinement.
 
     Returns:
         The notes and the (n, 2) YX positions of the projection guide tips (empty in 2D).
@@ -142,7 +174,7 @@ def leaf_notes(result: GraphResult) -> tuple[list[LeafNote], np.ndarray]:
     guided_tips: set = set()
     guide_tips = np.zeros((0, 2))
     if label.ndim == 3:
-        guide = projection_guide(label)
+        guide = projection_guide(label, prune_ratio_2d=guide_reach)
         guide_tips = guide.tip_positions
         _match_tips(graph, radius_map, guide, guided_tips, set(), match_distance=3.0,
                     direction_length=3.0)
@@ -156,30 +188,28 @@ def leaf_notes(result: GraphResult) -> tuple[list[LeafNote], np.ndarray]:
     return notes, guide_tips
 
 
-def trace_steps(label: np.ndarray, keep_rings: bool = True, **knobs) -> list[dict]:
-    """Counts of the graph after every step of every iteration of ``refine_graph``.
-
-    The steps are "degree_two", "false_anastomoses", "leaves", "collapse" and "tunnels"
-    (``refine_graph`` repeats them until nothing changes). The final border marking is not a
-    step. Rows are kept only for the steps that changed the graph, plus the initial graph.
+def trace_steps(label: np.ndarray, refiner: ref.Refiner | None = None) -> list[dict]:
+    """Counts of the graph after every step call that changed it (``Refiner.run``'s callback).
+    A pass starts at the refiner's first step; the steps of ``then`` are pass "then".
 
     Returns:
-        A list of rows {"iteration", "step", "removed_paths", **graph_counts}.
+        A list of rows {"pass", "step", "decisions", **graph_counts}.
     """
-    condensed = remove_clusters(graph_from_skeleton(skeletonize(label), keep_rings=keep_rings),
-                                keep_rings=keep_rings)
-    rows = [{"iteration": 0, "step": "condensed skeleton", "removed_paths": 0,
-             **graph_counts(condensed)}]
-    iteration = 0
+    refiner = ref.default(label.ndim) if refiner is None else refiner
+    raw = build(skeletonize(label))
+    rows = [{"pass": 0, "step": "raw graph", "decisions": 0, **graph_counts(raw, [])}]
+    passes = 0
+    then_names = {s.name for s in refiner.then}
+    seen_then = False
 
-    def record(step, graph, changed, trash_paths):
-        nonlocal iteration
-        if step == "degree_two":
-            iteration += 1
-        if changed:
-            rows.append({"iteration": iteration, "step": step,
-                         "removed_paths": len(trash_paths), **graph_counts(graph)})
+    def record(step, graph, decisions):
+        nonlocal passes, seen_then
+        if step == refiner.steps[0].name and not seen_then:
+            passes += 1
+        seen_then |= step in then_names and step not in {s.name for s in refiner.steps}
+        if decisions:
+            rows.append({"pass": "then" if seen_then else passes, "step": step,
+                         "decisions": len(decisions), **graph_counts(graph, decisions)})
 
-    refine_graph(condensed, label, keep_rings=keep_rings, step_callback=record,
-                 **{**DEFAULT_KNOBS, **knobs})
+    refiner.run(raw, label, callback=record)
     return rows

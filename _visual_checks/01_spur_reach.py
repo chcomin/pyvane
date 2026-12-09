@@ -1,25 +1,26 @@
 # %% [markdown]
-# # spur_reach: leaf branches
+# # PruneSpurs: leaf branches
 #
-# Rule (`guided.prune_leaves`): a leaf branch is removed if it reaches less than
-# `spur_reach` parent radii out of its parent vessel in the image plane (the bulge length:
+# Rule (`PruneSpurs(reach)`, `guided.prune_leaves`): a leaf branch is removed if it reaches
+# less than `reach` parent radii out of its parent vessel in the image plane (the bulge length:
 # largest in-plane distance to the parent centerline, minus the parent radius, plus the tip
 # radius; the parent radius is the mean radius along the parent centerline). Exceptions:
 #
 # - 3D: a leaf whose tip matches a tip of the graph of the label projected along z (the
-#   *projection guide*, itself pruned with the same `spur_reach`) is kept for good;
+#   *projection guide*, itself pruned with the same `reach`) is kept for good;
 # - 3D: a leaf whose tip is on the top or bottom face is kept;
 # - a leaf whose label reaches an XY face and whose end points to it is kept (`border.py`).
 #
-# Sweep: 0 (off), 1.5, 2.5 (default), 4. The other knobs keep their defaults.
+# Sweep: off (the step left out), 1.5, 2 (the 3D default), 2.5 (the 2D default), 4. The
+# other steps are those of the default refiner of the dimension (`refine.default(ndim)`).
 #
 # Units: pyvane measures radii with the distance transform, about r + 1 for a tube drawn
 # with radius r (the distance from the axis to the nearest background voxel). The scenes below
 # give protrusions in drawn radii; a protrusion of p drawn radii r measures about
 # (p r + 1) / (r + 1) radii for pyvane.
 # Figures: see `README.md` for the legend. In 3D, the bottom row is the XZ projection. In the
-# `spur_reach = 0` column, each leaf attached to a junction is annotated with what the rule
-# measures: its reach in parent radii (removed below `spur_reach`), G if it matches a tip of
+# `PruneSpurs off` column, each leaf attached to a junction is annotated with what the rule
+# measures: its reach in parent radii (removed below `reach`), G if it matches a tip of
 # the projection guide (white crosses) and B if the border exemption applies.
 
 # %%
@@ -30,10 +31,13 @@ HERE = Path(__file__).parent if "__file__" in globals() else Path.cwd()
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 
 from labels import Sample, Scene, side_branch  # noqa: E402
+from pipeline import OFF  # noqa: E402
 from report import Report  # noqa: E402
 
+from pyvane import refine as ref  # noqa: E402
+
 report = Report("01_spur_reach")
-SPUR_VALUES = [0, 1.5, 2.5, 4]
+SPUR_VALUES = [OFF, 1.5, 2.0, 2.5, 4]
 
 # %% [markdown]
 # ## Comb
@@ -41,12 +45,15 @@ SPUR_VALUES = [0, 1.5, 2.5, 4]
 # 4.5 and 6 drawn parent radii out of it, alternately up and down; two of them leave at 45°.
 #
 # **What to look for**
-# - At the default (2.5) the branches of 0.5-2.5 drawn radii (about 0.6-2.1 measured) are
-#   removed and those of 4.5 and 6 (about 3.6 and 4.8) kept, in 2D and 3D alike: the
-#   projection guide is pruned with the same `spur_reach`. 0 keeps every branch, 4 keeps the
-#   longest only (the 4.5 one is borderline).
+# - The rule measures the reach across the parent vessel, so a branch leaving at 45° measures
+#   less than its length: the 2.5-radii branch at 45° measures about 1.1, the 2-radii one about
+#   1.7, the 4.5 one about 3.4 and the 6-radii one at 45° about 4.3 (the leaf notes). The
+#   0.5-radii bump gives no skeleton branch.
+# - Both defaults (2 in 3D, 2.5 in 2D) remove the 1.1 and 1.7 branches and keep the 3.4 and
+#   4.3 ones, in 2D and 3D alike: the projection guide is pruned with the same `reach`. Off
+#   keeps every branch; 4 keeps only the 4.3 one (and the guide-matched ones in 3D).
 # - Elongated: the bumps on the top and bottom surfaces grow spurs along z (visible in the XZ
-#   row at `spur_reach = 0`); they must be removed at the default without removing the side
+#   row with `PruneSpurs off`); they must be removed at the default without removing the side
 #   branches.
 # - Side effects: the main vessel must stay one edge from end to end between the kept
 #   branches; no `check_graph` problems.
@@ -62,7 +69,7 @@ for x, direction, protrusion in [(24, (0, -1, 0), 0.5), (46, (0, 1, 0), 2),
 comb_sample = Sample(
     "comb", comb, "branches of 0.5-6 drawn radii",
     expected={"all": {"branch_points": 2, "leaves": 4}})
-comb_results = report.sweep(comb_sample, "spur_reach", SPUR_VALUES,
+comb_results = report.sweep(comb_sample, ref.PruneSpurs, "reach", SPUR_VALUES,
                             annotate_leaves=True)
 
 # %%
@@ -78,9 +85,9 @@ report.viewer(comb_sample, "3D elongated")
 # - x = 72: at 45°, cut by the face.
 #
 # **What to look for**
-# - The two cut branches are kept at every `spur_reach` (border exemption), their tips are
+# - The two cut branches are kept at every `reach` (border exemption), their tips are
 #   moved to the face and flagged `border=True` (magenta outline).
-# - The branch that does not reach the face is removed for `spur_reach` > 0.
+# - The branch that does not reach the face is removed whenever `PruneSpurs` runs.
 # - Elongated: the z-spurs grown by the bumps near the face are still removed (they point
 #   along z, not to the face).
 
@@ -93,7 +100,7 @@ near_face.tube((MID, 9, 66), (MID, -4, 79), BRANCH_RADIUS)
 near_face_sample = Sample(
     "near_face", near_face, "short branches cut by the y = 0 face",
     expected={"all": {"branch_points": 2, "leaves": 4, "border_leaves": 2}})
-near_face_results = report.sweep(near_face_sample, "spur_reach", SPUR_VALUES,
+near_face_results = report.sweep(near_face_sample, ref.PruneSpurs, "reach", SPUR_VALUES,
                                  annotate_leaves=True)
 
 # %%
@@ -113,8 +120,8 @@ report.viewer(near_face_sample, "3D elongated")
 #   face). The thinning stops the skeleton before the face, so the tip is not on the face and
 #   the branch is removed (known; a column-based exemption kept too many z-spurs on the
 #   benchmark, `outputs/refine_eval/leaf_reach`).
-# - The vertical branch ending inside cannot be told from a z-spur: it is removed for
-#   `spur_reach` > 0 (in the projection it is a blob on the vessel, with no tip).
+# - The vertical branch ending inside cannot be told from a z-spur: it is removed whenever
+#   `PruneSpurs` runs (in the projection it is a blob on the vessel, with no tip).
 # - The oblique branch has a tip in the projection and is kept by the projection guide.
 
 # %%
@@ -128,7 +135,7 @@ z_branches.tube((DEEP_MID, 32, 72), (DEEP_MID + 10, 32 - 14, 72), BRANCH_RADIUS)
 z_branches_sample = Sample(
     "z_branches", z_branches, "branches leaving the vessel along z",
     expected={"all": {"branch_points": 2, "leaves": 4}}, only=("3D round", "3D elongated"))
-z_branches_results = report.sweep(z_branches_sample, "spur_reach", SPUR_VALUES,
+z_branches_results = report.sweep(z_branches_sample, ref.PruneSpurs, "reach", SPUR_VALUES,
                                   annotate_leaves=True)
 
 # %%
@@ -140,7 +147,7 @@ report.viewer(z_branches_sample, "3D round")
 # bottom surfaces 2, 6 and 10 voxels from its left end, and none near its right end.
 #
 # **What to look for**
-# - The tips sit at the vessel ends in XY and at the axis depth in XZ (`guided.place_leaf_tips`).
+# - The tips sit at the vessel ends in XY and at the axis depth in XZ (`PlaceLeafTips`, 3D).
 # - Elongated: without the tip placement, the thinning ends the skeleton on the tall end cap,
 #   short of the end in XY or climbing along z, and a bump near the end pulls the tip into it
 #   (a dive to the top or bottom of the label).
@@ -152,14 +159,24 @@ for y in (16, 48, 80):
 ends.bumps = [(16, 12 + 2), (48, 12 + 6), (80, 12 + 10)]
 ends_sample = Sample("vessel_ends", ends, "vessel ends with bumps 2-10 voxels away",
                      expected={"all": {"branch_points": 0, "leaves": 6}})
-ends_results = report.sweep(ends_sample, "spur_reach", SPUR_VALUES)
+ends_results = report.sweep(ends_sample, ref.PruneSpurs, "reach", SPUR_VALUES)
+
+# %% [markdown]
+# The same with and without `PlaceLeafTips` (3D only), at the default reach.
+
+# %%
+ends_tips = report.compare(
+    Sample("vessel_ends_tips", ends, "vessel ends, with and without PlaceLeafTips",
+           expected={"all": {"branch_points": 0, "leaves": 6}}, only=("3D round", "3D elongated")),
+    {"default": ref.default, "PlaceLeafTips off": lambda ndim: ref.default(ndim).without(ref.PlaceLeafTips)},
+    expected_column="default")
 
 # %%
 report.viewer(ends_sample, "3D elongated")
 
 # %% [markdown]
 # ## Step trace
-# Counts after each refine step that changed the graph (default knobs), for the elongated
+# Counts after each refine step that changed the graph (default refiner), for the elongated
 # comb: which step removes the z-spurs, and whether a later step changes the result.
 
 # %%

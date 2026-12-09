@@ -1,11 +1,11 @@
 # %% [markdown]
 # # Steps without a knob
 #
-# - False anastomoses (`refinement.remove_false_anastomoses`, always on): an edge between two
+# - Contacts (`RemoveContacts`, `refinement.remove_false_anastomoses`): an edge between two
 #   junctions is removed if its smallest radius is below 0.7 x the smaller junction radius
 #   and its length outside the two junctions is below 1 x that radius: a thin, short bridge
 #   between two vessels that touch.
-# - Rings (`keep_rings` of `create_graph`, default True): isolated loops are kept as a node
+# - Rings (`Refiner(keep_rings=...)`, default True): isolated loops are kept as a node
 #   with a self-loop.
 #
 # The figures compare named settings; the step trace shows which step removed what.
@@ -17,8 +17,12 @@ from pathlib import Path
 HERE = Path(__file__).parent if "__file__" in globals() else Path.cwd()
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 
+from dataclasses import replace  # noqa: E402
+
 from labels import Sample, Scene  # noqa: E402
 from report import Report  # noqa: E402
+
+from pyvane import refine as ref  # noqa: E402
 
 report = Report("05_fixed_steps")
 MID = 8
@@ -33,9 +37,10 @@ MID = 8
 # - The thin, short bridges (radius 1 and 2) are removed: the two vessels are separate.
 # - The radius-4 bridge is as thick as the vessels: kept. Radius 3 is near the threshold.
 # - The long thin bridge is kept (a capillary, not a contact).
-# - With the default `junction_reach`, the two junctions of a kept short bridge are close
+# - With `CollapseJunctions` (default), the two junctions of a kept short bridge are close
 #   (about 12 voxels, sum of radii about 9-10): they may be merged into one degree-4 node.
-#   The `junction_reach = 0` column shows the bridges without that merge.
+#   The `CollapseJunctions off` column shows the bridges without that merge, and
+#   `RemoveContacts off` what the contact rule removes.
 
 # %%
 bridges = Scene((17, 120, 176))
@@ -46,7 +51,9 @@ bridges.tube((MID, 72, 8), (MID, 72, 168), 4).tube((MID, 96, 8), (MID, 96, 168),
 bridges.tube((MID, 72, 88), (MID, 96, 88), 1)
 bridges_sample = Sample("bridges", bridges, "bridges of radius 1-4 between vessels")
 bridges_results = report.compare(
-    bridges_sample, {"default": {}, "junction_reach = 0": {"junction_reach": 0}},
+    bridges_sample, {"default": ref.default,
+                     "CollapseJunctions off": lambda ndim: ref.default(ndim).without(ref.CollapseJunctions),
+                     "RemoveContacts off": lambda ndim: ref.default(ndim).without(ref.RemoveContacts)},
     expected_column="default")
 
 # %%
@@ -68,7 +75,8 @@ ring = Scene((17, 64, 112)).tube((MID, 52, 8), (MID, 52, 104), 2).ring((MID, 24,
 ring_sample = Sample("isolated_ring", ring, "a ring next to a vessel",
                      expected={"all": {"leaves": 2, "self_loops": 1}})
 ring_results = report.compare(
-    ring_sample, {"keep_rings=True (default)": {}, "keep_rings=False": {"keep_rings": False}},
+    ring_sample, {"keep_rings=True (default)": ref.default,
+                  "keep_rings=False": lambda ndim: replace(ref.default(ndim), keep_rings=False)},
     expected_column="keep_rings=True (default)")
 
 # %%

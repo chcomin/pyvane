@@ -1,12 +1,14 @@
 # %% [markdown]
-# # junction_reach: split junctions
+# # CollapseJunctions: split junctions
 #
-# Rule (`refinement.collapse_internal_bridges`): two junctions (degree >= 3) joined by an
-# edge shorter than `junction_reach` times the sum of their radii are merged into one node,
+# Rule (`CollapseJunctions(reach)`, `refinement.collapse_internal_bridges`): two junctions
+# (degree >= 3) joined by an edge shorter than `reach` times the sum of their radii are merged
+# into one node,
 # placed at their midpoint. The thinning often splits a crossing or a junction of several
 # branches into two junctions joined by a short edge.
 #
-# Sweep: 0 (off), 0.75, 1.5 (default), 3. The other knobs keep their defaults.
+# Sweep: off (the step left out), 0.75, 1.5 (default in 2D and 3D), 3. The other steps are
+# those of the default refiner of the dimension.
 # Figures: see `README.md` for the legend. In 3D, the bottom row is the XZ projection.
 
 # %%
@@ -18,10 +20,13 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 
 import numpy as np  # noqa: E402
 from labels import Sample, Scene  # noqa: E402
+from pipeline import OFF  # noqa: E402
 from report import Report  # noqa: E402
 
+from pyvane import refine as ref  # noqa: E402
+
 report = Report("02_junction_reach")
-JUNCTION_VALUES = [0, 0.75, 1.5, 3]
+JUNCTION_VALUES = [OFF, 0.75, 1.5, 3]
 MID = 8
 
 # %% [markdown]
@@ -32,7 +37,7 @@ MID = 8
 # junctions closer than about 10 voxels.
 #
 # **What to look for**
-# - Offset 0 is a crossing: one node of degree 4 at every value > 0.
+# - Offset 0 is a crossing: one node of degree 4 whenever the step runs.
 # - Offsets 4 and 8: merged at the default (one degree-4 node), kept apart at 0.75 for
 #   offset 8.
 # - Offsets 14 and 20: two junctions at the default; only 3 merges them.
@@ -47,7 +52,7 @@ for x, offset in zip([24, 64, 106, 150, 196], [0, 4, 8, 14, 20], strict=True):
 offsets_sample = Sample(
     "branch_pairs", offsets_scene, "pairs of branches at offsets 0-20",
     expected={"all": {"branch_points": 7, "leaves": 12}})
-offsets_results = report.sweep(offsets_sample, "junction_reach", JUNCTION_VALUES)
+offsets_results = report.sweep(offsets_sample, ref.CollapseJunctions, "reach", JUNCTION_VALUES)
 
 # %%
 report.viewer(offsets_sample, "3D elongated")
@@ -58,7 +63,7 @@ report.viewer(offsets_sample, "3D elongated")
 # crossing into two junctions far apart (the vessels overlap over a long stretch).
 #
 # **What to look for**
-# - 90°: one degree-4 node at every value > 0.
+# - 90°: one degree-4 node whenever the step runs.
 # - 30°: two junctions joined by a long edge; whether the default merges them (and where it
 #   places the merged node).
 
@@ -71,7 +76,7 @@ for sign in (1, -1):
     dy, dx = sign * half_length * np.sin(half_angle), half_length * np.cos(half_angle)
     crossings.tube((MID, 48 - dy, 140 - dx), (MID, 48 + dy, 140 + dx), 3)
 crossings_sample = Sample("crossings", crossings, "crossings at 90 and 30 degrees")
-crossings_results = report.sweep(crossings_sample, "junction_reach", JUNCTION_VALUES)
+crossings_results = report.sweep(crossings_sample, ref.CollapseJunctions, "reach", JUNCTION_VALUES)
 
 # %% [markdown]
 # ## Thick vessel with thin branches
@@ -90,7 +95,7 @@ for x, offset in zip([24, 68, 112, 160], [0, 8, 16, 24], strict=True):
     thick.tube((12, 48, x), (12, 14, x), 2)
     thick.tube((12, 48, x + offset), (12, 82, x + offset), 2)
 thick_sample = Sample("thick_thin", thick, "thin branches on a thick vessel")
-thick_results = report.sweep(thick_sample, "junction_reach", JUNCTION_VALUES)
+thick_results = report.sweep(thick_sample, ref.CollapseJunctions, "reach", JUNCTION_VALUES)
 
 # %% [markdown]
 # ## Crossing at different depths (3D only)
@@ -100,7 +105,7 @@ thick_results = report.sweep(thick_sample, "junction_reach", JUNCTION_VALUES)
 #
 # **What to look for**
 # - Round: two separate vessels, no junction.
-# - Elongated: the merged label gives junctions; how many, and whether `junction_reach`
+# - Elongated: the merged label gives junctions; how many, and whether `CollapseJunctions`
 #   turns them into one crossing node. The label cannot tell this from a real anastomosis.
 
 # %%
@@ -109,14 +114,14 @@ depths.tube((8, 48, 8), (8, 48, 88), 3).tube((16, 8, 48), (16, 88, 48), 3)
 depths_sample = Sample("depth_crossing", depths, "vessels crossing 8 voxels apart in z",
                        expected={"3D round": {"branch_points": 0, "leaves": 4}},
                        only=("3D round", "3D elongated"))
-depths_results = report.sweep(depths_sample, "junction_reach", JUNCTION_VALUES)
+depths_results = report.sweep(depths_sample, ref.CollapseJunctions, "reach", JUNCTION_VALUES)
 
 # %%
 report.viewer(depths_sample, "3D elongated")
 
 # %% [markdown]
 # ## Step trace
-# Counts after each refine step that changed the graph (default knobs), for the elongated
+# Counts after each refine step that changed the graph (default refiner), for the elongated
 # branch pairs: whether collapsing junctions creates multi-edges or self-loops that a later
 # step removes.
 
