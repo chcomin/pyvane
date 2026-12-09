@@ -83,11 +83,12 @@ class LocalThreshold:
         sigma = np.broadcast_to(np.asarray(self.smoothing_um, float), (vol.ndim,)) / spacing
         data = vol.data.astype(np.float32)
         if vol.ndim == 2:
-            smooth = ndi.gaussian_filter(data, sigma)
+            smooth = ndi.gaussian_filter(data, sigma) if sigma.any() else data
             return smooth - ndi.gaussian_filter(smooth, self.background_radius_px / 2.0)
-        data = ndi.gaussian_filter1d(data, sigma[0], axis=0)
+        if sigma[0] > 0:                        # a zero width means no smoothing along that axis
+            data = ndi.gaussian_filter1d(data, sigma[0], axis=0)
         for i in range(data.shape[0]):
-            smooth = ndi.gaussian_filter(data[i], sigma[1:])
+            smooth = ndi.gaussian_filter(data[i], sigma[1:]) if sigma[1:].any() else data[i].copy()
             data[i] = smooth - ndi.gaussian_filter(smooth, self.background_radius_px / 2.0)
         if self.sharpening is not None:
             data = self.sharpening.apply(data, vol.spacing[0])

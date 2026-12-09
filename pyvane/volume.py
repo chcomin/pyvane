@@ -42,6 +42,17 @@ class Volume:
     def shape(self) -> tuple[int, ...]:
         return self.data.shape
 
+    def with_axial_correction(self, factor: float) -> "Volume":
+        """The same data with the Z spacing multiplied by ``factor``, e.g. the focus shift of a
+        mounting medium whose refractive index differs from the immersion's (``pyvane.io``).
+        ``meta["axial_correction"]`` holds the product of the factors applied."""
+        if self.ndim != 3:
+            raise ValueError("an axial correction applies to 3D stacks")
+        if factor <= 0:
+            raise ValueError(f"the factor must be positive, got {factor}")
+        meta = {**self.meta, "axial_correction": self.meta.get("axial_correction", 1.0) * factor}
+        return Volume(self.data, (self.spacing[0] * factor,) + self.spacing[1:], meta)
+
 
 def as_volume(data, spacing=None) -> Volume:
     """``data`` if it is a Volume (``spacing`` must then be None or equal), else a Volume of it."""

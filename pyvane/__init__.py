@@ -1,4 +1,4 @@
-from pyvane import graph, io, refine, segment
+from pyvane import graph, io, optics, refine, segment
 from pyvane.metrics import metrics
 from pyvane.segmentation import local_threshold
 from pyvane import skeletonization
@@ -14,6 +14,7 @@ __all__ = [
     "local_threshold",
     "metrics",
     "misc",
+    "optics",
     "refine",
     "resample",
     "segment",

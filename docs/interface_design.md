@@ -162,7 +162,7 @@ segmenter = seg.LocalThreshold(
     min_component=...,            # smallest component kept, in um3 (3D) or um2 (2D) (9l)
     max_hole=...,                 # enclosed background regions up to this size are filled (9l)
     sharpening=seg.AxialSharpening(alpha=2.0, blur_scale=2.0,
-                                   axial_sigma_um=pv.optics.axial_sigma(vol.meta)),  # 3D only, or None
+                                   axial_sigma_um=pv.optics.estimate_axial_sigma(vol)),  # 3D only, or None
 )
 label = segmenter.apply(vol)      # a boolean Volume
 segmenter.last_info               # noise level, threshold, and the contrast (read by image-based steps)
@@ -182,8 +182,9 @@ segmenter.last_info               # noise level, threshold, and the contrast (re
 - **The sharpening is a separate object.** The segmenter works without it, and other
   sharpenings, such as a Wiener filter (E031), could be added with the same interface.
   `AxialSharpening` has no 2D meaning and raises on a 2D Volume.
-- **The axial sigma** (9b) is given in um, or computed by `pv.optics.axial_sigma` from the
-  parameters in the image file (numerical aperture, emission wavelength, refractive index 1.4).
+- **The axial sigma** (9b) is given in um, or estimated from the stack by
+  `pv.optics.estimate_axial_sigma` (9b2). An earlier plan computed it from the parameters in the
+  image file (numerical aperture, emission wavelength, refractive index 1.4).
   Correction (2026-12-08, step 2): an earlier draft said that one empirical factor (1.84) turns
   the widefield formula into the blur fitted on real stacks. That compared stale numbers. The
   values the sharpening was evaluated with (stage um: 10x 2.93, 20x 0.59, confocal 4.67) are
@@ -427,10 +428,10 @@ both dimensions.
      Check: they equal vasynth's runs (`BridgeGaps` E045's in 2D and 3D, `SplitCrossings`
      E042's, `CutDippedZBridges` E030's), and new edges pass pyvane's `check_graph`.
 2. **Segmentation.**
-   - `pv.io.read_czi`, `pv.optics.axial_sigma`, `pv.resample` (9b, 9c).
+   - `pv.io.read_czi` (with `axial_correction`), `pv.optics.estimate_axial_sigma`, `pv.resample` (9b, 9c).
    - `LocalThreshold` in noise units, and `AxialSharpening`.
-   - Check `pv.optics.axial_sigma` against vasynth's fitted values (10x, 20x Apotome) and
-     `pv.resample`'s interpolation order against the real labels' recipe.
+   - Check the estimated blur against the simulated one and on real stacks, and the graphs it
+     gives (vasynth E047); `pv.resample` against the evaluated orders (vasynth E046).
    - Check: it rebuilds vasynth's sharpened labels exactly on the 3D dev windows, and the 2D
      labels (`make_2d_l2.py`) exactly on the 2D windows.
 3. **Measures.** The "smoothed" default in both dimensions; the spacing read from the graph;
@@ -467,8 +468,12 @@ b. **The axial sigma for the sharpening** (3D). Decided: an auxiliary function c
    the parameters in the image file (the CZI files hold the numerical aperture and the emission
    wavelength; the refractive index is usually 1.4); it can also be given in um.
 
-   b2 (open, step 2): the widefield formula matches the measured blur at 20x but is about 2.2
-   times too small at 10x (section 5.2), so a formula-only helper under-sharpens 10x stacks.
+   b2 (decided 2026-12-08): the blur is estimated from the image (`pv.optics.estimate_axial_sigma`):
+   the median half-maximum width of the Z profile through bright peaks on the thinnest vessels.
+   On synthetic stacks it is 1.09-1.13 times the true sigma at 10x and confocal and 1.43-1.47
+   times at 20x; overestimating is safe (E027). On real stacks it is stable within a group
+   (10x 3.5-4.1 um, 20x 1.2-1.4 um, confocal 4.7-5.3 um, stage um). Whether the graphs keep the
+   sharpening's gain with it: vasynth E047.
 
 c. **Resampling.** Decided: not inside the segmentation. The label is an artifact that is kept
    and reused, so the image is interpolated along Z to the XY spacing first, with no loss of
@@ -479,10 +484,10 @@ c. **Resampling.** Decided: not inside the segmentation. The label is an artifac
      on 10x dense and 20x, and other classes within about 2;
    - linear interpolation (the confocal recipe's).
 
-   c2 (open): pyvane's measures and gap bridging work in um. The benchmark's labels use the
-   physical Z spacing: the stage step times 1.4, the mounting medium's refractive-index scale.
-   Should `read_czi` apply such a scale (a parameter, e.g. `axial_scale=1.4`), or leave the
-   stage step and document it?
+   c2 (decided 2026-12-08): `read_czi(..., axial_correction=1.0)` multiplies the Z spacing read
+   from the file; `Volume.with_axial_correction(factor)` does the same after reading. The
+   default leaves the stage step. The estimated blur follows the spacing's units, so the
+   sharpening is the same either way.
 
 d. **Which steps are public.** Decided: all steps in the table, with `MergeDegreeTwo`,
    `PlaceLeafTips` and `MarkBorder` documented as housekeeping, not heuristics.

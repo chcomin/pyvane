@@ -100,3 +100,34 @@ def test_read_czi_reads_the_optics():
     assert vol.ndim == 3 and len(vol.spacing) == 3
     for key in ("numerical_aperture", "emission_wavelength_um", "acquisition_mode", "magnification", "channel"):
         assert vol.meta[key] is not None
+
+
+def test_axial_correction_scales_z_only():
+    vol = Volume(np.zeros((4, 5, 6)), (1.0, 0.5, 0.5))
+    corrected = vol.with_axial_correction(1.4).with_axial_correction(2.0)
+    assert np.allclose(corrected.spacing, (2.8, 0.5, 0.5)) and np.isclose(corrected.meta["axial_correction"], 2.8)
+    with pytest.raises(ValueError):
+        Volume(np.zeros((5, 6))).with_axial_correction(1.4)
+
+
+def test_estimate_axial_sigma_on_thin_vessels_blurred_along_z():
+    from scipy.ndimage import gaussian_filter, gaussian_filter1d
+
+    from pyvane.optics import estimate_axial_sigma
+    rng = np.random.default_rng(4)
+    image = np.zeros((40, 120, 120))
+    for y in range(10, 110, 12):                        # thin vessels in the XY plane, at several depths
+        image[10 + (y % 20), y, 5:115] = 1.0
+    true_sigma = 3.0                                    # slices of 1 um
+    image = gaussian_filter1d(gaussian_filter(image, (0, 1.0, 1.0)), true_sigma, axis=0)
+    image += rng.normal(0, 0.002, image.shape)
+    estimate = estimate_axial_sigma(Volume(image, (1.0, 1.0, 1.0)))
+    assert 0.9 * true_sigma <= estimate <= 1.5 * true_sigma     # lines: about 0.95 (module docstring)
+    assert np.isclose(estimate_axial_sigma(Volume(image, (1.4, 1.0, 1.0))), 1.4 * estimate)
+
+
+@pytest.mark.skipif(not CZI, reason="no CZI sample on this machine")
+def test_read_czi_axial_correction():
+    plain = io.read_czi(CZI[0], channel="488")
+    corrected = io.read_czi(CZI[0], channel="488", axial_correction=1.4)
+    assert np.isclose(corrected.spacing[0], 1.4 * plain.spacing[0]) and corrected.spacing[1:] == plain.spacing[1:]

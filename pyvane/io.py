@@ -11,8 +11,11 @@ Zeiss CZI file into ``Volume.meta``:
 - ``channel``: the channel's name;
 - ``path``.
 
-The spacing is the one stored in the file: for Z, the stage step, which is not the distance in
-the sample when the mounting medium's refractive index differs from the immersion's.
+The spacing is the one stored in the file. For Z that is the stage step, which is not the
+distance in the sample when the mounting medium's refractive index differs from the
+immersion's (e.g. an air objective into a medium of index about 1.4 moves the focus about 1.4 um
+per um of stage). ``axial_correction`` multiplies the Z spacing (1: none); the same can be done
+after reading with ``Volume.with_axial_correction``.
 """
 
 from __future__ import annotations
@@ -53,13 +56,14 @@ def read_image(path: str | Path, channel: int | str | None = None) -> Volume:
     return Volume(data, tuple(spacing)[-data.ndim:], meta={"path": str(path)})
 
 
-def read_czi(path: str | Path, channel: int | str | None = None) -> Volume:
+def read_czi(path: str | Path, channel: int | str | None = None, axial_correction: float = 1.0) -> Volume:
     """Reads a Zeiss CZI file with its spacing and optics (module docstring).
 
     Args:
         path: The file.
         channel: The channel's index or a part of its name (e.g. "488"); may be omitted when
             the file has one channel.
+        axial_correction: A factor on the Z spacing read from the file (module docstring).
     """
     import czifile
     path = Path(path)
@@ -88,7 +92,8 @@ def read_czi(path: str | Path, channel: int | str | None = None) -> Volume:
             "emission_wavelength_um": _number(chosen, "EmissionWavelength", 1e-3),
             "acquisition_mode": _text(chosen, "AcquisitionMode"),
             **_objective(root)}
-    return Volume(data, spacing, meta)
+    vol = Volume(data, spacing, meta)
+    return vol.with_axial_correction(axial_correction) if axial_correction != 1.0 and vol.ndim == 3 else vol
 
 
 def _channel_index(names: list[str], channel, filename: str) -> int:
