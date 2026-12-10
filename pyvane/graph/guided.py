@@ -324,53 +324,29 @@ def _leaf_radius(points: np.ndarray, radius_map: np.ndarray) -> float:
     return max(float(radii.mean()), 1.0) if len(radii) else 1.0
 
 
-def _column_run(mask_column: np.ndarray, z: int) -> tuple[int, int]:
-    """First and last z of the run of foreground voxels along z that contains ``z``."""
+def _column_center(mask_column: np.ndarray, z: int) -> float:
+    """Middle of the run of foreground voxels along z that contains ``z``."""
     bottom = z
     while bottom > 0 and mask_column[bottom - 1]:
         bottom -= 1
     top = z
     while top < len(mask_column) - 1 and mask_column[top + 1]:
         top += 1
-    return bottom, top
-
-
-# The end cap of a leaf (``_off_axis_tail``): its points within CAP_RADII leaf radii of the tip
-# in XY, in columns whose label run is at most CAP_HEIGHT body half-heights (elongation x leaf
-# radius) + 1 voxel; a point of the cap is off the axis if it lies more than AXIS_TOLERANCE
-# pixels from the middle of its column's run (half a pixel: the middle of a run of even length)
-CAP_RADII = 1.5
-CAP_HEIGHT = 1.5
-AXIS_TOLERANCE = 0.5
+    return (bottom + top) / 2
 
 
 def _off_axis_tail(points: np.ndarray, radius_map: np.ndarray, radius: float,
-                   z_scale: float = 1.0, elongation: float = 1.0) -> int:
+                   z_scale: float = 1.0) -> int:
     """Number of points at the end of a leaf branch (points from the parent center to the
-    tip) that climb off the vessel axis along z on the vessel's end cap.
-
-    The axis of a vessel lying in the plane is at the middle of the label run along z of each
-    column. In a label taller than wide, the end cap's medial axis is a vertical sheet, and the
-    end of the skeleton climbs it (or a bump of the label surface). From the tip backwards, a
-    point is counted while it lies on the end cap (within ``CAP_RADII`` leaf radii of the tip in
-    XY, in a column no taller than ``CAP_HEIGHT`` body half-heights: a taller run is a vessel
-    running along z, whose column middle is not its axis) and more than ``AXIS_TOLERANCE``
-    pixels off the middle of its column's run. A step along z counts ``z_scale`` pixels. The
-    parent center and the first path point are never counted."""
-    max_half_run = CAP_HEIGHT * max(elongation, 1.0) * radius + 1
-    tip_xy = points[-1, -2:]
+    tip) that lie more than ``radius`` off the vessel axis along z: the axis of a vessel in a
+    label taller than wide is at the middle of the label run along z of each column, and the
+    end of the skeleton climbs onto the end cap or a bump. A step along z counts ``z_scale``
+    pixels. The parent center and the first path point are never counted."""
     n_off = 0
     for point in points[:1:-1]:
-        if np.linalg.norm(point[-2:] - tip_xy) > CAP_RADII * radius:
-            break
         z, y, x = (int(round(value)) for value in point)
         column = radius_map[:, y, x] > 0
-        if not column[z]:
-            break
-        bottom, top = _column_run(column, z)
-        if (top - bottom) / 2 > max_half_run:
-            break
-        if abs(z - (bottom + top) / 2) * z_scale <= AXIS_TOLERANCE:
+        if not column[z] or abs(z - _column_center(column, z)) * z_scale <= radius:
             break
         n_off += 1
     return n_off
@@ -384,26 +360,9 @@ def _leaf_points(graph: nx.MultiGraph, parent, tip, data: dict) -> np.ndarray:
     return points[keep]
 
 
-def _placed_points(points: np.ndarray, n_cut: int, radius_map: np.ndarray) -> np.ndarray:
-    """The points of a leaf (parent center to tip) with its off-axis tail of ``n_cut`` points
-    cut, keeping two distinct points. The tip then moves in XY, at the depth of the cut, to the
-    XY of the old tip, if the straight segment lies in the mask: the end cap's medial sheet,
-    which the cut tail climbed, marks where the vessel ends in XY."""
-    if n_cut == 0:
-        return points
-    kept = points[:len(points) - min(n_cut, len(points) - 2)]
-    if len(kept) < len(points):
-        end = kept[-1].round().astype(np.int32)
-        new_tip = np.round([end[0], *points[-1, -2:]]).astype(np.int32)
-        segment = bresenham_3d(end, new_tip)
-        if len(segment) > 1 and np.all(radius_map[tuple(segment.T)] > 0):
-            kept = np.vstack([kept[:-1], segment])
-    return kept
-
-
 def place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: ProjectionGuide,
                     match_distance: float = 3.0, direction_length: float = 3.0,
-                    z_scale: float = 1.0, elongation: float = 1.0) -> None:
+                    z_scale: float = 1.0) -> None:
     """Places the tips of the leaf branches of a 3D graph where the vessel ends (in place).
 
     In labels taller than wide, the end cap of a vessel is a tall half-ellipsoid whose medial
@@ -412,10 +371,9 @@ def place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Project
     with a bump on the label surface near the end). The projected label has round end caps,
     and the tips of its graph (the ``guide``) are where the vessels end in XY. For every leaf:
 
-    1. The points of its end cap that lie off the vessel axis along z (the middle of the label
-       run along z of their column, ``_off_axis_tail``) are cut: the tip moves back onto the
-       axis. The tip then moves in XY, at that depth, to where the cut tail ended
-       (``_placed_points``): the cap's medial sheet marks the vessel end in XY.
+    1. Its end points that lie more than one leaf radius off the vessel axis along z (the
+       middle of the label run along z of their column, ``_off_axis_tail``) are cut: the tip
+       moves back onto the axis.
     2. If a guide tip matches it (within ``match_distance`` leaf radii in XY of the new tip,
        ahead of it and pointing the same way, nearest first, one leaf per guide tip), the
        tip moves to the guide tip, at the depth of the new tip, along the straight segment,
@@ -432,9 +390,6 @@ def place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Project
         direction_length: Length of the branch end used for its direction, in leaf radii.
         z_scale: How many pixels a step along z counts in the distance of a point to the
             axis (``refine.Context.z_step_pixels``: the slice spacing over the pixel size).
-        elongation: How many times taller than wide the label is
-            (``refine.Context.elongation``): the height of the end cap of a vessel lying in
-            the plane.
     """
     leaves = []         # (tip, parent, key, points cut at the z tail, radius, n points cut)
     for tip in [node for node in graph.nodes if graph.degree(node) == 1]:
@@ -442,8 +397,8 @@ def place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Project
         parent = v if u == tip else u
         points = _leaf_points(graph, parent, tip, data)
         radius = _leaf_radius(points, radius_map)
-        n_cut = _off_axis_tail(points, radius_map, radius, z_scale, elongation)
-        leaves.append((tip, parent, key, _placed_points(points, n_cut, radius_map), radius, n_cut))
+        n_cut = _off_axis_tail(points, radius_map, radius, z_scale)
+        leaves.append((tip, parent, key, points[:len(points) - n_cut], radius, n_cut))
 
     candidates = []     # (distance, leaf index, guide index)
     for i, (_, _, _, points, radius, _) in enumerate(leaves):
@@ -472,7 +427,7 @@ def place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Project
         current = _leaf_points(graph, parent, tip, graph[tip][parent][key])
         if len(current) < 2:
             continue   # tip on the parent center: nothing to cut
-        points = _placed_points(current, n_cut, radius_map)
+        points = current[:len(current) - min(n_cut, len(current) - 2)]
         if i in targets:
             end = points[-1].round().astype(np.int32)
             new_tip = np.round([end[0], *targets[i]]).astype(np.int32)

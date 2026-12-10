@@ -119,8 +119,7 @@ report.viewer(near_face_sample, "3D elongated")
 # - The branch cut by the top face should be kept by the z-face exemption (tip on the top
 #   face). The thinning stops the skeleton before the face, so the tip is not on the face and
 #   the branch is removed (known; a column-based exemption kept too many z-spurs on the
-#   benchmark, `outputs/refine_eval/leaf_reach`; a rule on the reach along z near the faces
-#   kept spurs of vessels lying against the face on real stacks, vasynth E051).
+#   benchmark, `outputs/refine_eval/leaf_reach`).
 # - The vertical branch ending inside cannot be told from a z-spur: it is removed whenever
 #   `PruneSpurs` runs (in the projection it is a blob on the vessel, with no tip).
 # - The oblique branch has a tip in the projection and is kept by the projection guide.

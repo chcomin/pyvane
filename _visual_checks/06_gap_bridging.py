@@ -43,11 +43,7 @@ MID, RADIUS = 8, 2
 #   too; at 3, the shortest only (2.7 radii, near the threshold).
 # - The bridge is a straight edge from tip to tip, and the vessel becomes one edge again (the
 #   degree-2 nodes are merged).
-# - Elongated: the z-spurs are removed before the bridging and do not produce false tips. The
-#   tips sit at the axis depth (`PlaceLeafTips`), so the directions are along x, but the
-#   14-voxel break is not bridged: the tips stop at the axis ends, 6.3 tip radii apart, while
-#   in the round label the thinning reaches one voxel past each axis end (5.4 radii). This is
-#   the threshold's calibration, not a tilt (expected counts set accordingly).
+# - Elongated: the z-spurs are removed before the bridging and do not produce false tips.
 
 # %%
 breaks = Scene((17, 140, 150))
@@ -58,8 +54,7 @@ for row, gap in enumerate([8, 14, 24, 40]):
     breaks.tube((MID, y, left_end + gap), (MID, y, 142), RADIUS)
 breaks_sample = Sample(
     "breaks", breaks, "breaks of 8-40 voxels",
-    expected={"all": {"bridges": 2, "components": 6, "branch_points": 0, "leaves": 12},
-              "3D elongated": {"bridges": 1, "components": 7, "leaves": 14}})
+    expected={"all": {"bridges": 2, "components": 6, "branch_points": 0, "leaves": 12}})
 breaks_results = report.sweep(breaks_sample, ref.BridgeGaps, "max_gap", GAP_VALUES,
                               expected_value=6.0)
 

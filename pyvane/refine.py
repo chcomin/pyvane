@@ -403,10 +403,9 @@ class MergeTunnels:
 
 @dataclass(frozen=True)
 class PlaceLeafTips:
-    """3D only. Cuts the end of each leaf that climbs off the vessel axis along z on the end cap
-    of a tall label, back to the axis depth, and moves the tip in XY to where the climb ended;
-    then extends leaves matched by a tip of the label's projection in XY to that tip
-    (``guided.place_leaf_tips``). The projection is pruned with ``guide_reach``; None
+    """3D only. Cuts the end of each leaf that runs off the vessel axis along z (onto the end
+    cap of a tall label), and extends leaves matched by a tip of the label's projection in XY to
+    that tip (``guided.place_leaf_tips``). The projection is pruned with ``guide_reach``; None
     uses the reach of the refiner's ``PruneSpurs`` step (pyvane's behaviour since 2.0)."""
 
     guide_reach: float | None = None
@@ -420,8 +419,7 @@ class PlaceLeafTips:
     def __call__(self, graph, ctx):
         from pyvane.graph.guided import place_leaf_tips
         guide = ctx.extras[("tips_guide", id(self))]
-        return _recorded(self.name, graph, lambda: place_leaf_tips(graph, ctx.radius_map, guide, z_scale=ctx.z_step_pixels,
-                                                                    elongation=ctx.elongation) or False,
+        return _recorded(self.name, graph, lambda: place_leaf_tips(graph, ctx.radius_map, guide, z_scale=ctx.z_step_pixels) or False,
                          "remove_node", "remove_edge")
 
 

@@ -526,13 +526,14 @@ redesign first and return to them with vasynth. Worked on 2026-12-09/10 (branch
 - **Gap bridging in tall labels.** In labels much taller than wide (the elongated variant, like
   confocal labels), `PlaceLeafTips` left vessel ends 2-4 voxels above or below the axis, so
   the end directions tilted along Z and `BridgeGaps` missed breaks that it bridges in round
-  labels; pieces at different depths whose labels overlap in Z were joined. *Fixed through the
-  tips (next item); a break near the 6-radius threshold can still differ by one voxel per tip
-  between round and tall labels.*
-- **Leaf tips in tall labels** (`PlaceLeafTips`): the residual climb above (the cause). *Fixed:
-  the end cap's climb (within 1.5 leaf radii of the tip in XY) is cut to within half a pixel of
-  the axis depth, and the tip moves in XY to where the climb ended. Without the XY limit the cut
-  cost confocal junction and end misses (E051).*
+  labels; pieces at different depths whose labels overlap in Z were joined.
+- **Leaf tips in tall labels** (`PlaceLeafTips`): the residual climb above (the cause). *Not
+  changed (both items): cutting the end cap's climb (within 1.5 leaf radii of the tip in XY) to
+  within half a pixel of the axis depth, and moving the tip in XY to where the climb ended,
+  fixed the visual checks and looked right on real stacks (moves of 1-3 voxels), but on the
+  test windows it cost 10x dense +2.5 end misses per window and confocal +2 loop extras for -10
+  confocal end extras; no clear net gain (user's criteria, 2026-12-10). Without the XY limit
+  the cut cost confocal junction and end misses (E051).*
 - **Tunnels and real loops** (`MergeTunnels`): at width 3, two thin vessels 18 voxels apart
   (radius 2, about 14 voxels of background between them) were merged as the two paths around a
   hole: the label width, 2 x the distance to the background + 1, is about 7 voxels there

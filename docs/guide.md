@@ -150,8 +150,7 @@ Z by how many times taller than wide the label is.
   on it. Lower `dip`: more cuts, more split vessels.
 - `RemoveContacts`, `MergeDegreeTwo`, `PlaceLeafTips` and `MarkBorder` have no setting: a thin
   short bridge between two vessels is removed, nodes with two edges are merged, vessel ends are
-  moved to where the vessel ends (in 3D, onto the vessel's axis), and ends on the image's edges
-  are flagged (`border=True`).
+  moved to where the vessel ends, and ends on the image's edges are flagged (`border=True`).
 
 ### The 2D options
 
@@ -192,6 +191,6 @@ noisy.
   two sides of a hole.
 - **Edges of the image.** A vessel leaving the image at a steep angle may not be flagged as a
   border end, and a vessel running along an edge may have one end flagged.
-- **Gap threshold.** In tall labels the vessel ends sit on the axis ends, where the thinning of
-  rounder labels reaches about one voxel further, so a break near `max_gap` may be bridged in a
-  round label and not in a tall one.
+- **Gaps in tall labels.** In labels much taller than wide (confocal), vessel ends are left a
+  few voxels above or below the vessel's axis, and `BridgeGaps` misses breaks it closes in
+  rounder labels.
