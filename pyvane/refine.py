@@ -20,7 +20,8 @@ threshold it compared it with, in the same units:
 - ``MergeTunnels``: the largest distance between the two paths, in local label widths,
   against ``width``;
 - ``BridgeGaps``: the gap in radii of the larger tip, against ``max_gap``;
-  ``SplitCrossings``: the larger bend of the two lines, in degrees, against ``bend``.
+  ``SplitCrossings``: the larger bend of the two lines, in degrees, against ``bend``;
+- ``CutDippedZBridges``: the relative dip of the contrast along the edge, against ``dip``.
 
 The changes a step makes as a consequence of its decisions get their own action and NaN:
 ``PruneSpurs`` merges the node a removed leaf leaves with two edges ("merge_degree_two",
@@ -37,6 +38,8 @@ Usage::
 
     ref.default(ndim=3).replace(ref.PruneSpurs(reach=3))
     ref.default(ndim=3).without(ref.MergeTunnels)
+    ref.default(ndim=3).insert(ref.CutDippedZBridges(), before="RemoveContacts")   # dense stacks;
+    # needs run(..., contrast=...), which pyvane.extract passes
 """
 
 from __future__ import annotations
@@ -314,7 +317,9 @@ class PruneSpurs:
     """Removes leaf branches that reach less than ``reach`` parent radii out of their parent
     vessel in the image plane (``guided.prune_leaves``). In 3D, a leaf matched by a tip of the
     label's projection along z (pruned with the same reach) or ending on the top or bottom face
-    is kept. Higher ``reach``: fewer spurs, more short real branches lost."""
+    is kept, and so is a leaf ending near the top or bottom face that reaches ``reach`` parent
+    radii out of its parent along z (z over the label's elongation): a vessel leaving through
+    that face. Higher ``reach``: fewer spurs, more short real branches lost."""
 
     reach: float = SPUR_REACH
     name: str = field(default="PruneSpurs", init=False, repr=False)
@@ -375,8 +380,10 @@ class MergeTunnels:
     """Merges edges between the same nodes (or the two halves of a self-loop) that stay within
     ``width`` local label widths of each other: paths around a hole in the label
     (``merge_tunnels``). In 3D, distances along z are divided by the label's elongation
-    (``Context.elongation``, measured on the graph before the first pass). Higher ``width``:
-    fewer label holes, more tight real loops merged."""
+    (``Context.elongation``, measured on the graph before the first pass). Two paths with open
+    background between them wider than 1.5 vessel radii are kept whatever the width
+    (``refinement.HOLE_RADII``): two thin vessels, not a hole in one. Higher ``width``: fewer
+    label holes, more tight real loops merged."""
 
     width: float = TUNNEL_WIDTH
     name: str = field(default="MergeTunnels", init=False, repr=False)
@@ -401,9 +408,10 @@ class MergeTunnels:
 
 @dataclass(frozen=True)
 class PlaceLeafTips:
-    """3D only. Cuts the end of each leaf that runs off the vessel axis along z (onto the end
-    cap of a tall label), and extends leaves matched by a tip of the label's projection in XY to
-    that tip (``guided.place_leaf_tips``). The projection is pruned with ``guide_reach``; None
+    """3D only. Cuts the end of each leaf that climbs off the vessel axis along z on the end cap
+    of a tall label, back to the axis depth, and moves the tip in XY to where the climb ended;
+    then extends leaves matched by a tip of the label's projection in XY to that tip
+    (``guided.place_leaf_tips``). The projection is pruned with ``guide_reach``; None
     uses the reach of the refiner's ``PruneSpurs`` step (pyvane's behaviour since 2.0)."""
 
     guide_reach: float | None = None
@@ -424,8 +432,9 @@ class PlaceLeafTips:
 
 @dataclass(frozen=True)
 class MarkBorder:
-    """Marks the tips of vessels cut by the XY faces of the image (``border=True``) and moves
-    them to the face (``border.mark_border``). Housekeeping, no knob."""
+    """Marks the tips of vessels cut by the XY faces of the image (``border=True``): tips near a
+    face whose end, continued straight on, reaches the face inside the label; moves them along
+    that line to the face (``border.mark_border``). Housekeeping, no knob."""
 
     name: str = field(default="MarkBorder", init=False, repr=False)
     ndims: tuple = field(default=(2, 3), init=False, repr=False)

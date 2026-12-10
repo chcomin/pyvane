@@ -122,24 +122,35 @@ Z by how many times taller than wide the label is.
   moves the spurs by 22-58% (E033). Lower: more short real branches and junctions kept, many
   more spurs (dense 10x in 3D: from 2.5 to 1.0, about 280 more spurs per field). In 2D, 3
   removes more spurs for a few more missed junctions and ends (E044). In 3D a branch whose end
-  matches an end of the graph of the label's projection along Z is kept.
+  matches an end of the graph of the label's projection along Z is kept, and so is a branch
+  ending near the top or bottom of the stack that reaches `reach` radii out of its parent
+  along Z (a vessel leaving through that face; E051).
 - **`CollapseJunctions(reach)`**: two junctions closer than `reach` times the sum of their
   radii become one (3D 1.0, 2D 1.5). Higher: fewer junctions split in two, more close real
   junctions merged (3D, from 1.0 to 1.5: about 4 more missed and 7 fewer extra junctions per
   dense 10x field; E049). In 2D it moves little.
 - **`MergeTunnels(width)`**: two paths between the same junctions that stay within `width`
-  label widths of each other are merged, as the two sides of a hole in the label (3.0). Above
-  3 it changes little; lower adds false loops. It also merges real tight loops (see the
-  limitations).
+  label widths of each other are merged, as the two sides of a hole in the label (3.0), unless
+  the background between them is wider than 1.5 vessel radii (two separate vessels, a real
+  loop; E051). Above 3 it changes little; lower adds false loops.
 - **`BridgeGaps(max_gap)`**: two vessel ends that face each other across a gap of at most
   `max_gap` radii of the larger end, each pointing at the other within 45 degrees, are joined
   (6; 3D default, 2D option). Higher: more breaks closed, more false joins.
 - **`SplitCrossings(bend)`** (2D option): a junction where two vessels cross in the projection
   is split into the two vessels, when their arms continue straight within `bend` degrees (45).
   On clean labels it is right about 85% of the time (E042).
+- **`CutDippedZBridges(dip)`** (3D option, for dense stacks): an edge between two junctions
+  that runs mostly along Z, along which the image contrast dips by at least `dip` (0.5) of the
+  smaller peak beside the dip, is cut: the blur between two vessels stacked in Z. Add it with
+  `pv.refine.default(3).insert(pv.refine.CutDippedZBridges(), before="RemoveContacts")`;
+  `pv.extract` passes the contrast it needs. On dense 10x and confocal it removes about 20
+  false junctions and 10 false loops per field for about 1-3 more missed junctions or split
+  pieces; on sparse 10x and 20x it changes little (E030, E051). Lower `dip`: more cuts, more
+  split vessels.
 - `RemoveContacts`, `MergeDegreeTwo`, `PlaceLeafTips` and `MarkBorder` have no setting: a thin
   short bridge between two vessels is removed, nodes with two edges are merged, vessel ends are
-  moved to where the vessel ends, and ends on the image's edges are flagged (`border=True`).
+  moved to where the vessel ends (in 3D, onto the vessel's axis), and ends where a vessel
+  leaves the image through its edges are flagged (`border=True`) and moved to the edge.
 
 ### The 2D options
 
@@ -171,12 +182,9 @@ noisy.
 - **Real images.** On VessMAP's real projections, the graph finds 55-65% of the manually
   labelled junctions, and 71-81% of its junctions are in the manual labels; two annotators
   agree with each other far better (E044). Faint vessels that annotators draw are missed.
-- **Gaps in tall labels.** In labels much taller than wide (confocal), vessel ends are left a
-  few voxels above or below the vessel's axis, and `BridgeGaps` misses breaks it closes in
-  rounder labels.
-- **Tight real loops.** `MergeTunnels` at width 3 merges two thin vessels that join the same
-  junctions up to 3 label widths apart (18 pixels for vessels of radius 2), as if they were the
-  two sides of a hole.
-- **Edges of the image.** A vessel leaving the image at a steep angle may not be flagged as a
-  border end, and a vessel running along an edge may have one end flagged. A branch cut by the
-  top or bottom face of a stack is removed: its skeleton stops before the face.
+- **Branches leaving through the top or bottom of a tall label.** In labels much taller than
+  wide (confocal), a branch cut by the top or bottom face of the stack that rises only a few
+  voxels above its parent's label cannot be told from the blur's spurs and is removed.
+- **Gap threshold.** In tall labels the vessel ends sit on the axis ends, where the thinning of
+  rounder labels reaches about one voxel further, so a break near `max_gap` may be bridged in a
+  round label and not in a tall one.

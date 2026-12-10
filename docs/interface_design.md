@@ -303,7 +303,7 @@ result = refiner.run(raw_graph, label, contrast=...)   # result.graph, .decision
 | `MarkBorder` | `border.mark_border` | none | | default (then) | default (then; the image edges) |
 | `SplitCrossings` | vasynth `crossings_2d.split_crossings` (E042) | `bend` (45 degrees) | more crossings split, more real junctions split | raises | option (then) |
 | `BridgeGaps` | vasynth `bridging.bridge_gaps` (E045) | `max_gap`, in tip radii (6) | more breaks closed, more false joins | default (then) | option (then) |
-| `CutDippedZBridges` | vasynth `refinements.dipped_z_bridges` (R1); needs the image | `dip` (0.5) | fewer cuts | option for dense stacks | raises |
+| `CutDippedZBridges` | `graph.zbridges.dipped_z_bridges` (vasynth R1); needs the image contrast | `dip` (0.5) | fewer cuts | option for dense stacks | raises |
 
 **Defaults per dimension:**
 - `ref.default(ndim=3)`: the list above with `PruneSpurs(reach=2.0)` and
@@ -349,7 +349,9 @@ Notes on the steps:
   that step's parameters, documented as secondary.
 - **R1 runs before the graph exists.** It cuts the skeleton. In this design it becomes a step
   on the raw graph: it cuts the raw graph's edges and must be checked for equivalence with the
-  skeleton cut. If it cannot match, it stays a function applied to the skeleton.
+  skeleton cut. If it cannot match, it stays a function applied to the skeleton. *Done (E051):
+  `CutDippedZBridges` removes the edges on the first pass; its candidates and cuts equal
+  vasynth's on the 20 dev windows.*
 - **New edges keep pyvane's path convention.** An edge's path runs from the node with the
   smaller id to the larger one, and its length is the arc length from center to center. A step
   that adds edges (bridges, crossing splits) must follow it. In vasynth, breaking it corrupted
@@ -518,23 +520,36 @@ both dimensions.
 Found by the visual checks (`_visual_checks`, redone for the new interface on 2026-12-09) and
 older than the redesign (the same graphs on master), except the first, which the redesign
 exposes by putting `BridgeGaps` in the 3D default. Decided (user, 2026-12-09): finish the
-redesign first and return to them with vasynth.
+redesign first and return to them with vasynth. Worked on 2026-12-09/10 (branch
+`known-problems`, vasynth E051; awaiting the user's review):
 
 - **Gap bridging in tall labels.** In labels much taller than wide (the elongated variant, like
-  confocal labels), `PlaceLeafTips` leaves vessel ends 2-4 voxels above or below the axis, so
-  the end directions tilt along Z and `BridgeGaps` misses breaks that it bridges in round
-  labels; pieces at different depths whose labels overlap in Z are joined. A longer direction
-  span or Z divided by the label's elongation fixes only half of the cases (06_gap_bridging).
-  E045 evaluated the rule in 3D on 10x and 20x only.
-- **Leaf tips in tall labels** (`PlaceLeafTips`): the residual climb above (the cause).
+  confocal labels), `PlaceLeafTips` left vessel ends 2-4 voxels above or below the axis, so
+  the end directions tilted along Z and `BridgeGaps` missed breaks that it bridges in round
+  labels; pieces at different depths whose labels overlap in Z were joined. *Fixed through the
+  tips (next item); a break near the 6-radius threshold can still differ by one voxel per tip
+  between round and tall labels.*
+- **Leaf tips in tall labels** (`PlaceLeafTips`): the residual climb above (the cause). *Fixed:
+  the end cap's climb (within 1.5 leaf radii of the tip in XY) is cut to within half a pixel of
+  the axis depth, and the tip moves in XY to where the climb ended. Without the XY limit the cut
+  cost confocal junction and end misses (E051).*
 - **Tunnels and real loops** (`MergeTunnels`): at width 3, two thin vessels 18 voxels apart
-  (radius 2, about 14 voxels of background between them) are merged as the two paths around a
+  (radius 2, about 14 voxels of background between them) were merged as the two paths around a
   hole: the label width, 2 x the distance to the background + 1, is about 7 voxels there
-  (03_tunnel_width, real_loops).
-- **Border tips** (`MarkBorder`): a vessel leaving a face at 60 degrees is not flagged in a
-  round 3D label, and a vessel running along a face has one end flagged (04_border).
-- **A branch cut by the top face** is removed: the skeleton stops before the face (known since
-  2026-11-22; 01_spur_reach, z_branches).
+  (03_tunnel_width, real_loops). *Fixed: a pair is a tunnel only if the background between the
+  paths (the hole radius) is at most 1.5 vessel radii, the radius at its two nodes.*
+- **Border tips** (`MarkBorder`): a vessel leaving a face at 60 degrees was not flagged in a
+  round 3D label, and a vessel running along a face had one end flagged (04_border). *Fixed:
+  a tip is flagged when its end, continued straight on, reaches the face inside the label, and
+  it moves along that line.*
+- **A branch cut by the top face** was removed: the skeleton stops before the face (known since
+  2026-11-22; 01_spur_reach, z_branches). *Fixed in round labels: a leaf ending near the top or
+  bottom face is kept if it reaches the spur reach out of its parent along z (z over the
+  elongation). In tall labels, a branch that rises only a few voxels above its parent's label
+  stays removed (a resolution limit).*
+- **`CutDippedZBridges` (R1)** is a pyvane step (`graph/zbridges.py`), an option that cuts the
+  raw graph's edges on the first pass; its cuts equal vasynth's skeleton-side candidates on the
+  20 dev windows. `extract` passes the segmentation's contrast to the refiner.
 
 ## 8. Costs and risks
 
