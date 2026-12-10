@@ -541,9 +541,12 @@ redesign first and return to them with vasynth. Worked on 2026-12-09/10 (branch
   nothing on the windows, and would keep false loops along vessels whose staining marks the
   wall (the radius at the nodes is then the wall's thickness) (user, 2026-12-10).*
 - **Border tips** (`MarkBorder`): a vessel leaving a face at 60 degrees was not flagged in a
-  round 3D label, and a vessel running along a face had one end flagged (04_border). *Fixed:
-  a tip is flagged when its end, continued straight on, reaches the face inside the label, and
-  it moves along that line.*
+  round 3D label, and a vessel running along a face had one end flagged (04_border). *Not
+  changed: flagging a tip when its end, continued straight on, reaches the face inside the label
+  fixed both visual checks, but on a real sparse stack it unflagged 3 of 8 changed vessels that
+  visibly leave the image (bent or noisy ends) and extended ends along wrong directions. The
+  flag only affects measures and the bridging, and master's rule fails more mildly (user,
+  2026-12-10).*
 - **A branch cut by the top face** was removed: the skeleton stops before the face (known since
   2026-11-22; 01_spur_reach, z_branches). *Fixed in round labels: a leaf ending near the top or
   bottom face is kept if it reaches the spur reach out of its parent along z (z over the

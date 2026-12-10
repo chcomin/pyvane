@@ -430,9 +430,8 @@ class PlaceLeafTips:
 
 @dataclass(frozen=True)
 class MarkBorder:
-    """Marks the tips of vessels cut by the XY faces of the image (``border=True``): tips near a
-    face whose end, continued straight on, reaches the face inside the label; moves them along
-    that line to the face (``border.mark_border``). Housekeeping, no knob."""
+    """Marks the tips of vessels cut by the XY faces of the image (``border=True``) and moves
+    them to the face (``border.mark_border``). Housekeeping, no knob."""
 
     name: str = field(default="MarkBorder", init=False, repr=False)
     ndims: tuple = field(default=(2, 3), init=False, repr=False)
