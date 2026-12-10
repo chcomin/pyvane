@@ -116,10 +116,12 @@ report.viewer(near_face_sample, "3D elongated")
 # - x = 72: going up and sideways, protruding about 4.3 drawn radii in the image plane.
 #
 # **What to look for**
-# - The branch cut by the top face should be kept by the z-face exemption (tip on the top
-#   face). The thinning stops the skeleton before the face, so the tip is not on the face and
-#   the branch is removed (known; a column-based exemption kept too many z-spurs on the
-#   benchmark, `outputs/refine_eval/leaf_reach`).
+# - The branch cut by the top face is kept: its tip is near the top face (the thinning stops
+#   the skeleton about a radius before it) and it reaches more than the spur reach out of its
+#   parent along z, z counted over the label's elongation (vasynth E051). Elongated: the
+#   branch's label rises only about 4 voxels above the parent's tall label, which is less
+#   than a z-spur's reach over the elongation, so it is removed (a resolution limit; expected
+#   counts set accordingly).
 # - The vertical branch ending inside cannot be told from a z-spur: it is removed whenever
 #   `PruneSpurs` runs (in the projection it is a blob on the vessel, with no tip).
 # - The oblique branch has a tip in the projection and is kept by the projection guide.
@@ -134,7 +136,9 @@ z_branches.tubes.append(side_branch((DEEP_MID, 32, 48), (1, 0, 0), 2 * PARENT_RA
 z_branches.tube((DEEP_MID, 32, 72), (DEEP_MID + 10, 32 - 14, 72), BRANCH_RADIUS)
 z_branches_sample = Sample(
     "z_branches", z_branches, "branches leaving the vessel along z",
-    expected={"all": {"branch_points": 2, "leaves": 4}}, only=("3D round", "3D elongated"))
+    expected={"all": {"branch_points": 2, "leaves": 4},
+              "3D elongated": {"branch_points": 1, "leaves": 3}},
+    only=("3D round", "3D elongated"))
 z_branches_results = report.sweep(z_branches_sample, ref.PruneSpurs, "reach", SPUR_VALUES,
                                   annotate_leaves=True)
 

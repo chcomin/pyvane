@@ -84,7 +84,10 @@ slits_results = report.sweep(slits_sample, ref.MergeTunnels, "width", TUNNEL_VAL
 # **What to look for**
 # - The default (3) merges the 1.5-width loop (two vessels touching or nearly) and keeps the
 #   4.5- and 6-width loops (multi_pairs 2, branch points 4).
-# - 6 merges every loop: the side effect of a high value.
+# - 6 still keeps the 4.5- and 6-width loops: a pair of paths is a tunnel only if the
+#   background between them is at most 1.5 vessel radii wide (the radius at the junctions;
+#   here about 7 voxels of open background, 2.3 radii), so a high width no longer merges
+#   separate vessels (vasynth E051).
 # - Elongated: the label width used by the rule accounts for the elongation; check that the
 #   same loops are kept.
 

@@ -50,12 +50,15 @@ def crossing_tube(inside, outward, angle_to_normal, length, radius):
 # %% [markdown]
 # ## Vessels leaving the image at different angles
 # Four vessels (radius 3), each starting inside and leaving through a different XY face at
-# 0°, 30°, 60° and 80° from the face normal (the last one grazes the face).
+# 0°, 30°, 60° and 80° from the face normal (the last one grazes the face; its axis crosses
+# the face).
 #
 # **What to look for**
-# - Every face tip is moved to the face and flagged `border=True`: the flag needs the mask
-#   to reach the face and the end not to point away from it (at most 90° from the normal), so
-#   the grazing vessel is flagged too; the inner tips are not flagged.
+# - Every face tip is moved to the face and flagged `border=True`: the flag needs the tip to
+#   be within the tolerance of a face and its end, continued straight on, to reach the face
+#   inside the mask (`border.ray_to_face`), so the oblique and grazing vessels are flagged
+#   too; the inner tips are not flagged. The tip moves along that ray, where the vessel
+#   leaves the image.
 # - `border_fraction` is the fraction of the path within the tolerance of a face whose
 #   straight segment to it stays in the mask: here only the stretch next to the face.
 # - The edge lengths include the segment added to reach the face.
@@ -80,10 +83,8 @@ report.viewer(faces_sample, "3D elongated")
 # the face, it only touches it.
 #
 # **What to look for**
-# - The two end tips touch the face but point along it, so they should not be flagged. An end
-#   at about 90° from the face normal is at the limit of the flag's direction test: a tip
-#   whose skeleton end bends slightly toward the face is still flagged and moved to the face
-#   (y = 0), although the vessel is not cut there.
+# - The two end tips touch the face but point along it, so they are not flagged: their ends,
+#   continued straight on, leave the mask at the vessel's end cap before reaching a face.
 # - `border_fraction` of the edges along the face is close to 1.
 # - Elongated: the z-spurs grown by the bumps on a vessel touching the face point along z, so
 #   they are not exempt and are still removed at the default.
