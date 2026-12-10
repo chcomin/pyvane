@@ -5,7 +5,9 @@
 within each slice in 3D, on the image in 2D). With ``sharpening``, an ``AxialSharpening`` (3D
 only), the contrast is sharpened along Z. The **noise level** is the robust standard deviation
 of the contrast: 1.4826 times its median absolute deviation (over every third pixel in Y and X).
-The label is the contrast above ``k`` times the noise level, then:
+The label is the contrast above ``k`` times the noise level; with the sharpening, only where
+the contrast before sharpening is also above ``AxialSharpening.signal_floor`` times its own
+noise level (the sharpening may remove label, not add it where the image has no signal). Then:
 
 - components smaller than ``min_component`` (um3 in 3D, um2 in 2D) are removed: face-connected
   components in 3D, 8-connected in 2D, as in the evaluated recipes (vasynth E001, E037);
@@ -45,11 +47,19 @@ class AxialSharpening:
     """3D only. Unsharp masking of the contrast along Z: c + ``alpha`` (c - G_z(c)), G_z a
     Gaussian along Z of ``blur_scale`` times ``axial_sigma_um`` (the objective's axial blur, in
     the units of the stack's Z spacing). It lowers the blur above and below each vessel and
-    deepens the dip between two vessels stacked in Z (vasynth E027: alpha 2, blur x2)."""
+    deepens the dip between two vessels stacked in Z (vasynth E027: alpha 2, blur x2).
+
+    Where the stack's first or last slices leave the tissue, the sharpening turns the negative
+    contrast of the slices next to them (the tissue between vessels, below its local average)
+    into positive values, which would be labelled. ``LocalThreshold`` therefore keeps the
+    sharpened label only where the contrast before sharpening is above ``signal_floor`` times
+    its own noise level (vasynth E052: this removes that false label on real stacks and changes
+    nothing measurable on the synthetic windows); 0 turns the condition off."""
 
     axial_sigma_um: float
     alpha: float = 2.0
     blur_scale: float = 2.0
+    signal_floor: float = 1.0
 
     def apply(self, contrast: np.ndarray, z_spacing: float) -> np.ndarray:
         blurred = ndi.gaussian_filter1d(contrast, self.blur_scale * self.axial_sigma_um / z_spacing, axis=0)
@@ -79,6 +89,13 @@ class LocalThreshold:
 
     def contrast(self, vol: Volume) -> np.ndarray:
         """The (sharpened) contrast of the module docstring, float32."""
+        contrast = self.plain_contrast(vol)
+        if self.sharpening is not None:
+            contrast = self.sharpening.apply(contrast, vol.spacing[0])
+        return contrast
+
+    def plain_contrast(self, vol: Volume) -> np.ndarray:
+        """The contrast before the sharpening, float32."""
         spacing = np.asarray(vol.spacing, float)
         sigma = np.broadcast_to(np.asarray(self.smoothing_um, float), (vol.ndim,)) / spacing
         data = vol.data.astype(np.float32)
@@ -90,8 +107,6 @@ class LocalThreshold:
         for i in range(data.shape[0]):
             smooth = ndi.gaussian_filter(data[i], sigma[1:]) if sigma[1:].any() else data[i].copy()
             data[i] = smooth - ndi.gaussian_filter(smooth, self.background_radius_px / 2.0)
-        if self.sharpening is not None:
-            data = self.sharpening.apply(data, vol.spacing[0])
         return data
 
     def to_dict(self) -> dict:
@@ -117,10 +132,13 @@ class LocalThreshold:
         vol = as_volume(vol, spacing)
         if self.sharpening is not None and vol.ndim != 3:
             raise ValueError("AxialSharpening works on 3D stacks only")
-        contrast = self.contrast(vol)
+        plain = self.plain_contrast(vol)
+        contrast = plain if self.sharpening is None else self.sharpening.apply(plain, vol.spacing[0])
         noise = noise_level(contrast)
         threshold = self.k * noise
         label = contrast > threshold
+        if self.sharpening is not None and self.sharpening.signal_floor > 0:
+            label &= plain > self.sharpening.signal_floor * noise_level(plain)
         cell = float(np.prod(vol.spacing))
         label = _remove_small(label, self.min_component / cell)
         label = _fill_holes(label, None if self.max_hole is None else self.max_hole / cell)

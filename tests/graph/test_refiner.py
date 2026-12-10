@@ -84,7 +84,7 @@ def test_defaults_per_dimension():
     spurs = lambda r: next(s for s in r.steps if isinstance(s, ref.PruneSpurs)).reach
     assert spurs(ref.default(3)) == 2.0 and spurs(ref.default(2)) == 2.5
     assert [s.name for s in ref.default(3).then] == ["PlaceLeafTips", "MarkBorder", "BridgeGaps"]
-    assert [s.name for s in ref.default(2).then] == ["MarkBorder"]
+    assert [s.name for s in ref.default(2).then] == ["MarkBorder", "BridgeGaps"]
 
 
 def test_z_lengths(draw):
@@ -135,7 +135,7 @@ def test_variations_and_decisions(draw):
 
 MEASURED = {("PruneSpurs", "remove_leaf"), ("PruneSpurs", "remove_edge"), ("RemoveContacts", "remove_contact"),
             ("CollapseJunctions", "merge_junctions"), ("CollapseJunctions", "remove_edge"),
-            ("MergeTunnels", "merge_tunnel")}
+            ("MergeTunnels", "merge_tunnel"), ("BridgeGaps", "join_tips")}
 
 
 @pytest.mark.parametrize("path", IMAGES_2D, ids=lambda p: p.name)
@@ -151,7 +151,7 @@ def test_decisions_carry_their_measured_value(path):
         if not np.isfinite(d.value):
             continue
         assert (d.step, d.action) in MEASURED
-        if d.step == "MergeTunnels":
+        if d.step in ("MergeTunnels", "BridgeGaps"):          # at most the threshold
             assert d.value <= d.threshold
         else:
             assert d.value < d.threshold

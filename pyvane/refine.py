@@ -316,8 +316,7 @@ class CutDippedZBridges:
 class PruneSpurs:
     """Removes leaf branches that reach less than ``reach`` parent radii out of their parent
     vessel in the image plane (``guided.prune_leaves``). In 3D, a leaf matched by a tip of the
-    label's projection along z (pruned with the same reach) or ending on the top or bottom face
-    is kept. Higher ``reach``: fewer spurs, more short real branches lost."""
+    label's projection along z (pruned with the same reach) is kept. Higher ``reach``: fewer spurs, more short real branches lost."""
 
     reach: float = SPUR_REACH
     name: str = field(default="PruneSpurs", init=False, repr=False)
@@ -665,8 +664,11 @@ def default(ndim: int) -> Refiner:
       ``MarkBorder``, ``BridgeGaps(max_gap=6)``. Lengths along z are divided by the label's
       elongation (``Refiner.z_lengths``); with it, a junction reach of 1.0 keeps the junctions
       found with 1.5 and z in pixels, with fewer extra ones (vasynth E049);
-    - 2D: the same with ``PruneSpurs(reach=2.5)``; then ``MarkBorder``. ``SplitCrossings`` and
-      ``BridgeGaps`` are options: ``default(2).append(SplitCrossings(), BridgeGaps())``.
+    - 2D: the same with ``PruneSpurs(reach=2.5)`` and ``CollapseJunctions(reach=1.5)``; then
+      ``MarkBorder``, ``BridgeGaps(max_gap=6)`` (on real images every bridge checked joined a
+      visible vessel, vasynth E052). ``SplitCrossings`` is an option:
+      ``default(2).insert(SplitCrossings(), before="BridgeGaps")`` (crossings are split before
+      the gaps are bridged, as evaluated).
     """
     if ndim == 3:
         return Refiner(steps=(MergeDegreeTwo(), RemoveContacts(), PruneSpurs(reach=2.0),
@@ -675,7 +677,7 @@ def default(ndim: int) -> Refiner:
     if ndim == 2:
         return Refiner(steps=(MergeDegreeTwo(), RemoveContacts(), PruneSpurs(reach=2.5),
                               CollapseJunctions(reach=1.5), MergeTunnels(width=3.0)),
-                       then=(MarkBorder(),))
+                       then=(MarkBorder(), BridgeGaps(max_gap=6.0)))
     raise ValueError(f"ndim must be 2 or 3, got {ndim}")
 
 

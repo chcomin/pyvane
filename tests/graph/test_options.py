@@ -27,7 +27,7 @@ def no_path_errors(graph, label):
 
 def test_bridge_gaps_joins_facing_tips_in_2d():
     label = band((41, 121), (20, 2), (20, 52), 3) | band((41, 121), (20, 66), (20, 118), 3)
-    result = refined(label, ref.default(2).append(ref.BridgeGaps()))
+    result = refined(label, ref.default(2))
     assert nx.number_connected_components(result.graph) == 1
     joins = [d for d in result.decisions if d.action == "join_tips"]
     assert len(joins) == 1 and joins[0].value <= joins[0].threshold == 6.0
@@ -42,7 +42,7 @@ def test_bridge_gaps_joins_facing_tips_in_3d(draw):
 
 def test_bridge_gaps_leaves_tips_that_do_not_face_each_other():
     label = band((81, 121), (20, 2), (20, 52), 3) | band((81, 121), (60, 66), (60, 118), 3)
-    result = refined(label, ref.default(2).append(ref.BridgeGaps()))
+    result = refined(label, ref.default(2))
     assert nx.number_connected_components(result.graph) == 2
 
 
@@ -50,7 +50,7 @@ def test_split_crossings_splits_an_x_into_two_vessels():
     label = band((81, 81), (40, 2), (40, 78), 3) | band((81, 81), (2, 30), (78, 50), 3)
     plain = refined(label, ref.default(2)).graph
     assert any(plain.degree(n) >= 3 for n in plain.nodes)
-    result = refined(label, ref.default(2).append(ref.SplitCrossings()))
+    result = refined(label, ref.default(2).insert(ref.SplitCrossings(), before="BridgeGaps"))
     graph = result.graph
     assert not any(graph.degree(n) >= 3 for n in graph.nodes)
     assert nx.number_connected_components(graph) == 2
@@ -61,7 +61,7 @@ def test_split_crossings_splits_an_x_into_two_vessels():
 
 def test_split_crossings_leaves_a_t_junction():
     label = band((81, 81), (40, 2), (40, 78), 3) | band((81, 81), (40, 40), (78, 40), 3)
-    result = refined(label, ref.default(2).append(ref.SplitCrossings()))
+    result = refined(label, ref.default(2).insert(ref.SplitCrossings(), before="BridgeGaps"))
     assert not [d for d in result.decisions if d.step == "SplitCrossings"]
     assert any(result.graph.degree(n) == 3 for n in result.graph.nodes)
 

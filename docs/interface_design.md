@@ -177,7 +177,9 @@ segmenter.last_info               # noise level, threshold, and the contrast (re
     Gaussian along Z with the objective's axial sigma times `blur_scale` (E027);
   - the noise level is the robust standard deviation of the contrast (1.4826 x the median
     absolute deviation), measured after sharpening.
-- **Threshold:** contrast > k x noise. For old scripts, `threshold_abs=` keeps the raw-unit
+- **Threshold:** contrast > k x noise; with the sharpening, also the contrast before sharpening
+  above `AxialSharpening.signal_floor` (1) of its own noise level (E052: beyond the tissue the
+  sharpening alone labels background). For old scripts, `threshold_abs=` keeps the raw-unit
   threshold.
 - **Then:** small components are removed and enclosed background up to `max_hole` is filled.
   Both options exist in both dimensions (today `hole_size` is 2D only and 3D fills every hole).
@@ -287,7 +289,7 @@ result = refiner.run(raw_graph, label, contrast=...)   # result.graph, .decision
   ref.default(ndim=3).replace(ref.PruneSpurs(reach=3))
   ref.default(ndim=3).without(ref.MergeTunnels)
   ref.default(ndim=3).insert(ref.CutDippedZBridges(dip=0.5), before="RemoveContacts")
-  ref.default(ndim=2).append(ref.SplitCrossings(), ref.BridgeGaps())   # the two 2D options
+  ref.default(ndim=2).insert(ref.SplitCrossings(), before="BridgeGaps")   # the 2D option
   ```
 
 **Built-in steps:**
@@ -302,7 +304,7 @@ result = refiner.run(raw_graph, label, contrast=...)   # result.graph, .decision
 | `PlaceLeafTips` | `guided.place_leaf_tips` | none | | default (then) | raises |
 | `MarkBorder` | `border.mark_border` | none | | default (then) | default (then; the image edges) |
 | `SplitCrossings` | vasynth `crossings_2d.split_crossings` (E042) | `bend` (45 degrees) | more crossings split, more real junctions split | raises | option (then) |
-| `BridgeGaps` | vasynth `bridging.bridge_gaps` (E045) | `max_gap`, in tip radii (6) | more breaks closed, more false joins | default (then) | option (then) |
+| `BridgeGaps` | vasynth `bridging.bridge_gaps` (E045) | `max_gap`, in tip radii (6) | more breaks closed, more false joins | default (then) | default (then; E052) |
 | `CutDippedZBridges` | `graph.zbridges.dipped_z_bridges` (vasynth R1); needs the image contrast | `dip` (0.5) | fewer cuts | option for dense stacks | raises |
 
 **Defaults per dimension:**
@@ -311,12 +313,13 @@ result = refiner.run(raw_graph, label, contrast=...)   # result.graph, .decision
   found with z in pixels, with fewer extra ones; E049), then `PlaceLeafTips`, `MarkBorder`,
   `BridgeGaps(max_gap=6)`.
 - `ref.default(ndim=2)`: `MergeDegreeTwo`, `RemoveContacts`, `PruneSpurs(reach=2.5)`,
-  `CollapseJunctions(reach=1.5)`, `MergeTunnels(width=3.0)`, then `MarkBorder`. This is today's
-  2D refinement written out; the 2D evaluation found no knob setting that beats it (E042,
-  E044).
+  `CollapseJunctions(reach=1.5)`, `MergeTunnels(width=3.0)`, then `MarkBorder`,
+  `BridgeGaps(max_gap=6)`. The steps are today's 2D refinement written out, for which the 2D
+  evaluation found no better knob setting (E042, E044), plus the gap bridging, an option until
+  E052 (every bridge checked on real projections joined a visible vessel).
 - `extract` and `create_graph` pick the default from the data's dimension.
 
-**The two 2D options, `SplitCrossings` and `BridgeGaps`:**
+**`SplitCrossings` (2D option) and `BridgeGaps`** (an option in 2D until E052, now a default):
 - **Where they run:** in `then`, after the passes. Crossings are split first, then gaps are
   bridged, as evaluated (E042, "bpost" with crossing splits).
 - **`SplitCrossings`** (2D only):
@@ -426,7 +429,7 @@ pv.extract(vol, **pv.config_from_dict(d))   # rebuild a run from its record
 | small components, holes | `min_component` in um3 (from 500 voxels of the 10x grid); every enclosed hole filled | `min_component` 40 um2; no holes filled (9l) |
 | `skeletonize` | lee (default), skimage, multiscale, palagyi_kuba | the same four (each handles 2D today) |
 | `graph.build` | as now | as now (2D centers and paths) |
-| `Refiner` | `ref.default(ndim=3)`: spur reach 2, leaf tips, border, gap bridging | `ref.default(ndim=2)`: spur reach 2.5, border; options `SplitCrossings`, `BridgeGaps` (one rule for both dimensions, 9k) |
+| `Refiner` | `ref.default(ndim=3)`: spur reach 2, leaf tips, border, gap bridging | `ref.default(ndim=2)`: spur reach 2.5, border, gap bridging (one rule for both dimensions, 9k; default since E052); option `SplitCrossings` |
 | 3D-only steps | `PlaceLeafTips`, `CutDippedZBridges` | raise |
 | 2D-only steps | `SplitCrossings` raises | |
 | `measure_edges` | "smoothed" default | "smoothed" default (lifted internally) |
@@ -556,6 +559,21 @@ redesign first and return to them with vasynth. Worked on 2026-12-09/10 (branch
 - **`CutDippedZBridges` (R1)** is a pyvane step (`graph/zbridges.py`), an option that cuts the
   raw graph's edges on the first pass; its cuts equal vasynth's skeleton-side candidates on the
   20 dev windows. `extract` passes the segmentation's contrast to the refiner.
+
+## 7c. Review on real stacks (vasynth E052, 2026-12-10)
+
+Every default heuristic was graded on the decisions it takes on 18 real stacks and their
+projections (user's criteria: simple, interpretable, robust on real stacks). Changed (user,
+2026-12-10):
+- `AxialSharpening.signal_floor` (1): the sharpened label is kept only where the contrast
+  before sharpening is above 1 noise level. Beyond the tissue (a stack's first or last slices)
+  the sharpening alone labelled background; neutral on the synthetic windows.
+- `PruneSpurs` lost the top/bottom-face exemption (a leaf whose tip lies on the first or last
+  slice was never pruned): 7 of 9 such leaves on real stacks were spurs; no effect on the
+  synthetic windows.
+- `BridgeGaps` is in the 2D default.
+- Two limitations documented in the guide: tissue tears and large vessels.
+Everything else was kept.
 
 ## 8. Costs and risks
 

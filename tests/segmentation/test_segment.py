@@ -77,6 +77,24 @@ def test_axial_sharpening_narrows_a_vessel_blurred_along_z():
         seg.LocalThreshold(k=3.0, sharpening=seg.AxialSharpening(3.0)).apply(Volume(image[20]))
 
 
+def test_sharpening_adds_no_label_beyond_the_tissue():
+    """A bright plate with a dark hole in slices 4-19 (the tissue) and only noise above: the
+    hole's contrast is far below zero, and the sharpening alone turns it into positive values
+    in the slices above the tissue (vasynth E052). The signal floor keeps the label where the
+    contrast before sharpening shows signal."""
+    rng = np.random.default_rng(3)
+    y, x = np.indices((160, 160))
+    plate = (np.abs(y - 80) <= 20) & (np.abs(x - 80) <= 20) & (np.hypot(y - 80, x - 80) > 7)
+    image = np.zeros((40, 160, 160))
+    image[4:20][:, plate] = 3.0
+    image += rng.normal(0, 0.05, image.shape)
+    alone = seg.LocalThreshold(k=2.5, sharpening=seg.AxialSharpening(2.0, signal_floor=0.0)).apply(Volume(image)).data
+    floored = seg.LocalThreshold(k=2.5, sharpening=seg.AxialSharpening(2.0)).apply(Volume(image)).data
+    assert alone[22:28, 80, 80].all() and alone[22:28].sum() > 10000
+    assert not floored[20:, 80, 80].any() and floored[22:28].sum() < 0.1 * alone[22:28].sum()
+    assert (floored[4:20] == alone[4:20]).mean() > 0.99            # the tissue's label is unchanged
+
+
 def test_defaults_per_dimension():
     assert seg.default(3).k == 2.5 and seg.default(3).max_hole is None
     assert seg.default(2).k == 0.2 and seg.default(2).max_hole == 0.0 and seg.default(2).min_component == 40.0

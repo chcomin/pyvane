@@ -537,7 +537,7 @@ def refine_graph(
       reaches less than this many parent radii out of its parent vessel in the image plane
       (from the parent centerline, in units of the mean radius along it). In 3D, a leaf is
       kept anyway if a tip of the graph of the label projected along z (pruned with the same
-      ``spur_reach``) matches it, or if it ends on the top or bottom face. At the end, in
+      ``spur_reach``) matches it. At the end, in
       3D, the end of each leaf that runs off the vessel axis along z (onto the end cap of a
       tall label) is cut, and leaves matched by a projected tip are extended in XY to it
       (``guided.place_leaf_tips``). Higher: fewer spurs, more short real branches lost.

@@ -127,3 +127,23 @@ def test_collapse_transfers_parallel_edges_of_v():
     assert 1 not in g
     assert g.number_of_edges(0, 4) == 2
     assert not find_inconsistent_edges(g)
+
+
+def test_a_short_leaf_ending_on_the_top_face_is_pruned():
+    """A leaf climbing from a vessel lying near the top of the stack to the last slice reaches
+    nothing in the image plane: it is pruned like any other short leaf (no exemption at the
+    top or bottom face; vasynth E052)."""
+    from scipy.ndimage import distance_transform_edt
+    from conftest import draw_tubes
+    from pyvane.graph.gaps import straight_voxels
+    from pyvane.graph.label_geometry import vessel_radius_map
+    from pyvane.graph.util import add_path_edge
+    label = draw_tubes((12, 30, 60), [((7, 15, 3), (7, 15, 57)), ((7, 15, 30), (11, 15, 30))], 2)
+    centers = {0: (7, 15, 3), 1: (7, 15, 30), 2: (7, 15, 57), 3: (11, 15, 30)}     # 3: on the last slice
+    graph = nx.MultiGraph()
+    for node, center in centers.items():
+        graph.add_node(node, center=np.array(center), pixels=np.array([center]))
+    for u, v in ((0, 1), (1, 2), (1, 3)):
+        add_path_edge(graph, u, v, straight_voxels(np.array(centers[u]), np.array(centers[v])))
+    changed, _ = prune_leaves(graph, distance_transform_edt(label), vessel_radius_map(label), None, spur_reach=2.0)
+    assert changed and 3 not in graph and sorted(graph.nodes) == [0, 2]

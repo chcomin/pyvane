@@ -78,7 +78,7 @@ def test_config_round_trip(which, image_2d, stack_3d):
 
 
 def test_options_and_custom_steps(image_2d):
-    refiner = pv.refine.default(2).append(pv.refine.SplitCrossings(), pv.refine.BridgeGaps())
+    refiner = pv.refine.default(2).insert(pv.refine.SplitCrossings(), before="BridgeGaps")
     net = pv.extract(image_2d, refinement=refiner, measure="voxel")
     assert net.graph.graph["geometry"] == "voxel"
     assert [name for name, _ in net.config.to_dict()["refinement"]["then"]] == \

@@ -72,7 +72,7 @@ seg = replace(seg, k=2.36, background_radius_px=200, min_component=547,
 | Apotome 20x | 0.33 |
 
 These are the median thresholds of VessMAP's manual labels for each objective (E037). In 2D the
-threshold alone recovers the evaluated pipeline. There is no confocal value.
+threshold alone recovers the evaluated pipeline, with gap bridging added (E044, E045). There is no confocal value.
 
 ```python
 net = pv.extract(image, segmentation=replace(pv.segment.default(2), k=0.33))
@@ -108,7 +108,10 @@ class. Raising or lowering one moves the errors as below.
   from the stack (`pv.optics.estimate_axial_sigma`). It removes most of the blur above and
   below vessels and is the largest single gain in 3D (E027). If the stack has too few thin
   bright vessels for the estimate, `extract` warns and leaves it out; it can then be given by
-  hand: `pv.segment.AxialSharpening(axial_sigma_um)`.
+  hand: `pv.segment.AxialSharpening(axial_sigma_um)`. The sharpened label is kept only where
+  the contrast before sharpening is above 1 noise level (`signal_floor`): where a stack's
+  first or last slices leave the tissue, the sharpening alone would label background there
+  (real stacks, E052).
 
 ### Refinement (`pv.refine`)
 
@@ -133,7 +136,9 @@ Z by how many times taller than wide the label is.
   limitations).
 - **`BridgeGaps(max_gap)`**: two vessel ends that face each other across a gap of at most
   `max_gap` radii of the larger end, each pointing at the other within 45 degrees, are joined
-  (6; 3D default, 2D option). Higher: more breaks closed, more false joins.
+  (6, in 3D and 2D). Higher: more breaks closed, more false joins. On real stacks and
+  projections, every bridge checked joined a vessel visible across the break (23 of 24, one
+  unclear; E052).
 - **`SplitCrossings(bend)`** (2D option): a junction where two vessels cross in the projection
   is split into the two vessels, when their arms continue straight within `bend` degrees (45).
   On clean labels it is right about 85% of the time (E042).
@@ -152,12 +157,12 @@ Z by how many times taller than wide the label is.
   short bridge between two vessels is removed, nodes with two edges are merged, vessel ends are
   moved to where the vessel ends, and ends on the image's edges are flagged (`border=True`).
 
-### The 2D options
+### The 2D option
 
-With `pv.refine.default(2).append(pv.refine.SplitCrossings(), pv.refine.BridgeGaps())`, per
-field: 3-31 fewer spurs and 2-15 fewer split pieces, for 1-4 more missed or extra junctions
-(E048). They are off by default because the crossing split costs junctions where the label is
-noisy.
+`pv.refine.default(2).insert(pv.refine.SplitCrossings(), before="BridgeGaps")` splits the crossings of the
+projection. It is off by default because it splits real junctions where the label is noisy
+(E042), and on real projections a crossing often cannot be told from a junction (of 12 splits
+checked, 7 were clear crossings and 5 could not be told; E052).
 
 ## Measures
 
@@ -194,3 +199,11 @@ noisy.
 - **Gaps in tall labels.** In labels much taller than wide (confocal), vessel ends are left a
   few voxels above or below the vessel's axis, and `BridgeGaps` misses breaks it closes in
   rounder labels.
+- **Tears and holes in the tissue.** Next to a large dark region (a tear, a fold, the edge of
+  the section), the local background drops, the tissue along its rim is labelled, and the graph
+  has a dense false mesh there (1 of 18 real stacks checked, E052). Crop such regions out or
+  discard the graph there.
+- **Large vessels.** Vessels much wider than the capillaries (pial or penetrating vessels at
+  20x and on confocal) have wide, irregular labels whose skeleton is a mesh of edges and
+  parallel lines instead of one centerline (E052). Their junctions, loops and lengths are not
+  reliable.

@@ -15,12 +15,12 @@ branches, but their reach in XY is small. Real vessel ends that point along z ar
 too; the projection of the label along z tells them apart: a real vessel end or branch is a tip
 of the projected graph, a z-spur is not. The projected graph is pruned with the same
 ``spur_reach``, so that a branch is judged by its reach whatever its direction. So, in 3D, a
-leaf branch is also kept if
+leaf branch is also kept if a tip of the projected graph matches it (within ``match_distance``
+in XY, pointing the same way in XY).
 
-- a tip of the projected graph matches it (within ``match_distance`` in XY, pointing the same
-  way in XY), or
-- its tip is within ``face_distance`` of the top or bottom face of the image (a vessel cut by
-  the image; those cut by the XY borders end in the projected graph too).
+A leaf whose tip lies on the top or bottom face of the stack gets no exemption: on real stacks
+such leaves were mostly the spurs of vessels lying near the face (vasynth E052), and a branch
+cut by the face cannot be told from them.
 
 In 2D there is no projection: only the reach rule applies.
 
@@ -224,7 +224,6 @@ def _xy_reach(graph: nx.MultiGraph, tip, parent, data: dict, radius_map: np.ndar
 def prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarray,
                  guide: ProjectionGuide | None = None, spur_reach: float = 2.5,
                  match_distance: float = 3.0, direction_length: float = 3.0,
-                 face_distance: float = 0.0,
                  keep_rings: bool = True, report: list | None = None) -> tuple[bool, list[np.ndarray]]:
     """Removes the leaf branches that do not reach out of their parent vessel (in place).
 
@@ -236,9 +235,8 @@ def prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarra
     2. At every node of degree >= 3, the leaf branches that are not matched are removed if
        they reach less than ``spur_reach`` out of their parent in the image plane, except
        those that reach an XY face of the image and point to it (``border.is_border_leaf``:
-       possibly vessels leaving the image) and (3D) those whose tip is within
-       ``face_distance`` of the top or bottom face. A node keeps at least two edges (the
-       longest leaves are kept for that).
+       possibly vessels leaving the image). A node keeps at least two edges (the longest
+       leaves are kept for that).
     3. Nodes of degree 2 are merged.
     Only leaf branches are removed.
 
@@ -249,11 +247,9 @@ def prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarra
         guide: ``projection_guide`` of the binary image the graph was made from (3D only);
             None for no matching (as in 2D).
         spur_reach: Leaves reaching less than this far out of their parent in the image plane
-            are removed (unless matched or on a z face).
+            are removed (unless matched).
         match_distance: Largest XY distance between a leaf tip and its guide tip.
         direction_length: Length of the branch end used for its direction.
-        face_distance: Leaves whose tip is this close to the top or bottom face are kept (0:
-            only tips on the face). Not used in 2D.
         keep_rings: Passed to ``remove_degree_two_nodes``.
         report: If a list, one ``(parent, tip, reach / parent radius, spur_reach)`` is appended
             per removed leaf.
@@ -262,8 +258,6 @@ def prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarra
         A tuple (changed, trash_paths), as the other refinement steps: whether any branch was
         removed, and the removed paths outside the junction spheres.
     """
-    is_3d = radius_map.ndim == 3
-    depth = edt_bg.shape[0]
     kept_tips: set = set()
     claimed_guide_tips: set = set()
     trash_paths = []
@@ -283,11 +277,6 @@ def prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarra
                 tip = v if u == node else u
                 if graph.degree(tip) != 1 or tip in kept_tips:
                     continue
-                if is_3d:
-                    tip_z = graph.nodes[tip]["center"][0]
-                    if (tip_z <= face_distance * radius
-                            or tip_z >= depth - 1 - face_distance * radius):
-                        continue
                 reach = _xy_reach(graph, tip, node, data, radius_map)
                 if reach >= spur_reach * radius:
                     continue

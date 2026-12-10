@@ -622,7 +622,7 @@ def create_graph(
     - ``spur_reach`` (leaves, default 2.5): a leaf branch is removed if it reaches less than
       this many parent radii out of its parent vessel in the image plane; in 3D, leaves
       matching a tip of the graph of the label projected along z (pruned with the same
-      value), or ending on the top or bottom face, are kept, and the leaf tips are then
+      value) are kept, and the leaf tips are then
       placed on the vessel axis at the vessel ends (``guided.place_leaf_tips``).
     - ``junction_reach`` (split junctions, default 1.5): junctions joined by an edge shorter
       than this times the sum of their radii are merged.
