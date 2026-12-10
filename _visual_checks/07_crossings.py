@@ -94,10 +94,10 @@ shallow_results = report.sweep(shallow_sample, ref.SplitCrossings, "bend", BEND_
 #   pairing bends 60 degrees): the side effect of a high `bend`.
 
 # %%
-junctions = Scene((17, 100, 300))
+junctions = Scene((17, 100, 340))     # the Y far enough from the star that BridgeGaps (2D default) does not join them
 arms(junctions, (50, 50), [0, 90, 180], 40, 3)
 arms(junctions, (50, 150), [0, 60, 120, 240], 40, 3)
-arms(junctions, (50, 250), [180, -20, 20], 40, 3)
+arms(junctions, (50, 290), [180, -20, 20], 40, 3)
 junctions_sample = Sample(
     "real_junctions", junctions, "a T, a four-arm star and a Y",
     expected={"2D": {"splits": 0, "branch_points": 3, "leaves": 10}}, only=("2D",))
