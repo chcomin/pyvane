@@ -56,6 +56,7 @@ from pyvane.graph.refinement import (
     JUNCTION_REACH,
     SPUR_REACH,
     TUNNEL_WIDTH,
+    _extract_trash_path,
     collapse_internal_bridges,
     merge_tunnels,
     remove_degree_two_nodes,
@@ -270,6 +271,45 @@ class RemoveContacts:
 
 
 @dataclass(frozen=True)
+class CutDippedZBridges:
+    """3D only, needs the image contrast. Cuts the edges between two junctions that run mostly
+    along Z and along which the contrast dips by at least ``dip`` of the smaller of the two
+    maxima framing the dip (``graph.zbridges.dipped_z_bridges``, vasynth R1, E030): the halo
+    between two vessels stacked in Z. Runs once, on the first pass. An option for dense
+    stacks: ``ref.default(3).insert(ref.CutDippedZBridges(), before="RemoveContacts")``.
+    Lower ``dip``: more bridges cut, more pieces split."""
+
+    dip: float = 0.5
+    name: str = field(default="CutDippedZBridges", init=False, repr=False)
+    ndims: tuple = field(default=(3,), init=False, repr=False)
+
+    def prepare(self, graph, ctx):
+        if ctx.contrast is None:
+            raise ValueError("CutDippedZBridges needs the image contrast (Refiner.run(..., contrast=...))")
+        if np.shape(ctx.contrast) != np.shape(ctx.label):
+            raise ValueError("the contrast must have the label's shape")
+
+    def __call__(self, graph, ctx):
+        from pyvane.graph.zbridges import dipped_z_bridges
+        done = ("zbridges_done", id(self))
+        if ctx.extras.get(done):
+            return []
+        ctx.extras[done] = True
+        measured = {}
+
+        def run():
+            cut = dipped_z_bridges(graph, ctx.contrast, ctx.spacing, self.dip)
+            for u, v, key, relative_dip in cut:
+                trash = _extract_trash_path(graph, u, v, key, ctx.edt_bg)
+                if len(trash):
+                    ctx.trash_paths.append(trash)
+                graph.remove_edge(u, v, key)
+                measured[_pair(u, v)] = (relative_dip, self.dip)
+            return bool(cut)
+        return _recorded(self.name, graph, run, "remove_node", "cut_z_bridge", measured)
+
+
+@dataclass(frozen=True)
 class PruneSpurs:
     """Removes leaf branches that reach less than ``reach`` parent radii out of their parent
     vessel in the image plane (``guided.prune_leaves``). In 3D, a leaf matched by a tip of the
@@ -293,7 +333,8 @@ class PruneSpurs:
         def run():
             report = []
             changed, trash = prune_leaves(graph, ctx.edt_bg, ctx.radius_map, guide, spur_reach=self.reach,
-                                          keep_rings=ctx.keep_rings, report=report)
+                                          keep_rings=ctx.keep_rings, report=report,
+                                          z_scale=ctx.z_scale if ctx.ndim == 3 else 1.0)
             ctx.trash_paths.extend(trash)
             for parent, tip, value, threshold in report:
                 measured[(tip,)] = measured[_pair(parent, tip)] = (value, threshold)
@@ -376,7 +417,8 @@ class PlaceLeafTips:
     def __call__(self, graph, ctx):
         from pyvane.graph.guided import place_leaf_tips
         guide = ctx.extras[("tips_guide", id(self))]
-        return _recorded(self.name, graph, lambda: place_leaf_tips(graph, ctx.radius_map, guide, z_scale=ctx.z_step_pixels) or False,
+        return _recorded(self.name, graph, lambda: place_leaf_tips(graph, ctx.radius_map, guide, z_scale=ctx.z_step_pixels,
+                                                                    elongation=ctx.elongation) or False,
                          "remove_node", "remove_edge")
 
 
@@ -651,4 +693,5 @@ def from_knobs(ndim: int, spur_reach: float = SPUR_REACH, junction_reach: float 
 
 # pyvane's steps by name, for ``from_dict``
 STEPS = {cls.__name__: cls for cls in (MergeDegreeTwo, RemoveContacts, PruneSpurs, CollapseJunctions,
-                                       MergeTunnels, PlaceLeafTips, MarkBorder, SplitCrossings, BridgeGaps)}
+                                       MergeTunnels, PlaceLeafTips, MarkBorder, SplitCrossings, BridgeGaps,
+                                       CutDippedZBridges)}

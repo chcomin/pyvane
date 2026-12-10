@@ -95,3 +95,29 @@ def test_a_leaf_pointing_away_from_the_face_is_not_marked():
     assert not graph.nodes[1]["border"] and graph.nodes[1]["center"][0] == 6
     assert not find_repeated_voxels(graph)
 
+
+
+@pytest.mark.parametrize("two_d", [False, True])
+def test_oblique_vessel_leaving_the_image_is_marked(two_d):
+    # 60 degrees from the normal of the x = 99 face: the segment along the normal from the tip
+    # leaves the mask, the ray along the vessel's end does not
+    angle = np.radians(60)
+    end = (8, 20 + 70 * np.sin(angle), 65 + 70 * np.cos(angle))     # x 100: past the face
+    img = draw((17, 100, 100), [((8, 20, 65), end)], 3)
+    if two_d:
+        img = img[8]
+    graph = _graph(img)
+    border_tips = [n for n in _leaves(graph) if graph.nodes[n]["border"]]
+    assert len(border_tips) == 1
+    center = graph.nodes[border_tips[0]]["center"]
+    assert center[-1] == 99 or center[-2] == 99
+
+
+@pytest.mark.parametrize("two_d", [False, True])
+def test_vessel_running_along_a_face_is_not_marked(two_d):
+    # a vessel along x whose label touches the y = 0 face; both ends are inside the image
+    img = draw((17, 40, 100), [((8, 2, 15), (8, 2, 85))], 3)
+    if two_d:
+        img = img[8]
+    graph = _graph(img)
+    assert not any(graph.nodes[n]["border"] for n in _leaves(graph))

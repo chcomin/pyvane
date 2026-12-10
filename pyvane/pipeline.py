@@ -206,7 +206,7 @@ def extract(vol, spacing=None, *, segmentation: seg.LocalThreshold | None = None
     label = config.segmentation.apply(image)
     skeleton_vol = Volume(skeletonize(label.data, method=config.skeleton), label.spacing, label.meta)
     raw_graph = build(skeleton_vol)
-    result = config.refinement.run(raw_graph, label)
+    result = config.refinement.run(raw_graph, label, contrast=config.segmentation.last_info.get("contrast"))
     graph = result.graph
     if config.measure is not None:
         metrics.measure_edges(graph, label, method=config.measure)

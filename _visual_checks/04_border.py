@@ -65,7 +65,7 @@ faces = Scene((17, 128, 128))
 faces.tubes += [crossing_tube((40, 50), (0, -1), 0, 70, 3),       # x = 0 face
                 crossing_tube((50, 80), (-1, 0), 30, 70, 3),      # y = 0 face
                 crossing_tube((100, 96), (0, 1), 60, 70, 3),      # x = 127 face
-                crossing_tube((108, 16), (1, 0), 80, 100, 3)]     # y = 127 face, grazing
+                crossing_tube((112, 10), (1, 0), 80, 100, 3)]     # y = 127 face, grazing
 faces_sample = Sample("face_angles", faces, "vessels leaving at 0-80 degrees",
                       expected={"all": {"branch_points": 0, "leaves": 8, "border_leaves": 4}})
 faces_results = report.sweep(faces_sample, ref.PruneSpurs, "reach", SPUR_VALUES, annotate_border=True)
