@@ -178,32 +178,3 @@ def paths_close(path_a: np.ndarray, path_b: np.ndarray, edt_xy: np.ndarray,
             return False
     return True
 
-
-
-def hole_radius(path_a: np.ndarray, path_b: np.ndarray, edt_xy: np.ndarray, elongation: float,
-                cap: float) -> float:
-    """Radius of the background between two paths: the largest distance to the label (voxels)
-    at the midpoints between each point of either path and its nearest point on the other (in
-    3D, z divided by ``elongation`` for the pairing), capped at ``cap``. About 0 when the
-    paths run through one label, the half-width of the hole for a tunnel, half the gap between
-    the labels for two separate vessels. The label is ``edt_xy > 0``."""
-    if len(path_a) == 0 or len(path_b) == 0:
-        return 0.0
-    path_a, path_b = np.asarray(path_a, float), np.asarray(path_b, float)
-    scale = np.ones(edt_xy.ndim)
-    if edt_xy.ndim == 3:
-        scale[0] = 1.0 / elongation
-    midpoints = []
-    for path, other_path in ((path_a, path_b), (path_b, path_a)):
-        _, nearest = cKDTree(other_path * scale).query(path * scale)
-        midpoints.append(np.round((path + other_path[nearest]) / 2).astype(int))
-    midpoints = np.vstack(midpoints)
-    margin = int(np.ceil(cap)) + 1
-    low = np.maximum(midpoints.min(0) - margin, 0)
-    high = np.minimum(midpoints.max(0) + margin + 1, edt_xy.shape)
-    box = tuple(slice(a, b) for a, b in zip(low, high))
-    background = edt_xy[box] <= 0
-    if not background.any():
-        return 0.0
-    distance = ndi.distance_transform_edt(background)
-    return float(min(distance[tuple((midpoints - low).T)].max(), cap))

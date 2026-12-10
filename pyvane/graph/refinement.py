@@ -9,7 +9,6 @@ from scipy.ndimage import distance_transform_edt
 from pyvane.graph.border import mark_border
 from pyvane.graph.label_geometry import (
     label_elongation,
-    hole_radius,
     paths_close,
     paths_separation,
     vessel_radius,
@@ -28,11 +27,6 @@ from pyvane.util.misc import scalar
 SPUR_REACH = 2.5
 JUNCTION_REACH = 1.5
 TUNNEL_WIDTH = 3.0
-# Two paths are the two sides of a hole only if the background between them
-# (label_geometry.hole_radius) is at most HOLE_RADII vessel radii, the vessel radius taken at
-# the nodes the two paths join (on the visual checks: holes in a label up to 1.05, separate
-# vessels from 2.3)
-HOLE_RADII = 1.5
 
 
 def remove_degree_two_nodes(graph: nx.MultiGraph, keep_rings: bool = True) -> bool:
@@ -264,19 +258,6 @@ def _path_centrality(path: np.ndarray, edt_bg: np.ndarray) -> float:
     path = np.asarray(path, int)
     return float(np.mean(edt_bg[tuple(path.T)])) if len(path) else 0.0
 
-def _is_tunnel(path_a: np.ndarray, path_b: np.ndarray, radius_map: np.ndarray, elongation: float,
-               tunnel_width: float, vessel_radius_: float) -> bool:
-    """Whether two paths are the two sides of a hole in the label: they stay within
-    ``tunnel_width`` label widths of each other, and the background between them
-    (``label_geometry.hole_radius``) is at most ``HOLE_RADII`` times ``vessel_radius_``, the
-    radius of the vessel at the nodes the paths join (two thin vessels can stay within a few
-    label widths of each other with open background between them: a real loop)."""
-    if not paths_close(path_a, path_b, radius_map, elongation, tunnel_width):
-        return False
-    largest = HOLE_RADII * vessel_radius_
-    return hole_radius(path_a, path_b, radius_map, elongation, cap=largest + 1) <= largest
-
-
 def merge_tunnels(
         graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarray, elongation: float,
         tunnel_width: float = 3.0, report: list | None = None) -> tuple[bool, list[np.ndarray]]:
@@ -299,11 +280,7 @@ def merge_tunnels(
     Real loops (two vessels joining the same junctions, rings) stay apart by more than a
     vessel width and are kept. The label width is 2 x the vessel radius + 1 voxel
     (``label_geometry.paths_close``); in 3D, z distances are divided by ``elongation``, the
-    ratio of the label's half-height to its in-plane radius. A pair of paths is also kept when
-    the background between them is wider than ``HOLE_RADII`` vessel radii, the radius at the
-    nodes the paths join (``label_geometry.hole_radius``): two thin vessels a few label widths
-    apart enclose open background, a hole in a vessel's label is narrower than the vessel
-    (vasynth log E051).
+    ratio of the label's half-height to its in-plane radius.
 
     Args:
         graph: The graph to modify in-place.
@@ -333,10 +310,9 @@ def merge_tunnels(
         keys = sorted(graph[u][v],
                       key=lambda key: -_path_centrality(graph[u][v][key]["path"], edt_bg))
         main_path = np.asarray(graph[u][v][keys[0]]["path"]).reshape(-1, n_dims)
-        node_radius = max(vessel_radius(radius_map, graph.nodes[n]["center"]) for n in (u, v))
         for key in keys[1:]:
             path = np.asarray(graph[u][v][key]["path"]).reshape(-1, n_dims)
-            if _is_tunnel(main_path, path, radius_map, elongation, tunnel_width, node_radius):
+            if paths_close(main_path, path, radius_map, elongation, tunnel_width):
                 to_remove.append((u, v, key))
                 if report is not None:
                     report.append((u, v, paths_separation(main_path, path, radius_map, elongation),
@@ -352,8 +328,7 @@ def merge_tunnels(
                     report.append((node, node, 0.0, tunnel_width))
                 continue
             far = _far_point_index(path, center)
-            if _is_tunnel(path[:far + 1], path[far:], radius_map, elongation, tunnel_width,
-                          vessel_radius(radius_map, center)):
+            if paths_close(path[:far + 1], path[far:], radius_map, elongation, tunnel_width):
                 loops_to_open.append((node, key, far))
                 if report is not None:
                     report.append((node, node, paths_separation(path[:far + 1], path[far:], radius_map,

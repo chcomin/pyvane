@@ -536,8 +536,10 @@ redesign first and return to them with vasynth. Worked on 2026-12-09/10 (branch
 - **Tunnels and real loops** (`MergeTunnels`): at width 3, two thin vessels 18 voxels apart
   (radius 2, about 14 voxels of background between them) were merged as the two paths around a
   hole: the label width, 2 x the distance to the background + 1, is about 7 voxels there
-  (03_tunnel_width, real_loops). *Fixed: a pair is a tunnel only if the background between the
-  paths (the hole radius) is at most 1.5 vessel radii, the radius at its two nodes.*
+  (03_tunnel_width, real_loops). *Not changed: a test on the background between the paths
+  (at most 1.5 vessel radii, the radius at the two nodes) fixed the visual check but changed
+  nothing on the windows, and would keep false loops along vessels whose staining marks the
+  wall (the radius at the nodes is then the wall's thickness) (user, 2026-12-10).*
 - **Border tips** (`MarkBorder`): a vessel leaving a face at 60 degrees was not flagged in a
   round 3D label, and a vessel running along a face had one end flagged (04_border). *Fixed:
   a tip is flagged when its end, continued straight on, reaches the face inside the label, and

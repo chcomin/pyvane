@@ -130,9 +130,9 @@ Z by how many times taller than wide the label is.
   junctions merged (3D, from 1.0 to 1.5: about 4 more missed and 7 fewer extra junctions per
   dense 10x field; E049). In 2D it moves little.
 - **`MergeTunnels(width)`**: two paths between the same junctions that stay within `width`
-  label widths of each other are merged, as the two sides of a hole in the label (3.0), unless
-  the background between them is wider than 1.5 vessel radii (two separate vessels, a real
-  loop; E051). Above 3 it changes little; lower adds false loops.
+  label widths of each other are merged, as the two sides of a hole in the label (3.0). Above
+  3 it changes little; lower adds false loops. It also merges real tight loops (see the
+  limitations).
 - **`BridgeGaps(max_gap)`**: two vessel ends that face each other across a gap of at most
   `max_gap` radii of the larger end, each pointing at the other within 45 degrees, are joined
   (6; 3D default, 2D option). Higher: more breaks closed, more false joins.
@@ -185,6 +185,9 @@ noisy.
 - **Branches leaving through the top or bottom of a tall label.** In labels much taller than
   wide (confocal), a branch cut by the top or bottom face of the stack that rises only a few
   voxels above its parent's label cannot be told from the blur's spurs and is removed.
+- **Tight real loops.** `MergeTunnels` at width 3 merges two thin vessels that join the same
+  junctions up to 3 label widths apart (18 pixels for vessels of radius 2), as if they were the
+  two sides of a hole.
 - **Gap threshold.** In tall labels the vessel ends sit on the axis ends, where the thinning of
   rounder labels reaches about one voxel further, so a break near `max_gap` may be bridged in a
   round label and not in a tall one.

@@ -45,15 +45,14 @@ def test_tunnel_around_a_hole_is_merged(hole_width, two_d):
     assert check_graph(merged, img) == []
 
 
-def test_real_loop_is_kept_even_with_a_wide_tunnel_width():
-    # two vessels 20 voxels apart (4 label widths) join the same two junctions; a wide tunnel
-    # width does not merge them: the background between them is wider than the vessel
+def test_real_loop_is_kept_and_merged_only_with_a_wide_tunnel_width():
+    # two vessels 20 voxels apart (4 label widths) join the same two junctions
     segments = [((8, 25, 5), (8, 25, 25)), ((8, 25, 65), (8, 25, 85)),
                 ((8, 25, 25), (8, 15, 45)), ((8, 15, 45), (8, 25, 65)),
                 ((8, 25, 25), (8, 35, 45)), ((8, 35, 45), (8, 25, 65))]
     img = draw((17, 50, 90), segments, 2)
     assert _counts(_refine(img))["multi_pairs"] == 1
-    assert _counts(_refine(img, tunnel_width=6.0))["multi_pairs"] == 1
+    assert _counts(_refine(img, tunnel_width=6.0))["multi_pairs"] == 0
 
 
 def test_self_loop_around_a_hole_becomes_a_leaf_to_its_far_point():

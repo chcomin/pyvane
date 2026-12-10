@@ -380,10 +380,8 @@ class MergeTunnels:
     """Merges edges between the same nodes (or the two halves of a self-loop) that stay within
     ``width`` local label widths of each other: paths around a hole in the label
     (``merge_tunnels``). In 3D, distances along z are divided by the label's elongation
-    (``Context.elongation``, measured on the graph before the first pass). Two paths with open
-    background between them wider than 1.5 vessel radii are kept whatever the width
-    (``refinement.HOLE_RADII``): two thin vessels, not a hole in one. Higher ``width``: fewer
-    label holes, more tight real loops merged."""
+    (``Context.elongation``, measured on the graph before the first pass). Higher ``width``:
+    fewer label holes, more tight real loops merged."""
 
     width: float = TUNNEL_WIDTH
     name: str = field(default="MergeTunnels", init=False, repr=False)
