@@ -317,9 +317,7 @@ class PruneSpurs:
     """Removes leaf branches that reach less than ``reach`` parent radii out of their parent
     vessel in the image plane (``guided.prune_leaves``). In 3D, a leaf matched by a tip of the
     label's projection along z (pruned with the same reach) or ending on the top or bottom face
-    is kept, and so is a leaf ending near the top or bottom face that reaches ``reach`` parent
-    radii out of its parent along z (z over the label's elongation): a vessel leaving through
-    that face. Higher ``reach``: fewer spurs, more short real branches lost."""
+    is kept. Higher ``reach``: fewer spurs, more short real branches lost."""
 
     reach: float = SPUR_REACH
     name: str = field(default="PruneSpurs", init=False, repr=False)
@@ -338,8 +336,7 @@ class PruneSpurs:
         def run():
             report = []
             changed, trash = prune_leaves(graph, ctx.edt_bg, ctx.radius_map, guide, spur_reach=self.reach,
-                                          keep_rings=ctx.keep_rings, report=report,
-                                          z_scale=ctx.z_scale if ctx.ndim == 3 else 1.0)
+                                          keep_rings=ctx.keep_rings, report=report)
             ctx.trash_paths.extend(trash)
             for parent, tip, value, threshold in report:
                 measured[(tip,)] = measured[_pair(parent, tip)] = (value, threshold)

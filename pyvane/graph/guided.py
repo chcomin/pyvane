@@ -20,11 +20,7 @@ leaf branch is also kept if
 - a tip of the projected graph matches it (within ``match_distance`` in XY, pointing the same
   way in XY), or
 - its tip is within ``face_distance`` of the top or bottom face of the image (a vessel cut by
-  the image; those cut by the XY borders end in the projected graph too), or
-- its tip is near the top or bottom face of the image (within 2 tip radii + 1 voxel) and it
-  reaches at least ``spur_reach`` parent radii out of its parent along z, a step along z
-  counted over the label's elongation: a vessel leaving through that face, whose skeleton stops
-  before the face. A z-spur stays inside its parent's blurred body (vasynth log E051).
+  the image; those cut by the XY borders end in the projected graph too).
 
 In 2D there is no projection: only the reach rule applies.
 
@@ -225,40 +221,11 @@ def _xy_reach(graph: nx.MultiGraph, tip, parent, data: dict, radius_map: np.ndar
     return float(reach - parent_radius + tip_radius)
 
 
-# A tip is near the top or bottom face of the image within (Z_FACE_RADII tip radii + 1) voxels:
-# the thinning stops the skeleton about one radius before a face (as for the XY faces,
-# border.TIP_TOLERANCE_RADII)
-Z_FACE_RADII = 2.0
-
-
-def _z_reach(graph: nx.MultiGraph, tip, parent, data: dict, radius_map: np.ndarray,
-             z_scale: float) -> float:
-    """How far a leaf branch reaches out of its parent vessel's body along z, in pixels (z
-    counted with ``z_scale``): the largest z distance of its points to the parent centerline's
-    mean depth, minus the parent radius, plus the tip radius."""
-    points = _points_from(graph, parent, tip, data)
-    vessel_points = _parent_vessel(graph, parent, radius_map)
-    axis_z = (vessel_points[:, 0].mean() if len(vessel_points)
-              else graph.nodes[parent]["center"][0])
-    reach = np.abs(points[:, 0] - axis_z).max() * z_scale
-    return float(reach - _parent_radius(graph, parent, radius_map)
-                 + vessel_radius(radius_map, graph.nodes[tip]["center"]))
-
-
-def _near_z_face(center, radius_map: np.ndarray) -> bool:
-    """Whether a tip is within (``Z_FACE_RADII`` tip radii + 1) voxels of the top or bottom
-    face of the image."""
-    z = center[0]
-    tolerance = Z_FACE_RADII * vessel_radius(radius_map, center) + 1
-    return z <= tolerance or z >= radius_map.shape[0] - 1 - tolerance
-
-
 def prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarray,
                  guide: ProjectionGuide | None = None, spur_reach: float = 2.5,
                  match_distance: float = 3.0, direction_length: float = 3.0,
                  face_distance: float = 0.0,
-                 keep_rings: bool = True, report: list | None = None,
-                 z_scale: float = 1.0) -> tuple[bool, list[np.ndarray]]:
+                 keep_rings: bool = True, report: list | None = None) -> tuple[bool, list[np.ndarray]]:
     """Removes the leaf branches that do not reach out of their parent vessel (in place).
 
     Distances are in units of the vessel radius at the leaf's parent junction. Repeats until
@@ -270,11 +237,8 @@ def prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarra
        they reach less than ``spur_reach`` out of their parent in the image plane, except
        those that reach an XY face of the image and point to it (``border.is_border_leaf``:
        possibly vessels leaving the image) and (3D) those whose tip is within
-       ``face_distance`` of the top or bottom face. In 3D, a leaf whose tip is near the top
-       or bottom face (``_near_z_face``) is also kept if it reaches at least ``spur_reach``
-       out of its parent along z (``_z_reach``, z counted with ``z_scale``): a vessel leaving
-       through that face, whose skeleton stops before it. A node keeps at least two edges
-       (the longest leaves are kept for that).
+       ``face_distance`` of the top or bottom face. A node keeps at least two edges (the
+       longest leaves are kept for that).
     3. Nodes of degree 2 are merged.
     Only leaf branches are removed.
 
@@ -293,9 +257,6 @@ def prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarra
         keep_rings: Passed to ``remove_degree_two_nodes``.
         report: If a list, one ``(parent, tip, reach / parent radius, spur_reach)`` is appended
             per removed leaf.
-        z_scale: How many pixels a step along z counts in the reach along z
-            (``refine.Context.z_scale``: over the label's elongation, so that a leaf must
-            reach out of its parent's blurred body).
 
     Returns:
         A tuple (changed, trash_paths), as the other refinement steps: whether any branch was
@@ -331,10 +292,6 @@ def prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarra
                 if reach >= spur_reach * radius:
                     continue
                 if is_border_leaf(graph, tip, node, data, radius_map):
-                    continue
-                if (is_3d and _near_z_face(graph.nodes[tip]["center"], radius_map)
-                        and _z_reach(graph, tip, node, data, radius_map, z_scale)
-                        >= spur_reach * radius):
                     continue
                 removable.append((data["length"], tip, u, v, key, reach / radius))
             if not removable:

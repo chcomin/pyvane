@@ -122,9 +122,7 @@ Z by how many times taller than wide the label is.
   moves the spurs by 22-58% (E033). Lower: more short real branches and junctions kept, many
   more spurs (dense 10x in 3D: from 2.5 to 1.0, about 280 more spurs per field). In 2D, 3
   removes more spurs for a few more missed junctions and ends (E044). In 3D a branch whose end
-  matches an end of the graph of the label's projection along Z is kept, and so is a branch
-  ending near the top or bottom of the stack that reaches `reach` radii out of its parent
-  along Z (a vessel leaving through that face; E051).
+  matches an end of the graph of the label's projection along Z is kept.
 - **`CollapseJunctions(reach)`**: two junctions closer than `reach` times the sum of their
   radii become one (3D 1.0, 2D 1.5). Higher: fewer junctions split in two, more close real
   junctions merged (3D, from 1.0 to 1.5: about 4 more missed and 7 fewer extra junctions per
@@ -143,10 +141,13 @@ Z by how many times taller than wide the label is.
   that runs mostly along Z, along which the image contrast dips by at least `dip` (0.5) of the
   smaller peak beside the dip, is cut: the blur between two vessels stacked in Z. Add it with
   `pv.refine.default(3).insert(pv.refine.CutDippedZBridges(), before="RemoveContacts")`;
-  `pv.extract` passes the contrast it needs. On dense 10x and confocal it removes about 20
-  false junctions and 10 false loops per field for about 1-3 more missed junctions or split
-  pieces; on sparse 10x and 20x it changes little (E030, E051). Lower `dip`: more cuts, more
-  split vessels.
+  `pv.extract` passes the contrast it needs. On vasynth's dense 10x and confocal stacks it
+  removes about 20 false junctions and 10 false loops per field for about 1-3 more missed
+  junctions or split pieces; on sparse 10x and 20x it changes little (E030, E051). On real
+  stacks most of its confocal cuts were links between vessels at two depths, but on a dense
+  10x stack several cuts split real vessels diving along Z whose brightness varies along
+  them: check its cuts (`net.decisions`, action "cut_z_bridge") on your data before relying
+  on it. Lower `dip`: more cuts, more split vessels.
 - `RemoveContacts`, `MergeDegreeTwo`, `PlaceLeafTips` and `MarkBorder` have no setting: a thin
   short bridge between two vessels is removed, nodes with two edges are merged, vessel ends are
   moved to where the vessel ends (in 3D, onto the vessel's axis), and ends on the image's edges
@@ -182,9 +183,10 @@ noisy.
 - **Real images.** On VessMAP's real projections, the graph finds 55-65% of the manually
   labelled junctions, and 71-81% of its junctions are in the manual labels; two annotators
   agree with each other far better (E044). Faint vessels that annotators draw are missed.
-- **Branches leaving through the top or bottom of a tall label.** In labels much taller than
-  wide (confocal), a branch cut by the top or bottom face of the stack that rises only a few
-  voxels above its parent's label cannot be told from the blur's spurs and is removed.
+- **Branches leaving through the top or bottom of the stack.** A branch cut by the top or
+  bottom face whose reach in the image plane is short is removed: its skeleton stops before
+  the face, and it cannot be told from the spurs that the blur along Z grows on vessels lying
+  near the face.
 - **Tight real loops.** `MergeTunnels` at width 3 merges two thin vessels that join the same
   junctions up to 3 label widths apart (18 pixels for vessels of radius 2), as if they were the
   two sides of a hole.

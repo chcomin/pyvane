@@ -548,10 +548,10 @@ redesign first and return to them with vasynth. Worked on 2026-12-09/10 (branch
   flag only affects measures and the bridging, and master's rule fails more mildly (user,
   2026-12-10).*
 - **A branch cut by the top face** was removed: the skeleton stops before the face (known since
-  2026-11-22; 01_spur_reach, z_branches). *Fixed in round labels: a leaf ending near the top or
-  bottom face is kept if it reaches the spur reach out of its parent along z (z over the
-  elongation). In tall labels, a branch that rises only a few voxels above its parent's label
-  stays removed (a resolution limit).*
+  2026-11-22; 01_spur_reach, z_branches). *Not changed: keeping a leaf near the top or bottom
+  face that reaches the spur reach out of its parent along z (z over the elongation) fixed the
+  round visual check and gained about one junction per 20x window on vasynth, but on real
+  stacks most of the leaves it kept were spurs of vessels lying against the face (E051).*
 - **`CutDippedZBridges` (R1)** is a pyvane step (`graph/zbridges.py`), an option that cuts the
   raw graph's edges on the first pass; its cuts equal vasynth's skeleton-side candidates on the
   20 dev windows. `extract` passes the segmentation's contrast to the refiner.

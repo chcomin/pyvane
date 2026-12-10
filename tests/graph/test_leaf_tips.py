@@ -77,18 +77,3 @@ def test_tips_of_a_tall_tube_are_at_the_axis_depth():
         assert abs(tip[0] - AXIS_Z) <= 0.5
         assert tip[2] <= 12 or tip[2] >= 88
 
-
-def test_branch_leaving_through_the_top_face_is_kept():
-    """A vertical branch cut by the top face reaches far out of its parent along z: kept,
-    although its reach in XY is small. A short bump on the parent is still pruned."""
-    from conftest import draw_tubes as draw
-    from pyvane import refine as ref
-    from pyvane.graph.creation import build
-    segments = [((16, 32, 10), (16, 32, 86)),          # parent, radius 3
-                ((16, 32, 24), (40, 32, 24)),          # cut by the top face (z 32)
-                ((16, 32, 60), (20, 32, 60))]          # a bump, inside the parent's body + 1
-    img = draw((33, 64, 96), segments[:1], 3) | draw((33, 64, 96), segments[1:], 2)
-    graph = ref.default(3).run(build(skeletonize(img)), img).graph
-    tips = [graph.nodes[n]["center"] for n in graph.nodes if graph.degree(n) == 1]
-    assert len(tips) == 3                                 # the two parent ends and the branch
-    assert max(tip[0] for tip in tips) >= 26
