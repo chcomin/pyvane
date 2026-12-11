@@ -1,7 +1,6 @@
-"""Geometry of binary vessel labels, shared by the refinement and the measures.
-
-In-plane distance maps, the elongation of the label along z (axially blurred labels are taller
-than wide), and comparisons of paths in units of the local label size.
+"""Measures of the shape of a binary vessel label that the refinement and the measures share: the
+vessel radius map, the elongation of the label along z, and the distance between two paths in units
+of the label's width.
 """
 
 import numpy as np
@@ -13,13 +12,13 @@ MAX_RADIUS = 1e3
 
 
 def inplane_edt(bin_img: np.ndarray) -> np.ndarray:
-    """Distance (voxels) of every foreground voxel to the background of its own z slice.
+    """The distance of every label voxel to the background of its own z slice, in voxels.
 
     Args:
-        bin_img: 3D binary image (z, y, x).
+        bin_img: The 3D binary label, indexed (z, y, x).
 
     Returns:
-        float32 array; 1e6 in slices without background.
+        A float32 array; voxels of a slice that has no background get 1e6.
     """
     distances = np.zeros(bin_img.shape, np.float32)
     for z in range(bin_img.shape[0]):
@@ -34,14 +33,17 @@ def inplane_edt(bin_img: np.ndarray) -> np.ndarray:
 
 
 def vessel_radius_map(bin_img: np.ndarray) -> np.ndarray:
-    """Map of the vessel radius (voxels), the unit of the distances relative to the vessel size.
+    """The map of the local vessel radius, in voxels, which the refinement uses as its unit of
+    length.
 
-    In 3D, the in-plane distance to the background (``inplane_edt``): axially blurred labels
-    are taller than wide, so the in-plane distance is the vessel radius. In 2D, the distance
-    transform of the background. Values are capped at ``MAX_RADIUS``.
+    In 3D the radius is the distance to the background within the voxel's slice (``inplane_edt``).
+    The microscope's blur along z makes a vessel's label taller than wide, so the distance within
+    the slice measures the vessel's radius, while the 3D distance would be limited by the label's
+    height for vessels that run along z. In 2D it is the distance transform of the label. Values are
+    capped at ``MAX_RADIUS``, so that a label without background gives finite radii.
 
     Args:
-        bin_img: 2D or 3D binary image (z, y, x).
+        bin_img: The 2D or 3D binary label.
     """
     bin_img = np.asarray(bin_img, bool)
     if bin_img.ndim == 3:
@@ -52,12 +54,13 @@ def vessel_radius_map(bin_img: np.ndarray) -> np.ndarray:
 
 
 def vessel_radius(radius_map: np.ndarray, voxel) -> float:
-    """Vessel radius (voxels) at ``voxel`` from a ``vessel_radius_map``, at least 1."""
+    """The vessel radius at ``voxel``, read from a ``vessel_radius_map`` and at least 1 voxel."""
     return min(max(float(radius_map[tuple(np.asarray(voxel, int))]), 1.0), MAX_RADIUS)
 
 
 def half_height(bin_img: np.ndarray, voxel) -> float:
-    """Half the length (voxels) of the foreground run along z through ``voxel``."""
+    """Half the length, in voxels, of the run of label voxels along z that passes through
+    ``voxel``."""
     column = bin_img[:, int(voxel[1]), int(voxel[2])]
     z = int(voxel[0])
     if not column[z]:
@@ -73,17 +76,18 @@ def half_height(bin_img: np.ndarray, voxel) -> float:
 
 def label_elongation(bin_img: np.ndarray, edt_xy: np.ndarray, points: np.ndarray,
                      n: int = 2000, seed: int = 0) -> float:
-    """Median ratio of the half-height to the in-plane radius of the label at skeleton points.
+    """How many times taller than wide the label is: the median, over a sample of skeleton points,
+    of the label's half-height along z divided by its radius within the plane.
 
-    About 1 for round cross-sections (0.7-0.75 after the voxel discretization), 2.5-5 for the
-    axially blurred labels of widefield or confocal stacks.
+    It is about 1 for round cross-sections (0.7 to 0.75 once the shape is discretized in voxels)
+    and 2.5 to 5 for the labels of widefield or confocal stacks, which the blur along z stretches.
 
     Args:
-        bin_img: 3D binary image.
-        edt_xy: ``inplane_edt(bin_img)``.
-        points: (n, 3) skeleton voxels.
-        n: Number of points sampled.
-        seed: Seed of the sampling.
+        bin_img: The 3D binary label.
+        edt_xy: The distance to the background within each slice (``inplane_edt``).
+        points: The skeleton voxels, an (n, 3) array.
+        n: The number of points sampled.
+        seed: The seed of the random sample.
     """
     if len(points) == 0:
         return 1.0
@@ -96,9 +100,9 @@ def label_elongation(bin_img: np.ndarray, edt_xy: np.ndarray, points: np.ndarray
 
 def paths_separation(path_a: np.ndarray, path_b: np.ndarray, edt_xy: np.ndarray,
                      elongation: float) -> float:
-    """The largest distance from a point of either path to the other path, in local label
-    widths (as in ``paths_close``, which compares it with its ``width``); 0 if a path is
-    empty."""
+    """The largest distance from a point of either path to the other path, in local label widths, as
+    ``paths_close`` measures it; 0 when a path is empty.
+    """
     if len(path_a) == 0 or len(path_b) == 0:
         return 0.0
     scale = np.ones(edt_xy.ndim)
@@ -114,11 +118,13 @@ def paths_separation(path_a: np.ndarray, path_b: np.ndarray, edt_xy: np.ndarray,
 
 def paths_close(path_a: np.ndarray, path_b: np.ndarray, edt_xy: np.ndarray,
                 elongation: float, width: float = 1.0) -> bool:
-    """Whether two paths stay within ``width`` local label widths of each other.
+    """Whether two paths stay within ``width`` local label widths of each other along their whole
+    length.
 
-    The local label width is 2 x the in-plane distance to the background + 1 voxel, taken at
-    each point of ``edt_xy`` (in 2D, the distance transform); in 3D, z distances are divided
-    by ``elongation``.
+    The local label width at a point is twice its distance to the background plus one voxel, the
+    distance being taken within the point's slice in 3D (``edt_xy``) and in the plane in 2D. In 3D,
+    distances along z are divided by ``elongation``, so that the extent the blur adds to the label
+    along z does not count.
     """
     if len(path_a) == 0 or len(path_b) == 0:
         return True

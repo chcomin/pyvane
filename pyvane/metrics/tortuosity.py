@@ -1,9 +1,5 @@
-"""The windowed tortuosity of the vessels (``windowed_tortuosity``): along each edge, how far
-the vessel strays from the straight line fitted to a window of ``scale`` um around each point.
-
-This is a local tortuosity at the given scale, not the per-edge ``tortuosity`` attribute (arc
-length / end-to-end distance) written by ``pyvane.metrics.measure_edges``.
-"""
+"""The windowed tortuosity of the vessels, a local measure of how much they bend at a given
+scale."""
 
 import networkx as nx
 import numpy as np
@@ -12,15 +8,22 @@ from pyvane.metrics.edges import measure_spacing
 
 
 def windowed_tortuosity(graph: nx.MultiGraph, scale: float, use_valid: bool = True) -> float:
-    """The mean windowed tortuosity of the vessels (module docstring), over the edges longer
-    than ``scale`` / sqrt(2), on the measured ``points`` (``pyvane.metrics.measure_edges``).
+    """The mean windowed tortuosity of the vessels, in micrometres.
+
+    At each point of an edge's smoothed centerline (``points``), the points within ``scale`` / 2
+    micrometres of it are fitted with a straight line, and the mean distance of those points to the
+    line measures how much the vessel bends around that point: 0 for a straight vessel, larger for a
+    vessel that curves within a window of the size of ``scale``. The values are averaged along each
+    edge and then over the edges longer than ``scale`` / sqrt(2). Unlike the ``tortuosity``
+    attribute of each edge, which is the edge's length divided by the distance between its ends,
+    this measure depends on the scale and not on how long the edge is.
 
     Args:
-        graph: A measured graph.
-        scale: The window, in um. Smaller values capture fine local curvature; larger values
-            only broad changes of direction.
-        use_valid: If True, the parts of the paths near terminations and bifurcations are left
-            out.
+        graph: A graph measured by ``measure_edges``.
+        scale: The size of the window, in micrometres. Smaller values capture fine local bends;
+            larger values only broad changes of direction.
+        use_valid: Whether the points near the ends of an edge, where the window would extend
+            beyond the edge, are left out.
     """
     if any("points" not in d for *_, d in graph.edges(data=True)):
         raise ValueError("the graph's edges are not measured; run pyvane.metrics.measure_edges first")
@@ -30,7 +33,7 @@ def windowed_tortuosity(graph: nx.MultiGraph, scale: float, use_valid: bool = Tr
 
 
 def avg_func(x):
-    """Average function."""
+    """The arithmetic mean of a sequence."""
 
     return sum(x)/len(x)
 
@@ -207,19 +210,18 @@ def find_right_path_segment_idx(path, pixel_index, radius, dist=None):
     return ind_right+1, is_right_border
 
 def tortuosity_path_pixel(path, scale, return_valid=True):
-    """Calculates the local tortuosity at each pixel of a path.
+    """The windowed tortuosity at each point of a path: the mean distance of the points within
+    ``scale`` / 2 of the point to the straight line fitted to them.
 
     Args:
-        path: List of coordinate tuples representing the path.
-        scale: Scale at which tortuosity is evaluated (segment radius = scale / 2).
-        return_valid: If True, pixels near path endpoints that cannot form a full
-            neighbourhood are excluded.
+        path: The points of the path.
+        scale: The size of the window, in the units of the path.
+        return_valid: Whether the points near the ends of the path, whose window would extend
+            beyond the path, are left out.
 
     Returns:
-        A tuple (path_tortuosity, left_border_index, right_border_index).
-        ``path_tortuosity`` is a list of per-pixel tortuosity values.
-        ``left_border_index`` and ``right_border_index`` mark the extent of the valid
-        region when ``return_valid`` is True.
+        The values at the points, and the indices of the first and last points whose window lies
+        entirely within the path.
 
     Raises:
         ValueError: If the path has fewer than 2 points or ``scale`` is less than 2.
@@ -305,25 +307,22 @@ def resample_path(path, step=1.0):
 
 def _tortuosity(graph, scale, length_threshold, graph_reduction_func=None, path_reduction_func=None,
                pix_size=(1., 1., 1.), use_valid=True, path_attr="path"):
-    """Calculates the mean tortuosity of blood vessels represented by the graph.
+    """The windowed tortuosity of the edges of a graph, reduced to one value (the method of
+    ``windowed_tortuosity``).
 
     Args:
-        graph: The input graph. Edges must have a ``path`` attribute.
-        scale: Scale at which tortuosity is evaluated. Smaller values capture fine local
-            curvature; larger values reflect only broad directional changes.
-        length_threshold: Edges shorter than this value (in physical units) are skipped.
-            Edge length is approximated by the number of path points.
-        graph_reduction_func: Function to aggregate per-edge tortuosity into a single
-            result. Defaults to the simple average.
-        path_reduction_func: Function to aggregate per-pixel tortuosity within an edge.
-            Defaults to the simple average.
-        pix_size: Physical size of the pixels per dimension.
-        use_valid: If True, path regions near terminations are excluded.
-        path_attr: Edge attribute holding the path: "path", or "points" for smoothed paths
-            (resampled one pixel apart).
-
-    Returns:
-        Scalar mean tortuosity across all qualifying edges.
+        graph: The graph.
+        scale: The size of the window, in physical units.
+        length_threshold: Edges shorter than this, in physical units, are left out; the length is
+            approximated by the number of path points times the mean voxel size.
+        graph_reduction_func: The function that combines the values of the edges (default: the
+            mean).
+        path_reduction_func: The function that combines the values along an edge (default: the
+            mean).
+        pix_size: The voxel size, one value per axis.
+        use_valid: Whether the points near the ends of the paths are left out.
+        path_attr: The edge attribute holding the path: "path" for the voxel path, or "points" for
+            the smoothed centerline, which is resampled one voxel apart first.
     """
 
     if graph_reduction_func is None:

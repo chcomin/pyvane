@@ -1,15 +1,5 @@
-"""The graph extraction in one call: ``extract`` runs, from a binary label,
-
-1. ``skeletonize`` (Lee's method by default);
-2. ``graph.build``: the raw graph of the skeleton;
-3. a ``refinement.Refiner`` (default: ``refinement.default`` of the label's dimension);
-4. ``metrics.measure_edges``: the smoothed geometry of every edge (optional).
-
-The label comes from a separate segmentation (``pyvane.segmentation``), whose settings depend on
-the acquisition; 3D stacks are best resampled along Z to cubic voxels before it
-(``pyvane.resample``). Every stage works in the units of the label's spacing; an axial correction
-(``Volume.with_axial_correction``) changes the measures only.
-"""
+"""The function ``extract``, which turns a binary label into the refined and measured vessel
+graph."""
 
 from __future__ import annotations
 
@@ -33,12 +23,13 @@ class Extraction:
     """The result of ``extract``.
 
     Args:
-        skeleton: The skeleton, a Volume with the label's spacing.
-        raw_graph: The graph of the skeleton before refinement (``graph.build``).
-        graph: The refined graph, with its edges measured unless ``measure=False``.
-        decisions: The refinement's decisions (``refinement.Decision``).
-        removed_paths: The skeleton paths the refinement removed, for
-            ``graph.map_label_to_centerline``.
+        skeleton: The skeleton of the label, a Volume with the label's spacing.
+        raw_graph: The graph of the skeleton before refinement (``pyvane.graph.build``).
+        graph: The refined graph, with its edges measured unless ``extract`` was called with
+            ``measure=False``.
+        decisions: The changes the refinement made (``pyvane.refinement.Decision``).
+        removed_paths: The skeleton paths the refinement removed, which
+            ``pyvane.graph.map_label_to_centerline`` uses.
     """
 
     skeleton: Volume
@@ -50,18 +41,26 @@ class Extraction:
 
 def extract(label, spacing=None, *, skeleton_method: str = "lee", refiner: Refiner | None = None,
             measure: bool = True, contrast: np.ndarray | None = None) -> Extraction:
-    """The vessel graph of a binary label (module docstring).
+    """The refined and measured vessel graph of a binary label.
 
-    ``graph.graph`` records the spacing, the image shape, the refinement (``"refinement"``,
-    rebuilt by ``refinement.from_dict``) and the skeleton method (``"skeleton_method"``).
+    The label is thinned to its skeleton (``pyvane.skeletonize``, with Lee's method by default), the
+    skeleton is turned into a graph (``pyvane.graph.build``), the graph is refined
+    (``pyvane.refinement``, with the default refiner of the label's dimension unless another one is
+    given), and the length, radius and tortuosity of every edge are measured
+    (``pyvane.metrics.measure_edges``). Every stage uses the label's spacing; the axial correction
+    of the label changes the measures only (``Volume.with_axial_correction``).
+
+    Besides the spacing and the image shape, ``graph.graph`` records the refiner
+    (``"refinement"``, which ``pyvane.refinement.from_dict`` turns back into a refiner) and the
+    skeletonization method (``"skeleton_method"``).
 
     Args:
-        label: A 2D or 3D binary label, a Volume (or an array with ``spacing``).
-        spacing: The pixel or voxel size in um, for an array.
-        skeleton_method: The skeletonization method (``skeletonization.METHODS``).
-        refiner: The refiner (default: ``refinement.default`` of the label's dimension).
-        measure: Whether the edges are measured (``metrics.measure_edges``).
-        contrast: The image contrast on the label's grid, for steps that read it
+        label: A 2D or 3D binary label, given as a Volume or as an array with ``spacing``.
+        spacing: The pixel or voxel size in micrometres, for an array.
+        skeleton_method: The skeletonization method, one of ``pyvane.skeletonization.METHODS``.
+        refiner: The refiner; None uses ``pyvane.refinement.default`` for the label's dimension.
+        measure: Whether the edges are measured.
+        contrast: The image contrast on the label's grid, for the refinement steps that read it
             (``CutDippedZBridges``).
     """
     label = as_volume(label, spacing)

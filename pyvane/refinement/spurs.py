@@ -1,27 +1,4 @@
-"""``PruneSpurs``: spurious leaf branches removed, guided in 3D by the graph of the label
-projected along z.
-
-A leaf branch is removed when it reaches less than ``reach`` parent radii out of its parent
-vessel in the image plane (in 3D, in XY). The reach is measured from the centerline of the
-parent vessel, not from the junction node: the node is the junction voxel nearest the mean of
-the junction's skeleton voxels, pulled off the vessel axis into the branch. For the same reason
-the parent radius is the mean radius along that centerline, not the radius at the node, which
-depends on where the node falls. Higher ``reach``: more spurs and more short real branches
-removed.
-
-In 3D, with a low axial resolution (widefield or confocal 10x), vessels in the label are several
-times taller than wide. The skeleton of such a cross-section grows short branches towards the
-top and bottom of the vessel (z-spurs). Their 3D lengths overlap those of real branches, but
-their reach in XY is small. So, in 3D, a leaf branch is also kept if a tip of the projected
-graph matches it (``pyvane.refinement.projection``). A leaf whose tip lies on the top or bottom
-face of the stack gets no exemption: on real stacks such leaves were mostly the spurs of vessels
-lying near the face (vasynth E052). Leaves whose mask reaches an XY face and whose end points to
-it are not removed (``pyvane.refinement.border``). In 2D only the reach rule applies.
-
-Every distance is relative to the vessel size: the unit of a leaf branch is the radius of its
-parent vessel (``label_geometry.vessel_radius_map``, in-plane in 3D). The default was chosen on
-synthetic stacks with ground truth (widefield 10x and 20x, confocal 10x).
-"""
+"""The refinement step ``PruneSpurs``."""
 
 from __future__ import annotations
 
@@ -51,9 +28,31 @@ SPUR_REACH = 2.5
 
 @dataclass(frozen=True)
 class PruneSpurs:
-    """Removes leaf branches that reach less than ``reach`` parent radii out of their parent
-    vessel in the image plane (``_prune_leaves``). In 3D, a leaf matched by a tip of the
-    label's projection along z (pruned with the same reach) is kept. Higher ``reach``: fewer spurs, more short real branches lost."""
+    """Removes spurs, the short side branches that thinning grows from bumps on the surface of the
+    label.
+
+    A leaf branch (a branch with a free end) attached to a junction is removed when it reaches less
+    than ``reach`` radii of its parent vessel out of that vessel, measured in the image plane
+    (``_xy_reach``). The reach is measured from the centerline of the parent vessel rather than
+    from the junction node, because the node can be pulled off the vessel's axis into the branch,
+    and the parent radius is the mean radius along that centerline rather than the radius at the
+    node, for the same reason. Since every distance is in radii, the same setting works at any
+    voxel size. A higher ``reach`` removes more spurs and also more short real branches.
+
+    In 3D stacks with a coarse axial resolution, vessels are labelled several times taller than
+    wide, and their skeleton grows branches towards the top and bottom of the vessel. These z-spurs
+    can be as long as real branches, but they reach little within the plane. A real vessel end
+    pointing along z also reaches little within the plane; to keep it, a leaf branch is kept when
+    its tip matches a tip of the graph of the label projected along z
+    (``pyvane.refinement.projection``), since a real branch shows in the projection and a z-spur
+    does not. The projected graph is pruned with the same ``reach``. A leaf whose tip lies on the
+    top or bottom face of the stack gets no exemption: on real stacks such leaves were mostly the
+    spurs of vessels lying near the face (vasynth log E052). Leaves that reach a side of the image
+    and point to it are kept, since they may be vessels leaving the image
+    (``pyvane.refinement.border``). In 2D only the reach rule applies.
+
+    The defaults (``refinement.default``) were chosen on synthetic stacks with a known vessel graph.
+    """
 
     reach: float = SPUR_REACH
     name: str = field(default="PruneSpurs", init=False, repr=False)
@@ -81,11 +80,14 @@ class PruneSpurs:
 
 
 def _xy_reach(graph: nx.MultiGraph, tip, parent, data: dict, radius_map: np.ndarray) -> float:
-    """How far a leaf branch reaches out of its parent vessel in the image plane (voxels): the
-    largest in-plane distance of its points to the parent centerline (``parent_vessel``),
-    minus the parent radius (``mean_parent_radius``), plus the vessel radius at the tip (the bulge
-    length of Drees et al. 2021, measured in the plane). Without a parent vessel (a junction
-    of leaves and self-loops), the distance is taken to the junction center."""
+    """How far a leaf branch reaches out of its parent vessel in the image plane, in voxels.
+
+    It is the largest in-plane distance of the branch's points to the parent's centerline
+    (``parent_vessel``), minus the parent's radius (``mean_parent_radius``), plus the vessel radius
+    at the tip: the bulge length of Drees et al. (2021), measured in the plane. When the junction
+    has no parent vessel, because all its other edges are leaves or loops, the distance is taken to
+    the junction's center.
+    """
     points = points_from(graph, parent, tip, data)
     vessel_points = parent_vessel(graph, parent, radius_map)
     if len(vessel_points):
@@ -102,38 +104,30 @@ def _prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarr
                  guide: ProjectionGuide | None = None, spur_reach: float = 2.5,
                  match_distance: float = 3.0, direction_length: float = 3.0,
                  keep_rings: bool = True, report: list | None = None) -> tuple[bool, list[np.ndarray]]:
-    """Removes the leaf branches that do not reach out of their parent vessel (in place).
+    """Removes, in place, the leaf branches that do not reach out of their parent vessel (the method
+    of ``PruneSpurs``).
 
-    Distances are in units of the vessel radius at the leaf's parent junction. Repeats until
-    nothing changes:
-    1. (3D, with a ``guide``) Each guide tip is matched to at most one leaf branch: the one
-       whose tip is the nearest in XY, within ``match_distance``, and whose end points the same
-       way in XY. Matched leaves are kept for good.
-    2. At every node of degree >= 3, the leaf branches that are not matched are removed if
-       they reach less than ``spur_reach`` out of their parent in the image plane, except
-       those that reach an XY face of the image and point to it (``border.is_border_leaf``:
-       possibly vessels leaving the image). A node keeps at least two edges (the longest
-       leaves are kept for that).
-    3. Nodes of degree 2 are merged.
-    Only leaf branches are removed.
+    The removal is repeated until nothing changes. In 3D, with a ``guide``, each tip of the guide is
+    first matched to at most one leaf: the one whose tip is nearest in the plane, within
+    ``match_distance`` parent radii, and whose end points the same way; matched leaves are kept for
+    good. Then, at every node of degree three or more, the unmatched leaves that reach less than
+    ``spur_reach`` parent radii are removed, except those that reach a side of the image and point
+    to it (``border.is_border_leaf``). A node always keeps at least two edges, the longest leaves
+    being kept for that. Finally, nodes left with two edges are merged.
 
-    Args:
-        graph: Graph to modify in place.
-        edt_bg: Euclidean distance transform of the background, for the removed paths.
-        radius_map: ``label_geometry.vessel_radius_map`` of the binary image.
-        guide: ``projection_guide`` of the binary image the graph was made from (3D only);
-            None for no matching (as in 2D).
-        spur_reach: Leaves reaching less than this far out of their parent in the image plane
-            are removed (unless matched).
-        match_distance: Largest XY distance between a leaf tip and its guide tip.
-        direction_length: Length of the branch end used for its direction.
-        keep_rings: Passed to ``merge_degree_two_nodes``.
-        report: If a list, one ``(parent, tip, reach / parent radius, spur_reach)`` is appended
-            per removed leaf.
+    Args: graph: The graph, changed in place. edt_bg: The distance of each label voxel to the
+        background, for the removed paths. radius_map: The vessel radius map of the label
+        (``label_geometry.vessel_radius_map``). guide: The projection guide of the label
+        (``projection_guide``), in 3D; None for no matching, as in 2D. spur_reach: The reach, in
+        parent radii, below which an unmatched leaf is removed. match_distance: The largest in-plane
+        distance between a leaf tip and a guide tip, in parent radii. direction_length: The length
+        of the end of a branch used for its direction, in parent radii. keep_rings: Whether isolated
+        loops are kept when nodes of degree two are merged. report: If a list, ``(parent, tip, reach
+        / parent radius, spur_reach)`` is appended to it for every removed leaf.
 
     Returns:
-        A tuple (changed, removed_paths), as the other refinement steps: whether any branch was
-        removed, and the removed paths outside the junction spheres.
+        Whether any branch was removed, and the paths of the removed branches outside the
+        junctions.
     """
     kept_tips: set = set()
     claimed_guide_tips: set = set()

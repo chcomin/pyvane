@@ -1,5 +1,6 @@
-"""The ``Refiner``: runs an ordered list of steps until the graph stops changing, then a second
-list once; ``default(ndim)`` is pyvane's refinement for 2D images or 3D stacks."""
+"""The ``Refiner``, which runs the refinement steps on a graph, and ``default``, pyvane's refiner
+for 2D images or 3D stacks.
+"""
 
 from __future__ import annotations
 
@@ -28,9 +29,16 @@ from pyvane.volume import as_volume
 
 @dataclass
 class RefineResult:
-    """The refined graph, every decision in order, the number of passes, and the skeleton
-    paths the steps removed, outside the junctions (``pyvane.graph.map_label_to_centerline``
-    uses them)."""
+    """The result of ``Refiner.run``.
+
+    Args:
+        graph: The refined graph.
+        decisions: Every change the steps made, in order (``Decision``).
+        passes: The number of passes over the repeated steps.
+        removed_paths: The skeleton paths of the edges the steps removed, without their parts
+            inside the junctions at their ends. ``pyvane.graph.map_label_to_centerline`` uses them
+            to leave the label voxels around a removed branch unassigned.
+    """
 
     graph: nx.MultiGraph
     decisions: list[Decision]
@@ -40,21 +48,29 @@ class RefineResult:
 
 @dataclass(frozen=True)
 class Refiner:
-    """Runs ``steps`` in order until a whole pass changes nothing (at most ``max_passes``), then
-    ``then`` once, in order.
+    """Runs refinement steps on a graph.
+
+    A refiner holds two lists of steps. It runs the first list, ``steps``, in order and repeats it
+    until a whole pass leaves the graph unchanged, because one step can create work for another:
+    removing a spurious branch, for example, leaves a node with two edges that must be merged. It
+    then runs the second list, ``then``, once. A step is turned off by leaving it out of the lists.
+    Variants are made with ``replace``, ``without``, ``insert`` and ``append``, for example
+    ``default(3).replace(PruneSpurs(reach=3))``. Before changing anything, ``run`` checks that
+    every step works in the dimension of the data and raises an error otherwise.
 
     Args:
-        steps: The repeated steps.
-        then: The steps run once after the passes.
-        max_passes: A safety limit: steps that undo each other would otherwise never stop. A
-            warning is issued if it is reached.
-        keep_rings: Whether pure rings (isolated loops) are kept.
-        record: Whether the decisions are kept in the result.
-        z_lengths: 3D: how a step along z counts in the lengths that decide whether a piece of
-            the skeleton stays inside a vessel's body (``Context.z_scale``): "elongation"
-            divides it by the label's height over width (an axially blurred vessel is taller
-            than wide; vasynth E049), "pixels" counts its size in pixels (pyvane 2's
-            behaviour).
+        steps: The steps that are repeated until the graph stops changing.
+        then: The steps run once afterwards.
+        max_passes: The largest number of passes. It stops steps that undo each other's changes
+            from running forever; a warning is issued when it is reached.
+        keep_rings: Whether isolated loops, components with no junction, are kept.
+        record: Whether the decisions of the steps are kept in the result.
+        z_lengths: How a step along z counts in the lengths with which ``RemoveContacts`` and
+            ``CollapseJunctions`` decide whether a piece of the skeleton lies inside a vessel's body
+            (3D only; ``Context.z_scale``). With "elongation", the length along z is divided by how
+            many times taller than wide the label is, since the microscope's blur makes each
+            vessel's label taller than the vessel (vasynth log E049). With "pixels", a step along z
+            counts its size in pixels, as in pyvane 2.
     """
 
     steps: tuple = ()
@@ -70,22 +86,23 @@ class Refiner:
         if self.z_lengths not in ("elongation", "pixels"):
             raise ValueError(f"z_lengths must be 'elongation' or 'pixels', got {self.z_lengths!r}")
 
-    # variations
     def replace(self, step) -> Refiner:
-        """The refiner with the step of the same class replaced by ``step``."""
+        """A copy of the refiner in which the step of the same class as ``step`` is replaced by
+        it."""
         swap = lambda seq: tuple(step if type(s) is type(step) else s for s in seq)
         if not any(type(s) is type(step) for s in self.steps + self.then):
             raise ValueError(f"no {type(step).__name__} step to replace")
         return dc_replace(self, steps=swap(self.steps), then=swap(self.then))
 
     def without(self, step_class) -> Refiner:
-        """The refiner without the steps of ``step_class``."""
+        """A copy of the refiner without its steps of the class ``step_class``."""
         keep = lambda seq: tuple(s for s in seq if not isinstance(s, step_class))
         return dc_replace(self, steps=keep(self.steps), then=keep(self.then))
 
     def insert(self, step, before: str) -> Refiner:
-        """The refiner with ``step`` inserted before the step named ``before``, in the list
-        that holds it."""
+        """A copy of the refiner with ``step`` inserted before the step named ``before``, in
+        whichever of the two lists holds that step.
+        """
         for attr in ("steps", "then"):
             seq = list(getattr(self, attr))
             names = [s.name for s in seq]
@@ -95,27 +112,29 @@ class Refiner:
         raise ValueError(f"no step named {before}")
 
     def append(self, *steps) -> Refiner:
-        """The refiner with ``steps`` added at the end of ``then`` (run once after the passes)."""
+        """A copy of the refiner with ``steps`` added at the end of ``then``, the steps run once."""
         return dc_replace(self, then=self.then + tuple(steps))
 
-    # running
     def check(self, ndim: int) -> None:
-        """Raises if a step does not work in ``ndim`` dimensions."""
+        """Raises an error if one of the steps does not work on data of ``ndim`` dimensions."""
         wrong = [s.name for s in self.steps + self.then if ndim not in s.ndims]
         if wrong:
             raise ValueError(f"steps {wrong} do not work on {ndim}D data")
 
     def run(self, graph: nx.MultiGraph, label, spacing=None, contrast: np.ndarray | None = None,
             callback: Callable[[str, nx.MultiGraph, list[Decision]], None] | None = None) -> RefineResult:
-        """Refines a copy of ``graph`` (as built by ``pyvane.graph.build``).
+        """Refines a copy of ``graph``; the graph given is not changed.
 
-        Args:
-            graph: The condensed graph of the skeleton.
-            label: The binary label, an array or a ``Volume``.
-            spacing: The pixel or voxel size in um (or the Volume's).
-            contrast: The image contrast, for steps that read it.
-            callback: Called after every step call as ``callback(step_name, graph, decisions)``;
-                it must not change the graph.
+        Args: graph: The graph of a skeleton, as made by ``pyvane.graph.build``. label: The binary
+            label the skeleton was made from, an array or a Volume. spacing: The pixel or voxel size
+            in micrometres, for an array. contrast: The image contrast on the label's grid, for the
+            steps that read it (``CutDippedZBridges``). callback: A function called after each call
+            of a step as ``callback(step_name, graph, decisions)``, to follow the refinement. It
+            must not change the graph.
+
+        Returns:
+            The refined graph, with ``graph.graph`` also recording the refiner (``"refinement"``, as
+            ``to_dict`` gives it), the spacing, the axial correction and the image shape.
         """
         vol = as_volume(label, spacing)
         self.check(vol.ndim)
@@ -154,8 +173,9 @@ class Refiner:
         return RefineResult(graph, decisions, passes, ctx.removed_paths)
 
     def to_dict(self) -> dict:
-        """The refiner as plain data: step names and knobs, in order (``from_dict`` rebuilds
-        it)."""
+        """The refiner as plain data that can be saved as JSON: the name and setting of each step,
+        in order, and the other attributes. ``from_dict`` rebuilds the refiner from it.
+        """
         def knobs(s):
             return {k: v for k, v in vars(s).items() if k not in ("name", "ndims")}
         return {"steps": [[s.name, knobs(s)] for s in self.steps],
@@ -164,12 +184,12 @@ class Refiner:
 
 
 def from_dict(d: dict, steps: dict | None = None) -> Refiner:
-    """The refiner recorded by ``Refiner.to_dict``.
+    """The refiner described by ``d``, a record made by ``Refiner.to_dict``.
 
     Args:
         d: The record.
-        steps: Step classes by name for steps that are not pyvane's (e.g. a user's own step);
-            pyvane's are in ``STEPS``.
+        steps: Step classes by name, for steps that are not part of pyvane, such as a step written
+            by the user. pyvane's own steps are found in ``STEPS``.
     """
     known = {**STEPS, **(steps or {})}
 
@@ -183,18 +203,23 @@ def from_dict(d: dict, steps: dict | None = None) -> Refiner:
 
 
 def default(ndim: int) -> Refiner:
-    """pyvane's default refinement for 2D images or 3D stacks:
+    """pyvane's refiner for 2D images (``ndim`` 2) or 3D stacks (``ndim`` 3).
 
-    - 3D: ``MergeDegreeTwo``, ``RemoveContacts``, ``PruneSpurs(reach=2.0)``,
-      ``CollapseJunctions(reach=1.0)``, ``MergeTunnels(width=3.0)``; then ``PlaceLeafTips``,
-      ``MarkBorder``, ``BridgeGaps(max_gap=6)``. Lengths along z are divided by the label's
-      elongation (``Refiner.z_lengths``); with it, a junction reach of 1.0 keeps the junctions
-      found with 1.5 and z in pixels, with fewer extra ones (vasynth E049);
-    - 2D: the same with ``PruneSpurs(reach=2.5)`` and ``CollapseJunctions(reach=1.5)``; then
-      ``MarkBorder``, ``BridgeGaps(max_gap=6)`` (on real images every bridge checked joined a
-      visible vessel, vasynth E052). ``SplitCrossings`` is an option:
-      ``default(2).insert(SplitCrossings(), before="BridgeGaps")`` (crossings are split before
-      the gaps are bridged, as evaluated).
+    In 3D, the repeated steps are ``MergeDegreeTwo``, ``RemoveContacts``, ``PruneSpurs`` with a
+    reach of 2.0, ``CollapseJunctions`` with a reach of 1.0 and ``MergeTunnels`` with a width of
+    3.0; then ``PlaceLeafTips``, ``MarkBorder`` and ``BridgeGaps`` with a gap of 6 radii run once.
+    Lengths along z are divided by the label's elongation (see ``Refiner``); with that, a junction
+    reach of 1.0 finds the junctions that 1.5 found with lengths in pixels, with fewer spurious ones
+    (vasynth log E049).
+
+    In 2D, the steps are the same with a reach of 2.5 for ``PruneSpurs`` and of 1.5 for
+    ``CollapseJunctions``, followed by ``MarkBorder`` and ``BridgeGaps``. ``SplitCrossings`` is
+    not included because it also splits real junctions where the label is noisy; it can be added
+    before ``BridgeGaps`` with ``default(2).insert(SplitCrossings(), before="BridgeGaps")``, the
+    order in which it was evaluated.
+
+    The settings were chosen on synthetic stacks and images with a known vessel graph, and checked
+    on real ones (vasynth logs E033 to E052).
     """
     if ndim == 3:
         return Refiner(steps=(MergeDegreeTwo(), RemoveContacts(), PruneSpurs(reach=2.0),

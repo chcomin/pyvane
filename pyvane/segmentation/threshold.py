@@ -1,17 +1,4 @@
-"""Segmentation by a local threshold in noise units.
-
-``local_threshold`` labels the image where its contrast (``local_contrast``) is above ``k``
-times the contrast's noise level (``noise_level``). In 3D, with ``axial_sigma_um``, the
-contrast is first sharpened along Z (``sharpen_axially``), and the label is kept only where
-the contrast before sharpening is also above ``signal_floor`` times its own noise level: the
-sharpening may remove label, not add it where the image has no signal (vasynth E052). Then
-small components are removed and holes filled (``remove_small_components``, ``fill_holes``).
-
-The defaults per dimension (vasynth E034, E037, E044) are a starting point, not a setting that
-fits every acquisition: k 2.5 in 3D and 0.2 in 2D; components under 500 voxels of the 10x
-benchmark grid removed in 3D, under 40 um2 in 2D; every hole filled in 3D, none in 2D. The
-sharpening is used only when ``axial_sigma_um`` is given.
-"""
+"""Segmentation of an image by a local threshold on its contrast."""
 
 from __future__ import annotations
 
@@ -26,7 +13,9 @@ from pyvane.volume import Volume, as_volume
 
 __all__ = ["DEFAULTS", "local_threshold"]
 
-# The defaults per dimension: k (noise levels), min_component (um3 / um2), max_hole (um3 / um2)
+# The default settings for 3D stacks and 2D images: the threshold k in noise levels, and the
+# sizes min_component and max_hole in cubic micrometres (3D) or square micrometres (2D). The 3D
+# min_component is 500 voxels of the 10x benchmark stacks (1 x 0.908 x 0.908 um).
 DEFAULTS = {
     3: {"k": 2.5, "min_component": 500 * 1.0 * 0.908 * 0.908, "max_hole": math.inf},
     2: {"k": 0.2, "min_component": 40.0, "max_hole": 0.0},
@@ -38,23 +27,52 @@ def local_threshold(vol: Volume | np.ndarray, k: float | None = None, *, spacing
                     min_component: float | None = None, max_hole: float | None = None,
                     axial_sigma_um: float | None = None, sharpening_alpha: float = 2.0,
                     sharpening_blur_scale: float = 2.0, signal_floor: float = 1.0) -> Volume:
-    """The boolean label of ``vol`` (module docstring), a Volume with its spacing. The settings
-    used are recorded in ``meta["segmentation"]``.
+    """The binary label of an image or a stack by a local threshold on its contrast.
+
+    A pixel is labelled when its local contrast (``local_contrast``) is larger than ``k`` times the
+    noise level of the contrast (``noise_level``). Pieces of label smaller than ``min_component``
+    are then removed (``remove_small_components``) and holes up to ``max_hole`` filled
+    (``fill_holes``).
+
+    In a 3D stack, the microscope blurs the image more along z than within a slice, so the label
+    of a vessel comes out taller than the vessel and two vessels at different depths can merge.
+    When the width of that blur is given (``axial_sigma_um``), the contrast is sharpened along z
+    before the threshold (``sharpen_axially``). Sharpening can also create contrast where there is
+    no signal: where the first or last slices of a stack leave the tissue, the dark tissue between
+    vessels just inside becomes a bright band just outside. A voxel is therefore labelled only if
+    its contrast before sharpening is also above ``signal_floor`` noise levels, so the sharpening
+    can remove label but not add it (checked on real stacks, vasynth log E052).
+
+    The settings left as None take the defaults of ``DEFAULTS`` for the image's dimension: a
+    threshold of 2.5 noise levels in 3D and 0.2 in 2D; pieces smaller than about 412 cubic
+    micrometres removed in 3D and smaller than 40 square micrometres in 2D; every enclosed hole
+    filled in 3D and none in 2D. They were the best values on synthetic stacks and on manually
+    labelled 2D images (vasynth logs E034, E037, E044); images from other microscopes or
+    objectives usually need another threshold.
 
     Args:
-        vol: A 2D image or 3D stack, a Volume (or an array with ``spacing``).
-        k: The threshold on the contrast, in noise levels (None: the dimension's default).
-        smoothing_um: The pre-smoothing Gaussian's sigma, one value or one per axis, in um.
-        background_radius_px: The local average's window: a Gaussian of this / 2 pixels.
-        min_component: The smallest component kept, in um3 (3D) or um2 (2D) (None: the
-            dimension's default).
-        max_hole: The largest hole filled, in um3 / um2; ``math.inf`` fills every hole, 0 none
-            (None: the dimension's default).
-        axial_sigma_um: 3D only: the axial blur (``estimate_axial_sigma``); given, the contrast
-            is sharpened along Z.
-        sharpening_alpha, sharpening_blur_scale: The sharpening's settings (``sharpen_axially``).
-        signal_floor: With the sharpening, the label is kept only where the contrast before
-            sharpening is above this many of its noise levels; 0 turns the condition off.
+        vol: A 2D image or 3D stack, given as a Volume or as an array with ``spacing``.
+        k: The threshold, as a multiple of the noise level of the contrast.
+        smoothing_um: The standard deviation, in micrometres, of the Gaussian that smooths the
+            image, one value or one per axis (``local_contrast``).
+        background_radius_px: The size in pixels of the window of the local background
+            (``local_contrast``).
+        min_component: The volume (3D, cubic micrometres) or area (2D, square micrometres) of the
+            smallest piece of label kept.
+        max_hole: The size of the largest hole filled, in the same units; ``math.inf`` fills every
+            enclosed hole and 0 none.
+        axial_sigma_um: Only for 3D stacks: the width of the microscope's blur along z, as the
+            standard deviation of a Gaussian in micrometres (``estimate_axial_sigma``). When None,
+            the contrast is not sharpened.
+        sharpening_alpha: The strength of the sharpening (``sharpen_axially``).
+        sharpening_blur_scale: The width of the blur the sharpening subtracts, as a multiple of
+            ``axial_sigma_um`` (``sharpen_axially``).
+        signal_floor: With the sharpening, the contrast before sharpening a voxel must also exceed,
+            in noise levels. Zero turns the condition off.
+
+    Returns:
+        The label, a boolean Volume with the spacing of ``vol``. The settings used, including the
+        defaults filled in, are stored in its ``meta["segmentation"]``.
     """
     vol = as_volume(vol, spacing)
     if vol.ndim not in DEFAULTS:

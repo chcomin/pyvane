@@ -1,9 +1,5 @@
-"""The local contrast of an image and its noise level.
-
-The **contrast** is the image smoothed by a Gaussian of ``smoothing_um`` (per axis, in um),
-minus its local average (a Gaussian of ``background_radius_px`` / 2 pixels, within each slice
-in 3D, on the image in 2D). The **noise level** is the robust standard deviation of the
-contrast: 1.4826 times its median absolute deviation (over every third pixel in Y and X).
+"""The local contrast of an image and the noise level of that contrast, on which the segmentation
+thresholds.
 """
 
 from __future__ import annotations
@@ -18,13 +14,26 @@ __all__ = ["local_contrast", "noise_level"]
 
 def local_contrast(vol: Volume | np.ndarray, smoothing_um: float | tuple = 1.0,
                    background_radius_px: float = 40.0, spacing=None) -> np.ndarray:
-    """The contrast of the module docstring, float32.
+    """The local contrast of an image: the image smoothed by a Gaussian, minus its local background.
+
+    Fluorescence images are rarely evenly lit: the background is brighter in some regions than in
+    others, so a vessel is recognized by being brighter than its surroundings rather than by its
+    absolute brightness. The image is first smoothed by a Gaussian whose width is given in
+    micrometres, to reduce the noise of single pixels. The local background, the average of the
+    smoothed image over a large window around each pixel (a Gaussian of standard deviation
+    ``background_radius_px`` / 2 pixels), is then subtracted. In a 3D stack the background is
+    computed within each slice, because the brightness of a stack often changes with depth. The
+    contrast is near zero on the background, positive on vessels, and negative next to bright
+    vessels.
 
     Args:
-        vol: A 2D image or 3D stack, a Volume (or an array with ``spacing``).
-        smoothing_um: The pre-smoothing Gaussian's sigma, one value or one per axis, in um; a
-            zero means no smoothing along that axis.
-        background_radius_px: The local average's window: a Gaussian of this / 2 pixels.
+        vol: A 2D image or 3D stack, given as a Volume or as an array with ``spacing``.
+        smoothing_um: The standard deviation, in micrometres, of the smoothing Gaussian: one value
+            for every axis or one value per axis. Zero along an axis means no smoothing along it.
+        background_radius_px: The size, in pixels, of the window of the local background.
+
+    Returns:
+        The contrast, a float32 array with the shape of the image.
     """
     vol = as_volume(vol, spacing)
     sigma = np.broadcast_to(np.asarray(smoothing_um, float), (vol.ndim,)) / np.asarray(vol.spacing, float)
@@ -41,7 +50,13 @@ def local_contrast(vol: Volume | np.ndarray, smoothing_um: float | tuple = 1.0,
 
 
 def noise_level(contrast: np.ndarray) -> float:
-    """1.4826 times the median absolute deviation of the contrast, over every third pixel in Y
-    and X: the robust standard deviation of its noise."""
+    """The noise level of a contrast: a robust estimate of the standard deviation of its noise.
+
+    It is 1.4826 times the median absolute deviation of the contrast, which equals the standard
+    deviation for Gaussian noise and is barely changed by the vessels, since they cover a small
+    fraction of the image. The median is taken over every third pixel along y and x, to save time. A
+    threshold expressed in noise levels carries over between images of different brightness taken
+    with the same microscope.
+    """
     sample = contrast[..., ::3, ::3]
     return float(1.4826 * np.median(np.abs(sample - np.median(sample))))

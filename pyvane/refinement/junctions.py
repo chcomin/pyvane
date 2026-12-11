@@ -1,4 +1,4 @@
-"""``CollapseJunctions``: two junctions joined by a short edge merged into one."""
+"""The refinement step ``CollapseJunctions``."""
 
 from __future__ import annotations
 
@@ -16,9 +16,18 @@ JUNCTION_REACH = 1.5
 
 @dataclass(frozen=True)
 class CollapseJunctions:
-    """Merges two junctions joined by an edge shorter than ``reach`` times the sum of their
-    radii (``_collapse_junctions``). Higher ``reach``: fewer junctions split in two, more
-    close real junctions merged."""
+    """Merges two junctions that are so close that they are likely one junction split by the
+    thinning.
+
+    Where three or more vessels meet, the label forms a blob, and thinning often splits it into two
+    junctions joined by a short edge, so that a single branch point is counted twice. Two junctions
+    are merged when the edge between them is shorter than ``reach`` times the sum of their radii,
+    that is, when their regions overlap. The merged node is placed halfway along the edge and is
+    marked ``merged=True``; it may be one junction split by the thinning, two vessels crossing or
+    touching, or two real junctions close together, which the merge cannot tell apart. Lengths along
+    z are counted as set by ``Refiner.z_lengths``. A higher ``reach`` leaves fewer junctions split
+    in two and merges more close real junctions.
+    """
 
     reach: float = JUNCTION_REACH
     name: str = field(default="CollapseJunctions", init=False, repr=False)
@@ -42,7 +51,9 @@ class CollapseJunctions:
 
 
 def _halfway_index(chain: np.ndarray) -> int:
-    """Index of the voxel of a chain of adjacent voxels nearest half its length along it."""
+    """The index of the voxel of a chain of adjacent voxels that is nearest half the chain's length
+    along it.
+    """
     along = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(chain, axis=0), axis=1))]
     return int(np.argmin(np.abs(along - along[-1] / 2)))
 
@@ -50,8 +61,8 @@ def _halfway_index(chain: np.ndarray) -> int:
 def _is_collapsible_bridge(graph: nx.MultiGraph, u: int, v: int) -> bool:
     """Checks, on the current graph, whether the edge u-v is a candidate bridge.
 
-    Both nodes must exist and be branching nodes (degree > 2), they must be joined by exactly
-    one edge, and ``v`` must not have a self-loop.
+    Both nodes must exist and be branching nodes (degree > 2), they must be joined by exactly one
+    edge, and ``v`` must not have a self-loop.
     """
     if u == v or u not in graph or v not in graph:
         return False
@@ -117,11 +128,9 @@ def _collapse_junctions(
 
             bridge_length = edge_length_in_pixels(graph, u, v, next(iter(graph[u][v])), z_scale)
 
-            # Get radii of the two branching nodes
             r_u = vessel_radius(radius_map, graph.nodes[u]["center"])
             r_v = vessel_radius(radius_map, graph.nodes[v]["center"])
             
-            # Criterion: Junctions geometrically overlap into a single body
             if bridge_length >= (r_u + r_v) * collapse_length_ratio_threshold:
                 continue
             if report is not None:
@@ -150,13 +159,11 @@ def _collapse_junctions(
 
                     for edge_key, edge_data in list(graph[ref_node][neighbor].items()):
                         path = np.asarray(edge_data["path"]).reshape(-1, n_dims)
-                        # Orient path so it flows ref_node -> neighbor
                         ordered_path = path if ref_node < neighbor else path[::-1]
                         joined = loop_erased(np.vstack([
                             new_center, to_old_center[ref_node], ordered_path,
                             graph.nodes[neighbor]["center"]]))
                         new_path = joined[1:-1]
-                        # Re-orient to flow min(node) -> max(node)
                         if u > neighbor:
                             new_path = new_path[::-1]
 
@@ -170,7 +177,6 @@ def _collapse_junctions(
                             length=scalar(new_length),
                         )
 
-            # Delete v (also removes the bridge and the original edges of v)
             graph.remove_node(v)
             graph_changed = True
             iteration_changed = True

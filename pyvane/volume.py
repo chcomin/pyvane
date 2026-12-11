@@ -1,4 +1,6 @@
-"""A 2D image or a 3D stack with its pixel or voxel size (docs/interface_design.md, section 5.1)."""
+"""The ``Volume`` class, an image together with the physical size of its pixels or voxels, and the
+function ``resample``, which interpolates a 3D stack along z.
+"""
 
 from __future__ import annotations
 
@@ -9,13 +11,21 @@ import numpy as np
 
 @dataclass
 class Volume:
-    """Image data and the physical size of one pixel (2D) or voxel (3D).
+    """An image or a stack together with the physical size of one pixel (2D) or voxel (3D).
+
+    Every stage of pyvane reads the pixel or voxel size from the Volume it is given, or from the
+    graph built from it, so lengths, radii and densities come out in micrometres, and a setting in
+    physical units means the same on images of different resolution.
+
+    A Volume can also carry an axial correction, a factor by which the measures multiply distances
+    along z (``with_axial_correction``).
 
     Args:
-        data: The array: (y, x) for a 2D image, (z, y, x) for a 3D stack.
-        spacing: The size of a pixel or voxel along each axis, in um: (dy, dx) or (dz, dy, dx).
-            ``None`` means unit spacing.
-        meta: Anything read with the data, e.g. the optics of the microscope.
+        data: The array, indexed (y, x) for a 2D image and (z, y, x) for a 3D stack.
+        spacing: The size of a pixel or voxel along each axis in micrometres, (dy, dx) or
+            (dz, dy, dx). ``None`` means a size of 1 along every axis.
+        meta: Information read with the data, such as the file's path or the optics of the
+            microscope, and the axial correction.
     """
 
     data: np.ndarray
@@ -44,27 +54,31 @@ class Volume:
 
     @property
     def axial_correction(self) -> float:
-        """The factor the measures apply to Z distances (``meta["axial_correction"]``, 1 if
-        none was set)."""
+        """The factor by which the measures multiply distances along z (module docstring),
+        stored in ``meta["axial_correction"]``; 1 when no correction was set."""
         return float(self.meta.get("axial_correction", 1.0))
 
     @property
     def measure_spacing(self) -> tuple[float, ...]:
-        """The spacing the measures use: ``spacing`` with Z multiplied by the
-        ``axial_correction``."""
+        """The voxel size used by the measures: ``spacing`` with its z component multiplied by
+        the axial correction. For a 2D image it is ``spacing``."""
         if self.ndim == 2:
             return self.spacing
         return (self.spacing[0] * self.axial_correction,) + self.spacing[1:]
 
     def with_axial_correction(self, factor: float) -> Volume:
-        """The same data and spacing, with Z distances in the measures multiplied by ``factor``,
-        e.g. the focus shift of a mounting medium whose refractive index differs from the
-        immersion's, or a correction for tissue shrinkage (``pyvane.io``). ``meta["axial_correction"]``
-        holds the product of the factors applied.
+        """A copy of the stack whose measures multiply distances along z by ``factor``.
 
-        The spacing itself is left as recorded (the stage step for Z), so the graph does not
-        depend on the correction: the processing works on the stack as the microscope sampled
-        it, and only the lengths, radii and densities are corrected (vasynth E049)."""
+        The z spacing stored in a microscope file is the step of the microscope's stage, which can
+        differ from the distance in the sample. When the refractive index of the mounting medium
+        differs from that of the objective's immersion medium, the focus moves farther or less far
+        than the stage: about 1.4 times farther for an air objective imaging into a medium of index
+        1.4. The tissue may also have shrunk. These factors are often unknown, so they are applied
+        to the measures only: the data and the spacing are unchanged, and the segmentation, skeleton
+        and graph are the same with or without the correction, while lengths, radii, volumes and
+        densities change. Applying several corrections multiplies them; their product is stored in
+        ``meta["axial_correction"]``.
+        """
         if self.ndim != 3:
             raise ValueError("an axial correction applies to 3D stacks")
         if factor <= 0:
@@ -73,7 +87,9 @@ class Volume:
 
 
 def as_volume(data, spacing=None) -> Volume:
-    """``data`` if it is a Volume (``spacing`` must then be None or equal), else a Volume of it."""
+    """``data`` itself if it is already a Volume, and otherwise a new Volume of the array
+    ``data`` with ``spacing``. Functions that accept either a Volume or an array with its spacing
+    use it. Giving a ``spacing`` different from that of a Volume raises an error."""
     if isinstance(data, Volume):
         if spacing is not None and tuple(float(s) for s in spacing) != data.spacing:
             raise ValueError(f"spacing {spacing} given for a Volume with spacing {data.spacing}")
@@ -82,16 +98,21 @@ def as_volume(data, spacing=None) -> Volume:
 
 
 def resample(vol: Volume, z_spacing: float | None = None) -> Volume:
-    """The stack interpolated linearly along Z to slices ``z_spacing`` apart (default: the X
-    spacing, so the voxels become cubes in the units of the recorded spacing, the stage step for
-    Z, whatever the ``axial_correction``). The first slice is kept; the
-    last new slice is the last one within the stack. Done before the segmentation, so the label
-    is made on the finer grid with no information thrown away (docs/interface_design.md, 9c).
-    The result is float32; ``meta["resampled_from"]`` keeps the original spacing.
+    """The stack interpolated linearly along z to slices ``z_spacing`` apart.
+
+    Microscope stacks are usually sampled more coarsely along z, the optical axis, than within a
+    slice. By default the new slices are as far apart as the pixels along x, so that the voxels
+    become cubes in the units of the stored spacing, whatever the axial correction. The first slice
+    is kept, and new slices are added at regular steps up to the last position within the stack.
+    Resampling before the segmentation makes the label on the finer grid; pyvane's 3D settings
+    were evaluated on stacks resampled this way.
 
     Args:
         vol: A 3D Volume.
-        z_spacing: The new slice spacing, in the units of ``vol.spacing``.
+        z_spacing: The distance between the new slices, in the units of ``vol.spacing``.
+
+    Returns:
+        A float32 Volume whose ``meta["resampled_from"]`` holds the original spacing.
     """
     if vol.ndim != 3:
         raise ValueError("resample works on 3D stacks; a 2D image needs none")

@@ -1,4 +1,4 @@
-"""Consistency checks of a graph made by pyvane, for testing and debugging the refinement."""
+"""Checks that a graph follows pyvane's conventions, used in tests and to debug the refinement."""
 
 import networkx as nx
 import numpy as np

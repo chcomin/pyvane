@@ -1,24 +1,5 @@
-"""Multiscale skeleton: thinning that keeps only the branches salient at the vessel's own scale
-(the "salient skeleton" of the pyvane branch salient-skeleton, cd6b698).
-
-Lee-type thinning keeps the free end of every protrusion of the label, whatever its size, so
-every bump of the surface becomes a spur that refinement must later guess about. Here the
-end points are kept only where the label is salient at a scale ``scale`` relative to the
-local width, following the scale axis transform (Giesen, Miklos, Pauly, Wormser 2009):
-
-- Every voxel x has a ball of radius D(x), its distance to the background. Scaled by
-  ``scale`` (s > 1), the ball of x is *covered* when another voxel's scaled ball contains it:
-  s D(y) - |x - y| > s D(x) for some y, the distance |x - y| measured inside the label. A
-  voxel on the axis of a vessel is not covered; the tip of a bump, or of a branch that
-  protrudes from its parent by less than about (s - 1) times the parent's radius, lies in the
-  parent's scaled ball and is covered. Larger s removes larger protrusions.
-- The label is thinned by removing simple points (the topology is preserved: loops stay
-  loops) in order of increasing D (distance-ordered homotopic thinning, Pudney 1998). An end
-  point is kept only if it is not covered, so a branch survives only if it reaches beyond the
-  scaled balls of its parent.
-
-Distances are in physical units (``spacing``). ``elongation`` divides the z spacing, as if the
-label were that many times less tall (axially blurred labels).
+"""The multiscale (salient) skeleton, which keeps only the branches that protrude beyond their
+parent vessel at the vessel's own scale.
 """
 
 from __future__ import annotations
@@ -47,18 +28,34 @@ COVER_EPS = 1e-3    # relative margin before a scaled ball counts as covered
 
 def skeletonize(mask: np.ndarray, spacing=(1.0, 1.0, 1.0), scale: float = 2.0,
                 elongation: float = 1.0) -> np.ndarray:
-    """One-voxel-wide skeleton of a 3D binary label with the branches salient at ``scale``.
+    """The skeleton of a 2D or 3D binary label that keeps only the branches salient at ``scale``.
+
+    Lee-type thinning keeps the free end of every protrusion of the label, whatever its size, so
+    every bump of the surface becomes a spur that the refinement must later judge. Here an end
+    point is kept only where the label is salient at a scale relative to its local width, following
+    the scale axis transform of Giesen, Miklos, Pauly and Wormser (2009). Every voxel x has a ball
+    of radius D(x), its distance to the background. Scaled by s = ``scale``, the ball of x is
+    *covered* when the scaled ball of another voxel y contains it, that is, when
+    s D(y) - |x - y| > s D(x), the distance |x - y| being measured inside the label
+    (``uncovered_voxels``). A voxel on a vessel's axis is not covered; the tip of a bump, or of a
+    branch that protrudes from its parent by less than about (s - 1) times the parent's radius, lies
+    in the parent's scaled ball and is covered. The label is then thinned by removing simple points
+    in order of increasing D (distance-ordered homotopic thinning, Pudney 1998), which keeps loops
+    as loops, and an end point is removed only if it is covered. A branch therefore survives only if
+    it reaches beyond the scaled ball of its parent; a larger ``scale`` removes larger protrusions.
 
     Args:
-        mask: 2D or 3D binary label.
-        spacing: Voxel size (z, y, x), or (y, x) for a 2D label.
-        scale: The scale factor s of the scaled balls (> 1). A branch survives when it
-            protrudes from its parent's surface by more than about (s - 1) times the
-            parent's radius minus s times its own radius.
-        elongation: The z spacing is divided by it.
+        mask: The 2D or 3D binary label.
+        spacing: The voxel size along (z, y, x), or along (y, x) for a 2D label; distances are
+            measured with it.
+        scale: The factor s, larger than 1, by which the balls are scaled. A branch survives when it
+            protrudes from its parent's surface by more than about (s - 1) times the parent's radius
+            minus s times its own radius.
+        elongation: The z spacing is divided by this factor, as if the label were that many times
+            less tall, for labels stretched by the blur along z.
 
     Returns:
-        Boolean skeleton with the shape of ``mask``.
+        The boolean skeleton, with the shape of ``mask``.
     """
     mask = np.asarray(mask) != 0
     is_2d = mask.ndim == 2
@@ -79,8 +76,9 @@ def skeletonize(mask: np.ndarray, spacing=(1.0, 1.0, 1.0), scale: float = 2.0,
 
 def uncovered_voxels(work: np.ndarray, distance: np.ndarray, spacing, scale: float
                      ) -> np.ndarray:
-    """Voxels of the label whose scaled ball no other voxel's scaled ball contains (the
-    discrete scale axis). ``work`` must have a background border."""
+    """The voxels of the label whose scaled ball is contained in no other voxel's scaled ball (the
+    discrete scale axis). ``work`` must have a border of background.
+    """
     reach = _scaled_reach(work.astype(np.uint8), (scale * distance).astype(np.float64),
                           _step_lengths(spacing))
     return (work != 0) & (reach <= scale * distance * (1 + COVER_EPS) + 1e-9)
@@ -92,8 +90,10 @@ def _step_lengths(spacing) -> np.ndarray:
 
 @njit(cache=True)
 def _scaled_reach(work, scaled, steps):
-    """max over y of (scaled(y) - |x - y|), the distance measured along 26-connected paths
-    inside the label (Dijkstra from the largest values down)."""
+    """For each voxel x, the largest value over the voxels y of the scaled radius of y minus the
+    distance from y to x, measured along 26-connected paths inside the label (a Dijkstra search
+    started from the largest values).
+    """
     nz, ny, nx = work.shape
     reach = scaled.copy()
     done = np.zeros(work.shape, np.bool_)
@@ -141,8 +141,10 @@ def _is_border(work, z, y, x, offsets):
 
 @njit(cache=True)
 def _thin(work, distance, uncovered, all_true, in_n18, is_n6, p26, a26, p6, a6, offsets):
-    """Removes simple points in order of increasing distance; an end point is removed only if
-    it is covered. A point that cannot be removed now is tried again when a neighbor goes."""
+    """Removes simple points in order of increasing distance to the background; an end point is
+    removed only if it is covered. A point that cannot be removed yet is tried again when one of its
+    neighbours is removed.
+    """
     queued = np.zeros(work.shape, np.bool_)
     heap = [(0.0, 0, 0, 0)]
     heap.pop()

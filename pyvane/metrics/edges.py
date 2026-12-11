@@ -1,27 +1,4 @@
-"""The geometry of every edge (``measure_edges``): smoothed paths for length and tortuosity,
-and in-plane radii.
-
-- Voxel paths are staircases: their arc length overestimates vessel length by 7-11 % and
-  tortuosity by 11-14 % on exact masks. Gaussian smoothing of the coordinates along the path
-  (1 point) removes this. In labels that the axial blur makes taller than wide, the path also
-  wanders up and down inside the label, which needs more smoothing (``auto_sigma``).
-- The skeleton of a vessel that ends inside the image stops about one radius before the end
-  of the label; leaf edges are continued straight to the label surface.
-- The in-plane distance to the background is the vessel radius whatever the vessel's
-  orientation (a tilted tube cuts every slice in an ellipse of minor semi-axis r) and is not
-  inflated by the axial blur, while the 3D distance is limited by the label's z extent.
-
-2D graphs are measured by lifting them to a one-slice 3D graph first (z = 0 prepended to node
-centers and edge paths, the label as a single slice, no elongation), and the results are put
-back on the 2D graph. On drawn bands and rings of known length and radius (tests/metrics,
-vasynth E044) the length is within 2% of the label's; the radius is within 2.5% on rings and
-inclined bands, but 11-32% large on bands along the pixel axes or diagonals, where the nearest
-background pixel lies 0.2-1 pixel beyond the drawn edge.
-
-The radius measured on a thresholded label is the label's half-width, which is larger than the
-vessel's: by 16% to 51% at the benchmark's 3D segmentation defaults (vasynth E036) and 14% to
-41% with the 2D defaults (E044), depending on the modality and on the threshold.
-"""
+"""The measurement of the length, radius and tortuosity of every edge of the graph."""
 
 import networkx as nx
 import numpy as np
@@ -32,26 +9,47 @@ from pyvane.volume import Volume
 
 
 def measure_edges(graph: nx.MultiGraph, label) -> None:
-    """Measures the geometry of every edge, in place (module docstring). Works on 2D and 3D
-    graphs. Edge attributes written (lengths and radii in um):
+    """Measures the length, radius and tortuosity of every edge of a refined graph, in place, in 2D
+    or 3D.
 
-    - ``points``: (n, ndim) polyline of the vessel, in pixels or voxels, from the center of
-      min(u, v) to the center of max(u, v): the path smoothed along its length, with leaf tips
-      extended to the label surface;
-    - ``measured_length``: arc length of ``points``;
-    - ``radii``: in-plane radius at each pixel or voxel of the edge ``path`` (NaN off the label);
-    - ``mean_radius``, ``min_radius``, ``max_radius``: of the in-plane radius along ``points``,
-      away from the junctions;
-    - ``tortuosity``: ``measured_length`` / end-to-end distance (NaN for self-loops).
+    The length is measured on a smoothed centerline rather than on the skeleton's voxels. A path of
+    voxels is a staircase, whose length overestimates the vessel's by 7 to 11 percent and its
+    tortuosity by 11 to 14 percent on exact masks; smoothing the coordinates along the path with a
+    Gaussian of one point removes this. In labels that the blur along z makes taller than wide, the
+    path also wanders up and down inside the label and is smoothed more (``auto_sigma``). The
+    skeleton of a vessel that ends inside the image stops about one radius before the end of the
+    label, so the ends of leaf edges are continued in a straight line to the label's surface.
 
-    On ideal 3D labels the length density is within 2% of the ground truth and the radius
-    within 2% (vasynth E036); on drawn 2D shapes the length is within 2.5% (E044).
+    The radius is the distance to the background within the voxel's slice. Whatever the vessel's
+    orientation, a tilted tube cuts every slice in an ellipse whose smaller half-axis is the tube's
+    radius, and this distance is not inflated by the blur along z, while the 3D distance would be
+    limited by the label's height. The radius measured on a thresholded label is the label's
+    half-width, which is larger than the vessel's: by 16 to 51 percent with the 3D segmentation
+    defaults (vasynth log E036) and 14 to 41 percent with the 2D ones (E044), depending on the
+    microscope and the threshold. On ideal 3D labels, the length density is within 2 percent of the
+    true one and the radius within 2 percent (E036); on drawn 2D shapes the length is within 2.5
+    percent (E044).
 
-    The spacing is the label's ``measure_spacing`` (Z multiplied by its axial correction) if it
-    is a Volume; for an array, the graph's ``spacing`` and ``axial_correction``.
+    A 2D graph is measured by lifting it to a 3D graph of one slice, and the results are copied
+    back.
+
+    The attributes written on each edge, with lengths and radii in micrometres:
+
+    - ``points``: the smoothed centerline, an (n, ndim) array in voxel coordinates from the center
+      of node min(u, v) to the center of node max(u, v), with leaf ends extended to the surface;
+    - ``measured_length``: the length of ``points``;
+    - ``radii``: the radius at each voxel of the edge's ``path`` (NaN outside the label);
+    - ``mean_radius``, ``min_radius``, ``max_radius``: statistics of the radius along ``points``,
+      leaving out the points inside the junctions at the edge's ends;
+    - ``tortuosity``: ``measured_length`` divided by the distance between the two ends (NaN for an
+      edge from a node to itself).
+
+    The voxel size is the label's ``measure_spacing`` when the label is a Volume (the z spacing
+    multiplied by the axial correction), and otherwise the one the graph records
+    (``measure_spacing``).
 
     Args:
-        graph: The refined graph (``pyvane.refinement``).
+        graph: The refined graph (``pyvane.refinement``), changed in place.
         label: The binary label the graph was made from, a Volume or an array.
     """
     if isinstance(label, Volume):
@@ -67,8 +65,9 @@ def measure_edges(graph: nx.MultiGraph, label) -> None:
 
 
 def measure_spacing(graph: nx.MultiGraph) -> tuple[float, ...]:
-    """The pixel or voxel size the measures use, in um: the graph's ``spacing`` (set by
-    ``pyvane.graph.build``) with Z multiplied by its ``axial_correction``."""
+    """The voxel size used by the measures, in micrometres: the ``spacing`` the graph records, with
+    its z component multiplied by the graph's ``axial_correction``.
+    """
     spacing = graph.graph.get("spacing")
     if spacing is None:
         raise ValueError("the graph records no spacing; build it with pyvane.graph.build")
@@ -83,8 +82,9 @@ MIN_RADIUS = 0.5
 
 
 def edge_centerline(graph: nx.MultiGraph, u, v, key) -> np.ndarray:
-    """Points of an edge from the center of node min(u, v), along the edge path, to the center
-    of node max(u, v), as float voxel coordinates (n, ndim)."""
+    """The points of an edge from the center of node min(u, v), along its path, to the center of the
+    other node.
+    """
     first_node, last_node = sorted((u, v))
     first_center = np.asarray(graph.nodes[first_node]["center"], float)
     last_center = np.asarray(graph.nodes[last_node]["center"], float)
@@ -93,11 +93,8 @@ def edge_centerline(graph: nx.MultiGraph, u, v, key) -> np.ndarray:
 
 
 def smooth_path(points: np.ndarray, sigma: float) -> np.ndarray:
-    """Gaussian smoothing of the coordinates along a path, with the ends fixed.
-
-    Args:
-        points: (n, 3) points.
-        sigma: Standard deviation in points; 0 returns the points unchanged.
+    """The coordinates of a path smoothed along its length by a Gaussian of ``sigma`` points, with
+    the two end points kept in place.
     """
     points = np.asarray(points, float)
     if sigma <= 0 or len(points) <= 2:
@@ -114,18 +111,22 @@ def smooth_path(points: np.ndarray, sigma: float) -> np.ndarray:
 
 
 def auto_sigma(elongation: float) -> float:
-    """Smoothing (points) for a label of this elongation: max(1, elongation / 2)."""
+    """The smoothing, in points, for a label of the given elongation: the larger of 1 and half the
+    elongation.
+    """
     return max(1.0, 0.5 * elongation)
 
 
 def path_length(points: np.ndarray, spacing=(1.0, 1.0, 1.0)) -> float:
-    """Arc length of a polyline, in units of ``spacing``."""
+    """The length of a polyline, in the units of ``spacing``."""
     steps = np.diff(points, axis=0) * np.asarray(spacing, float)
     return float(np.linalg.norm(steps, axis=1).sum())
 
 
 def point_radii(points: np.ndarray, bin_img: np.ndarray, edt_xy: np.ndarray) -> np.ndarray:
-    """In-plane radius at each point (nearest voxel); NaN for points outside the label."""
+    """The in-plane radius at each point, read at the nearest voxel; NaN for points outside the
+    label.
+    """
     voxels = np.round(points).astype(int)
     voxels = tuple(np.clip(voxels, 0, np.array(bin_img.shape) - 1).T)
     radii = np.minimum(edt_xy[voxels], MAX_RADIUS).astype(float)
@@ -223,7 +224,7 @@ def _extend_leaf_tips(graph: nx.MultiGraph, points: np.ndarray, first_node, last
 def measure_edge(graph: nx.MultiGraph, u, v, key, bin_img: np.ndarray, edt_xy: np.ndarray,
                  elongation: float = 1.0, sigma: float = 1.0, extend_tips: bool = True,
                  pix_size=(1.0, 1.0, 1.0)) -> dict:
-    """Geometry of one edge; see ``measure_edges`` for the arguments and the returned keys."""
+    """The geometry of one edge, as the attributes described in ``measure_edges``."""
     first_node, last_node = sorted((u, v))
     is_loop = first_node == last_node
     # in-plane radii are distances within a z slice
@@ -258,31 +259,20 @@ def measure_edge(graph: nx.MultiGraph, u, v, key, bin_img: np.ndarray, edt_xy: n
 def _measure_edges(graph: nx.MultiGraph, bin_img: np.ndarray, pix_size=None,
                   edt_xy: np.ndarray | None = None, elongation: float | None = None,
                   sigma: float | str = "auto", extend_tips: bool = True) -> None:
-    """Stores the smoothed geometry and in-plane radii of every edge (in place).
-
-    Edge attributes written (the same as the "voxel" measurement):
-    - ``points``: (n, ndim) float voxels from the center of min(u, v) to the center of
-      max(u, v), smoothed, with leaf tips extended to the label surface;
-    - ``radii``: in-plane radius at each voxel of ``path`` (NaN off the label);
-    - ``mean_radius``, ``min_radius``, ``max_radius``: of the in-plane radius along
-      ``points``, away from the junctions (points farther than the junction's in-plane
-      radius from its center, z divided by the elongation);
-    - ``measured_length``: arc length of ``points``;
-    - ``tortuosity``: ``measured_length`` / end-to-end distance (NaN for self-loops).
-    Radii and lengths are in units of ``pix_size`` (radii, measured within z slices, use the
-    in-plane pixel size). In 3D, also sets ``graph.graph["elongation"]``. A 2D graph is
-    measured through the one-slice lift of the module docstring.
+    """Writes the measured geometry of every edge, in place (the method of ``measure_edges``).
 
     Args:
-        graph: Graph with node ``center`` and edge ``path``.
-        bin_img: The 2D or 3D binary image the graph was made from.
-        pix_size: Pixel or voxel size, one value per axis (None: ones).
-        edt_xy: In-plane distance transform of ``bin_img`` (``label_geometry.inplane_edt``);
-            computed if None.
-        elongation: Label elongation (``label_geometry.label_elongation``); taken from
-            ``graph.graph["elongation"]`` or measured at the edge paths if None.
-        sigma: Smoothing in points, or "auto" (``auto_sigma``).
-        extend_tips: Continue leaf edges to the label surface (at most two mean radii).
+        graph: The graph, with node ``center`` and edge ``path`` attributes.
+        bin_img: The 2D or 3D binary label the graph was made from.
+        pix_size: The voxel size, one value per axis (None for 1 along every axis).
+        edt_xy: The distance to the background within each slice (``label_geometry.inplane_edt``);
+            computed when None.
+        elongation: The label's elongation (``label_geometry.label_elongation``); when None, read
+            from ``graph.graph["elongation"]`` or measured at the edge paths. In 3D it is stored in
+            ``graph.graph["elongation"]``.
+        sigma: The smoothing in points, or "auto" (``auto_sigma``).
+        extend_tips: Whether the ends of leaf edges are continued to the label's surface, by at most
+            two mean radii.
     """
     if pix_size is None:
         pix_size = (1.0,) * np.ndim(bin_img)
@@ -313,8 +303,9 @@ MEASURED_ATTRIBUTES = ("radii", "mean_radius", "min_radius", "max_radius", "meas
 
 
 def lift_to_one_slice(graph: nx.MultiGraph) -> nx.MultiGraph:
-    """A copy of a 2D graph on the one-slice 3D grid: z = 0 prepended to node centers and edge
-    paths."""
+    """A copy of a 2D graph as a 3D graph of one slice: z = 0 is prepended to node centers and edge
+    paths.
+    """
     lifted = nx.MultiGraph(**graph.graph)
     for node, data in graph.nodes(data=True):
         lifted.add_node(node, **{**data, "center": np.r_[0, np.asarray(data["center"])]})
@@ -326,7 +317,7 @@ def lift_to_one_slice(graph: nx.MultiGraph) -> nx.MultiGraph:
 
 def _measure_edges_2d(graph: nx.MultiGraph, bin_img: np.ndarray, pix_size, edt_xy, sigma,
                       extend_tips: bool) -> None:
-    """``measure_edges`` of a 2D graph through the one-slice lift (module docstring)."""
+    """Measures a 2D graph through a 3D graph of one slice, and copies the results back."""
     lifted = lift_to_one_slice(graph)
     _measure_edges(lifted, np.asarray(bin_img)[None], (1.0, *np.asarray(pix_size, float)),
                   edt_xy=None if edt_xy is None else np.asarray(edt_xy)[None], elongation=1.0,

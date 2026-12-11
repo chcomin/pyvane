@@ -1,5 +1,4 @@
-"""``RemoveContacts``: thin, short bridges between two vessels (contacts) removed, with two fixed
-ratios."""
+"""The refinement step ``RemoveContacts``."""
 
 from __future__ import annotations
 
@@ -15,8 +14,15 @@ from pyvane.refinement.base import _pair, _recorded, removed_path
 
 @dataclass(frozen=True)
 class RemoveContacts:
-    """Removes thin, short bridges between two vessels (contacts), with two fixed ratios
-    (``_remove_contacts``). No knob."""
+    """Removes thin, short bridges between two vessels.
+
+    Where two vessels touch or nearly touch in the image, the label joins them through a narrow
+    neck, and the skeleton joins them by a short edge between two junctions. Such an edge is removed
+    when its smallest radius is below 0.7 times the radius of the smaller of its two junctions and
+    its length outside the two junctions is below one radius of that junction: a real vessel
+    connecting two others is longer, or not thinner than them. Lengths along z are counted as set by
+    ``Refiner.z_lengths``. The step has no setting.
+    """
 
     name: str = field(default="RemoveContacts", init=False, repr=False)
     ndims: tuple = field(default=(2, 3), init=False, repr=False)
@@ -84,7 +90,7 @@ def _remove_contacts(
     
     for u, v, key, data in list(graph.edges(keys=True, data=True)):
         if u == v:
-            continue  # Ignore self-loops
+            continue
         if graph.number_of_edges(u, v) > 1:
             continue  # Paths around a hole, or a loop: decided by _merge_tunnels
 

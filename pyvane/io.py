@@ -1,27 +1,4 @@
-"""Reading images as ``Volume`` objects.
-
-``read_image`` reads tif, tiff, lsm, oib and czi files by calling the reader of the file's
-format (``read_tiff``, ``read_lsm``, ``read_oib``, ``read_czi``). Every reader returns a
-``Volume``: the 2D image or 3D stack of one channel, with the pixel or voxel size (um) stored
-in the file, or unit spacing if the file has none.
-
-``read_czi`` also reads the optics recorded in a Zeiss CZI file into ``Volume.meta``:
-
-- ``numerical_aperture``: the objective's;
-- ``magnification``: the objective's nominal magnification;
-- ``emission_wavelength_um``: the channel's emission wavelength;
-- ``acquisition_mode``: the channel's, e.g. "StructuredIllumination" (Apotome) or
-  "LaserScanningConfocalMicroscopy";
-- ``channel``: the channel's name;
-- ``path``.
-
-The spacing is the one stored in the file. For Z that is the stage step, which is not the
-distance in the sample when the mounting medium's refractive index differs from the
-immersion's (e.g. an air objective into a medium of index about 1.4 moves the focus about 1.4 um
-per um of stage). ``axial_correction`` is a factor on the Z distances of the measures (1: none),
-e.g. 1.4 for that medium, or a correction for tissue shrinkage; the spacing itself stays the one
-stored in the file, so the graph does not depend on it (``Volume.with_axial_correction``).
-"""
+"""Reading microscope image files (tif, lsm, oib, czi) into ``Volume`` objects."""
 
 from __future__ import annotations
 
@@ -37,13 +14,17 @@ __all__ = ["read_czi", "read_image", "read_lsm", "read_oib", "read_tiff"]
 
 
 def read_image(path: str | Path, channel: int | str | None = None) -> Volume:
-    """Reads a 2D image or a 3D stack (tif, tiff, lsm, oib, czi) with the pixel or voxel size
-    from its metadata (module docstring).
+    """Reads a 2D image or a 3D stack, with the reader of the file's format: ``read_tiff`` for tif
+    and tiff files, ``read_lsm`` for lsm, ``read_oib`` for oib and ``read_czi`` for czi.
+
+    The result holds one channel of the file and the pixel or voxel size in micrometres that the
+    file stores, or 1 along every axis when it stores none. The file's path is kept in
+    ``meta["path"]``.
 
     Args:
         path: The file.
-        channel: For a file with several channels, the channel's index (or, for czi, a part of
-            its name, e.g. "488").
+        channel: The channel to read from a file with several channels: its index, or for a czi
+            file also a part of its name, such as "488".
     """
     path = Path(path)
     suffix = path.suffix.lower().lstrip(".")
@@ -54,8 +35,10 @@ def read_image(path: str | Path, channel: int | str | None = None) -> Volume:
 
 
 def read_tiff(path: str | Path, channel: int | None = None) -> Volume:
-    """Reads a TIFF file. The pixel size is read from the ImageJ tags or the resolution tags;
-    tif metadata are not standard and may be misread (unit spacing if none is found).
+    """Reads a TIFF file. The pixel size is taken from the tags ImageJ writes, and otherwise from
+    the standard resolution tags. Programs store the pixel size in TIFF files in different ways,
+    so check the spacing of the result: it may be misread, and it is 1 along every axis when no
+    size is found.
 
     Args:
         path: The file.
@@ -70,7 +53,7 @@ def read_tiff(path: str | Path, channel: int | None = None) -> Volume:
 
 
 def read_lsm(path: str | Path, channel: int | None = None) -> Volume:
-    """Reads a Zeiss LSM file with its voxel size.
+    """Reads a Zeiss LSM file with the voxel size stored in its scan information.
 
     Args:
         path: The file.
@@ -87,8 +70,8 @@ def read_lsm(path: str | Path, channel: int | None = None) -> Volume:
 
 
 def read_oib(path: str | Path, channel: int | None = None) -> Volume:
-    """Reads an Olympus OIB file with its pixel size. The Z spacing is not read: it is set to 1
-    with a warning.
+    """Reads an Olympus OIB file with its pixel size. The z spacing is not read from these files;
+    it is set to 1 and a warning is issued, so set it by hand.
 
     Args:
         path: The file.
@@ -105,13 +88,21 @@ def read_oib(path: str | Path, channel: int | None = None) -> Volume:
 
 
 def read_czi(path: str | Path, channel: int | str | None = None, axial_correction: float = 1.0) -> Volume:
-    """Reads a Zeiss CZI file with its spacing and optics (module docstring).
+    """Reads a Zeiss CZI file with its voxel size and what it records about the acquisition.
+
+    Besides the path, ``Volume.meta`` receives the objective's numerical aperture
+    (``numerical_aperture``) and nominal magnification (``magnification``), the channel's name
+    (``channel``), its emission wavelength in micrometres (``emission_wavelength_um``) and its
+    acquisition mode (``acquisition_mode``, for example "StructuredIllumination" for an Apotome or
+    "LaserScanningConfocalMicroscopy"). Files with several positions or time points are not
+    supported.
 
     Args:
         path: The file.
-        channel: The channel's index or a part of its name (e.g. "488"); may be omitted when
-            the file has one channel.
-        axial_correction: A factor on the Z distances of the measures (module docstring).
+        channel: The channel's index or a part of its name, such as "488". It can be left out when
+            the file has a single channel.
+        axial_correction: The factor by which the measures multiply distances along z
+            (``Volume.with_axial_correction``); 1 means no correction.
     """
     import czifile
     path = Path(path)
@@ -144,11 +135,12 @@ def read_czi(path: str | Path, channel: int | str | None = None, axial_correctio
     return vol.with_axial_correction(axial_correction) if axial_correction != 1.0 and vol.ndim == 3 else vol
 
 
-# ----- shared by the tif, lsm and oib readers ---------------------------------------------------
+# ----- helpers of the tif, lsm and oib readers ---------------------------------------------------
 
 def _volume_of_channel(data: np.ndarray, spacing: tuple, channel: int | None, path: Path) -> Volume:
-    """The Volume of one channel: the data squeezed, the channel taken along the first axis, and
-    the last ``ndim`` values of ``spacing``."""
+    """The Volume of one channel of a file's array. Axes of length one are dropped; for a file
+    with several channels, the channel is taken along the first remaining axis. The spacing
+    keeps as many of its last values as the result has dimensions."""
     data = np.squeeze(data)
     if channel is not None:
         data = data[channel]
@@ -158,8 +150,11 @@ def _volume_of_channel(data: np.ndarray, spacing: tuple, channel: int | None, pa
 
 
 def _tiff_spacing(tiff) -> tuple[float, float, float]:
-    """(z, y, x) spacing from the ImageJ tags (Z ``spacing``, Olympus ``HeightConvertValue`` and
-    ``WidthConvertValue`` in ``info``) or else the resolution tags; ones if neither is readable."""
+    """The (z, y, x) spacing of a TIFF file. The z spacing comes from the ImageJ tag
+    ``spacing``, and the pixel size from the values ``HeightConvertValue`` and
+    ``WidthConvertValue`` that Olympus software writes in the ImageJ ``info`` tag. Without them,
+    the pixel size is the inverse of the resolution tags. When nothing can be read, the
+    spacing is 1 along every axis."""
     try:
         z = 1.0
         n_chars = 21
@@ -193,9 +188,11 @@ def _tiff_spacing(tiff) -> tuple[float, float, float]:
     return (z, y, x)
 
 
-# ----- czi metadata -------------------------------------------------------------------------------
+# ----- reading the metadata of czi files ---------------------------------------------------------
 
 def _czi_channel_index(names: list[str], channel, filename: str) -> int:
+    """The index of the channel chosen by ``channel`` (an index, or a part of one channel's
+    name) among the channel ``names`` of a CZI file."""
     if channel is None:
         if len(names) > 1:
             raise ValueError(f"{filename} has channels {names}; give `channel`")
@@ -209,6 +206,8 @@ def _czi_channel_index(names: list[str], channel, filename: str) -> int:
 
 
 def _czi_distance_um(root, axis: str) -> float:
+    """The voxel size along ``axis`` ("Z", "Y" or "X") stored in a CZI file, in micrometres
+    (the file stores metres)."""
     node = root.find(f".//Scaling/Items/Distance[@Id='{axis}']/Value")
     if node is None:
         raise ValueError(f"no {axis} spacing in the file's metadata")
@@ -226,7 +225,8 @@ def _xml_number(node, tag: str, scale: float = 1.0):
 
 
 def _czi_objective(root) -> dict:
-    """The numerical aperture and magnification of the objective the image refers to."""
+    """The numerical aperture and the nominal magnification of the objective used for the
+    image, from a CZI file's metadata (None for a value the file does not record)."""
     ref = root.find(".//Information/Image/ObjectiveSettings/ObjectiveRef")
     objectives = root.findall(".//Information/Instrument/Objectives/Objective")
     chosen = next((o for o in objectives if ref is not None and o.get("Id") == ref.get("Id")),

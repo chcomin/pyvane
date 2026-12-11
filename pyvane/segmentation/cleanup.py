@@ -1,5 +1,4 @@
-"""Clean-up of a binary label: small components removed, holes filled. Sizes are in um3 for 3D
-labels and um2 for 2D ones."""
+"""Clean-up of a binary label: removal of small components and filling of holes."""
 
 from __future__ import annotations
 
@@ -14,12 +13,16 @@ __all__ = ["fill_holes", "remove_small_components"]
 
 
 def remove_small_components(label: Volume | np.ndarray, min_size_um: float, spacing=None) -> Volume:
-    """The label without its components smaller than ``min_size_um`` (um3 in 3D, um2 in 2D):
-    face-connected components in 3D, 8-connected in 2D (vasynth E001, E037).
+    """The label without its connected components smaller than ``min_size_um``.
+
+    Components are found with face connectivity in 3D (two voxels belong to the same component
+    only if they share a face) and with 8-connectivity in 2D, as in the segmentations pyvane's
+    defaults were evaluated with.
 
     Args:
-        label: The binary label, a Volume (or an array with ``spacing``).
-        min_size_um: The smallest component kept; 0 keeps every component.
+        label: The binary label, given as a Volume or as an array with ``spacing``.
+        min_size_um: The volume (3D, in cubic micrometres) or area (2D, in square micrometres)
+            of the smallest component kept. With 0, every component is kept.
     """
     label = as_volume(label, spacing)
     data = np.asarray(label.data, bool)
@@ -36,13 +39,17 @@ def remove_small_components(label: Volume | np.ndarray, min_size_um: float, spac
 
 
 def fill_holes(label: Volume | np.ndarray, max_size_um: float, spacing=None) -> Volume:
-    """The label with its holes filled: the background regions smaller than ``max_size_um``
-    (um3 in 3D, um2 in 2D) become label. ``math.inf`` fills every enclosed background region
-    (all background but its largest region); 0 fills none.
+    """The label with its holes filled, where a hole is a connected region of background
+    smaller than ``max_size_um``.
+
+    With ``max_size_um`` set to ``math.inf``, every region of background except the largest one
+    is filled. The largest region is taken to be the background around the vessels, and every
+    other region is enclosed by the label. With 0, nothing is filled.
 
     Args:
-        label: The binary label, a Volume (or an array with ``spacing``).
-        max_size_um: The largest hole filled.
+        label: The binary label, given as a Volume or as an array with ``spacing``.
+        max_size_um: The volume (3D, in cubic micrometres) or area (2D, in square micrometres)
+            of the largest hole filled.
     """
     label = as_volume(label, spacing)
     data = np.asarray(label.data, bool)
@@ -60,5 +67,6 @@ def fill_holes(label: Volume | np.ndarray, max_size_um: float, spacing=None) -> 
 
 
 def _voxel_size(vol: Volume) -> float:
-    """The volume (3D) or area (2D) of one voxel or pixel, in the units of the spacing."""
+    """The volume of one voxel (3D) or the area of one pixel (2D), in the units of the
+    spacing."""
     return float(np.prod(vol.spacing))

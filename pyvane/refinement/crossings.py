@@ -1,29 +1,4 @@
-"""Crossing detection in 2D images (docs/interface_design.md, section 5.4; evaluated in vasynth,
-log E042).
-
-In a 2D image of a thick section, or a projection of a stack, two vessels at different depths
-that cross look like a junction: one node of degree 4, or close nodes of degree 3. The detector
-finds such places in the graph and splits them: the two vessels become two edges that pass
-through each other with no shared node, marked ``crossing=True``. In a 3D stack vessels at
-different depths do not touch, so the detector is 2D only.
-
-Terms (r: the label's distance transform, the local vessel radius in pixels):
-- **candidate**: nodes of degree >= 3 joined by edges no longer than ``REACH`` times the sum of
-  their radii (grouped transitively); its center is the mean of their centers and its radius R
-  the largest of theirs (at least 1 pixel).
-- **arms**: the edges leaving the candidate. A self-loop at the candidate means it is not a
-  crossing.
-- **arm direction**: from the arm's first point farther than ``SKIP`` * R from the center to its
-  first point farther than (``SKIP`` + ``SPAN``) * R, so the blob where the vessels overlap is
-  skipped (short arms use their last point).
-- **bend** of a pair of arms: 180 degrees minus the angle between their directions (0: one
-  straight line).
-- **crossing**: a candidate with exactly 4 arms whose best pairing (the smallest larger bend)
-  has both bends <= ``bend``, the two arms of each pair of similar width: |r_a - r_b| <=
-  ``WIDTH`` * max(r_a, r_b), with r the median radius along the arm between the two distances
-  above. A candidate with 5 or more arms gives up its straightest pair when its bend is <=
-  ``bend`` / 2 (a vessel passing next to a junction); the other arms meet at a new node.
-"""
+"""The refinement step ``SplitCrossings``, for 2D images."""
 
 from __future__ import annotations
 
@@ -46,6 +21,16 @@ WIDTH = 0.4     # share of the larger radius
 
 @dataclass
 class Arm:
+    """An edge leaving a candidate crossing.
+
+    Attributes:
+        key: The (u, v, key) of the edge.
+        inner: The edge's node in the candidate.
+        outer: The edge's other node.
+        points: The edge's points from the candidate's side to the outer node, centers included.
+        direction: The unit vector of the arm's direction, pointing away from the candidate.
+        radius: The arm's median radius, near the candidate.
+    """
     key: tuple                  # (u, v, k) of the edge
     inner: object               # its node in the candidate
     outer: object               # its other node
@@ -55,6 +40,9 @@ class Arm:
 
 
 def candidates(graph: nx.MultiGraph, edt: np.ndarray) -> list[set]:
+    """The candidate crossings of the graph: the groups of nodes with three or more edges that are
+    joined by edges no longer than ``REACH`` times the sum of their radii.
+    """
     radius = {n: float(edt[tuple(np.round(graph.nodes[n]["center"]).astype(int))]) for n in graph.nodes}
     joined = nx.Graph()
     joined.add_nodes_from(n for n in graph.nodes if graph.degree(n) >= 3)
@@ -67,7 +55,9 @@ def candidates(graph: nx.MultiGraph, edt: np.ndarray) -> list[set]:
 
 
 def arms_of(graph: nx.MultiGraph, group: set, edt: np.ndarray):
-    """The candidate's center, radius and arms (None when it cannot be a crossing)."""
+    """The center, radius and arms of a candidate crossing; the arms are None when it cannot be a
+    crossing.
+    """
     centers = np.array([graph.nodes[n]["center"] for n in group], float)
     center = centers.mean(axis=0)
     big = max(max(float(edt[tuple(np.round(c).astype(int))]) for c in centers), 1.0)
@@ -98,14 +88,20 @@ def arms_of(graph: nx.MultiGraph, group: set, edt: np.ndarray):
 
 
 def bend(a: Arm, b: Arm) -> float:
+    """The bend of two arms: 180 degrees minus the angle between their directions, 0 for a straight
+    line."""
     return float(np.degrees(np.arccos(np.clip(-a.direction @ b.direction, -1.0, 1.0))))
 
 
 def _pair_ok(a: Arm, b: Arm, limit: float) -> bool:
+    """Whether two arms form one vessel: a bend of at most ``limit`` degrees and similar widths."""
     return bend(a, b) <= limit and abs(a.radius - b.radius) <= WIDTH * max(a.radius, b.radius, 1e-6)
 
 
 def find_pairs(arms: list[Arm], max_bend: float) -> list[tuple[Arm, Arm]]:
+    """The pairs of arms that continue each other across a candidate: both pairs of the best pairing
+    of four arms, or the straightest pair of five or more arms; empty when the arms do not pair.
+    """
     if len(arms) == 4:
         best = None
         for i in (1, 2, 3):
@@ -123,23 +119,28 @@ def find_pairs(arms: list[Arm], max_bend: float) -> list[tuple[Arm, Arm]]:
 
 
 def _segment(p: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """The pixels of the straight segment from ``p`` to ``q``, both included."""
     rr, cc = line(*np.round(p).astype(int), *np.round(q).astype(int))
     return np.column_stack([rr, cc]).astype(float)
 
 
 def _outside(arm: Arm, center: np.ndarray, radius: float) -> np.ndarray:
+    """The points of an arm from its first point farther than ``radius`` from ``center``."""
     far = np.flatnonzero(np.linalg.norm(arm.points - center, axis=1) > radius)
     return arm.points[far[0]:] if len(far) else arm.points[-1:]
 
 
 def _split_crossings(graph: nx.MultiGraph, edt: np.ndarray, max_bend: float) -> list[dict]:
-    """Splits the crossings of a 2D graph in place (module docstring) and returns them as
-    [{"nodes": the candidate's nodes, "center": (y, x), "bends": per pair}].
+    """Splits the crossings of a 2D graph, in place (the method of ``SplitCrossings``).
 
     Args:
         graph: The refined 2D graph.
         edt: The distance transform of the label, in pixels.
         max_bend: The largest bend of a pair of arms, in degrees.
+
+    Returns:
+        The crossings split, each as a dictionary with the candidate's nodes (``"nodes"``), its
+        (y, x) center (``"center"``) and the bend of each pair (``"bends"``).
     """
     found = []
     for group in candidates(graph, edt):
@@ -175,13 +176,32 @@ def _split_crossings(graph: nx.MultiGraph, edt: np.ndarray, max_bend: float) -> 
 
 @dataclass(frozen=True)
 class SplitCrossings:
-    """2D only. Splits the places where two vessels at different depths cross in the image: a
-    node with four arms (or a few close junctions) whose arms pair into two nearly straight
-    lines (each pair's bend at most ``bend`` degrees) of similar widths becomes two edges that
-    pass through each other with no node, marked ``crossing=True``
-    (``_split_crossings``, vasynth E042). For branch-point counts on clean
-    images: on noisy labels it splits wrongly more often. Higher ``bend``: more crossings split,
-    more real junctions split."""
+    """Splits the junctions that are in fact two vessels crossing in a 2D image.
+
+    In a 2D image of a thick section, or in a projection of a stack, two vessels at different depths
+    that cross look like a junction: one node with four edges, or close nodes with three. This step
+    finds such places and replaces the junction by two edges that pass through each other without a
+    shared node, marked ``crossing=True``. In a 3D stack vessels at different depths do not touch,
+    so the step works in 2D only.
+
+    The method works with the local vessel radius r, the label's distance transform. A *candidate*
+    is a group of nodes with three or more edges joined by edges no longer than ``REACH`` times the
+    sum of their radii; its center is the mean of their centers and its radius R the largest of
+    their radii (at least one pixel). Its *arms* are the edges that leave it; a candidate with an
+    edge from a node to itself is not a crossing. The direction of an arm is measured from its
+    first point farther than ``SKIP`` R from the center to its first point farther than (``SKIP`` +
+    ``SPAN``) R, so that the blob where the two vessels overlap is skipped. The *bend* of two arms
+    is 180 degrees minus the angle between their directions, 0 for a straight line. A candidate
+    with four arms is a crossing when its arms pair into two lines whose bends are both at most
+    ``bend`` degrees and whose two arms have similar widths (the median radii differ by at most
+    ``WIDTH`` times the larger one). A candidate with five or more arms gives up its straightest
+    pair when that pair's bend is at most half of ``bend``, as for a vessel passing next to a
+    junction; the other arms meet at a new node.
+
+    The step is not in the default refiner because on noisy labels it also splits real junctions
+    (vasynth log E042), and on real projections a crossing often cannot be told from a junction
+    (E052). A higher ``bend`` splits more crossings and more real junctions.
+    """
 
     bend: float = 45.0
     name: str = field(default="SplitCrossings", init=False, repr=False)

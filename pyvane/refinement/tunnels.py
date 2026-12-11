@@ -1,4 +1,4 @@
-"""``MergeTunnels``: the paths that run around a hole in the label merged into one."""
+"""The refinement step ``MergeTunnels``."""
 
 from __future__ import annotations
 
@@ -16,11 +16,19 @@ TUNNEL_WIDTH = 3.0
 
 @dataclass(frozen=True)
 class MergeTunnels:
-    """Merges edges between the same nodes (or the two halves of a self-loop) that stay within
-    ``width`` local label widths of each other: paths around a hole in the label
-    (``_merge_tunnels``). In 3D, distances along z are divided by the label's elongation
-    (``Context.elongation``, measured on the graph before the first pass). Higher ``width``:
-    fewer label holes, more tight real loops merged."""
+    """Merges the two paths that the skeleton makes around a hole in the label into one.
+
+    A hole through a vessel's label, often from uneven staining, makes its skeleton split into two
+    paths around the hole: two edges between the same nodes, or an edge from a node to itself. The
+    two paths are recognized not by their length but by staying close to each other along their
+    whole length: within ``width`` local label widths, the label width being twice the vessel radius
+    plus one voxel. The most central path is kept. A loop from a node to itself whose two halves are
+    close becomes a branch ending where the loop turned back. In 3D, distances along z are divided
+    by the label's elongation (``Context.elongation``), so that the vertical extent the blur gives
+    to the label does not count. Real loops, two vessels joining the same two junctions, stay apart
+    by more than a vessel width and are kept. A higher ``width`` closes more holes and merges more
+    tight real loops.
+    """
 
     width: float = TUNNEL_WIDTH
     name: str = field(default="MergeTunnels", init=False, repr=False)
@@ -44,7 +52,7 @@ class MergeTunnels:
 
 
 def _path_centrality(path: np.ndarray, edt_bg: np.ndarray) -> float:
-    """Mean distance to the background along a path (0 for an empty path)."""
+    """The mean distance to the background along a path; 0 for an empty path."""
     path = np.asarray(path, int)
     return float(np.mean(edt_bg[tuple(path.T)])) if len(path) else 0.0
 
@@ -150,9 +158,9 @@ def _open_self_loop(graph: nx.MultiGraph, node: int, key: int, far: int,
     """Replaces a self-loop of ``node`` by a leaf edge to a new node at the loop's far point
     (path index ``far``), along the more central of the loop's two halves (in place).
 
-    The new node gets the next free index, its ``center`` at the far point and ``pixels`` that
-    voxel alone (a one-voxel cluster). The returned removed path is the removed half without its
-    part inside the node's junction sphere.
+    The new node gets the next free index, its ``center`` at the far point and ``pixels`` that voxel
+    alone (a one-voxel cluster). The returned removed path is the removed half without its part
+    inside the node's junction sphere.
     """
     path = np.asarray(graph[node][node][key]["path"])
     first, second = path[:far], path[far + 1:][::-1]        # both from the node to the far point

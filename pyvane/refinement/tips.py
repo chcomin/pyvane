@@ -1,11 +1,4 @@
-"""``PlaceLeafTips`` (3D): the tips of leaf branches placed at the vessel ends.
-
-In tall labels the end cap of a vessel has a vertical medial sheet, so the skeleton tip of a
-vessel end stops short of it in XY, or climbs or dives along z (into a bump of the label
-surface). ``PlaceLeafTips`` cuts the end of each leaf that runs off the vessel axis along z and,
-where a tip of the projected graph matches it (``pyvane.refinement.projection``), extends it in
-XY to that tip. Only the tips move; the topology does not change.
-"""
+"""The refinement step ``PlaceLeafTips``."""
 
 from __future__ import annotations
 
@@ -22,10 +15,26 @@ from pyvane.refinement.spurs import SPUR_REACH
 
 @dataclass(frozen=True)
 class PlaceLeafTips:
-    """3D only. Cuts the end of each leaf that runs off the vessel axis along z (onto the end
-    cap of a tall label), and extends leaves matched by a tip of the label's projection in XY to
-    that tip (``_place_leaf_tips``). The projection is pruned with ``guide_reach``; None
-    uses the reach of the refiner's ``PruneSpurs`` step (pyvane's behaviour since 2.0)."""
+    """Moves the free ends of the vessels of a 3D graph to where the vessels end in the label.
+
+    In a label made taller than wide by the microscope's blur along z, the end of a vessel is a
+    tall half-ellipsoid whose medial axis is a vertical sheet. Thinning ends the skeleton somewhere
+    on that sheet: its tip stops short of the vessel's end within the plane, or climbs or dives
+    along z to the top or bottom of the label, all the more when a bump of the label's surface lies
+    near the end. The projection of the label along z has round ends, so the tips of its graph (the
+    projection guide, ``pyvane.refinement.projection``) show where the vessels end within the plane.
+
+    For every leaf branch, the step first cuts its last points that lie more than one radius of the
+    branch off the vessel's axis along z, taken as the middle of the label's extent along z in each
+    column, which brings the tip back onto the axis. Then, if a tip of the guide matches the leaf,
+    the tip is moved within the plane to that guide tip, along a straight segment that must lie in
+    the label. Only the tips move; the topology of the graph does not change. The step works in 3D
+    only.
+
+    Args:
+        guide_reach: The ``PruneSpurs`` reach used to prune the graph of the projection. None uses
+            the reach of the refiner's own ``PruneSpurs`` step, as pyvane has done since version 2.
+    """
 
     guide_reach: float | None = None
     name: str = field(default="PlaceLeafTips", init=False, repr=False)
@@ -42,14 +51,16 @@ class PlaceLeafTips:
 
 
 def _leaf_radius(points: np.ndarray, radius_map: np.ndarray) -> float:
-    """Mean in-plane radius along a leaf branch (its own vessel), at least 1."""
+    """The mean in-plane radius along a leaf branch, that is, of the branch's own vessel; at least
+    1."""
     radii = radius_map[tuple(points.astype(int).T)]
     radii = radii[radii > 0]
     return max(float(radii.mean()), 1.0) if len(radii) else 1.0
 
 
 def _column_center(mask_column: np.ndarray, z: int) -> float:
-    """Middle of the run of foreground voxels along z that contains ``z``."""
+    """The middle of the run of label voxels along z that contains ``z``, in the column
+    ``mask_column``."""
     bottom = z
     while bottom > 0 and mask_column[bottom - 1]:
         bottom -= 1
@@ -61,11 +72,11 @@ def _column_center(mask_column: np.ndarray, z: int) -> float:
 
 def _off_axis_tail(points: np.ndarray, radius_map: np.ndarray, radius: float,
                    z_scale: float = 1.0) -> int:
-    """Number of points at the end of a leaf branch (points from the parent center to the
-    tip) that lie more than ``radius`` off the vessel axis along z: the axis of a vessel in a
-    label taller than wide is at the middle of the label run along z of each column, and the
-    end of the skeleton climbs onto the end cap or a bump. A step along z counts ``z_scale``
-    pixels. The parent center and the first path point are never counted."""
+    """The number of points at the end of a leaf branch that lie more than ``radius`` off the
+    vessel's axis along z (the axis of a column is the middle of the label's run along z there). The
+    points go from the parent's center to the tip; the parent's center and the first path point are
+    never counted. A step along z counts ``z_scale`` pixels.
+    """
     n_off = 0
     for point in points[:1:-1]:
         z, y, x = (int(round(value)) for value in point)
@@ -77,8 +88,9 @@ def _off_axis_tail(points: np.ndarray, radius_map: np.ndarray, radius: float,
 
 
 def _leaf_points(graph: nx.MultiGraph, parent, tip, data: dict) -> np.ndarray:
-    """Points of a leaf branch from the parent center to the tip center, without repeated
-    consecutive points (after a junction merge, a path may start with its node's center)."""
+    """The points of a leaf branch from the parent's center to the tip's center, without consecutive
+    repeated points (after junctions are merged, a path can start with its node's center).
+    """
     points = points_from(graph, parent, tip, data)
     keep = np.r_[True, np.any(np.diff(points, axis=0) != 0, axis=1)]
     return points[keep]
@@ -87,33 +99,22 @@ def _leaf_points(graph: nx.MultiGraph, parent, tip, data: dict) -> np.ndarray:
 def _place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: ProjectionGuide,
                     match_distance: float = 3.0, direction_length: float = 3.0,
                     z_scale: float = 1.0) -> None:
-    """Places the tips of the leaf branches of a 3D graph where the vessel ends (in place).
+    """Moves the tips of the leaf branches of a 3D graph, in place (the method of
+    ``PlaceLeafTips``).
 
-    In labels taller than wide, the end cap of a vessel is a tall half-ellipsoid whose medial
-    axis is a vertical sheet. The thinning ends the skeleton somewhere on it: the tip stops
-    short of the vessel end in XY, or dives along z to the top or bottom of the label (more so
-    with a bump on the label surface near the end). The projected label has round end caps,
-    and the tips of its graph (the ``guide``) are where the vessels end in XY. For every leaf:
+    For every leaf: (1) the points of its end that lie more than one leaf radius off the vessel's
+    axis along z (``_off_axis_tail``) are cut; (2) if a guide tip lies within ``match_distance``
+    leaf radii of the new tip within the plane, ahead of it and with its branch pointing the same
+    way, the tip is moved to that guide tip, at the depth of the new tip, provided the straight
+    segment between them lies in the label. Guide tips are matched nearest first, each to one leaf.
+    All distances are in units of the mean in-plane radius along the leaf.
 
-    1. Its end points that lie more than one leaf radius off the vessel axis along z (the
-       middle of the label run along z of their column, ``_off_axis_tail``) are cut: the tip
-       moves back onto the axis.
-    2. If a guide tip matches it (within ``match_distance`` leaf radii in XY of the new tip,
-       ahead of it and pointing the same way, nearest first, one leaf per guide tip), the
-       tip moves to the guide tip, at the depth of the new tip, along the straight segment,
-       if the segment lies in the mask.
-
-    Distances are in units of the mean in-plane radius along the leaf. Only tips move: the
-    topology is not changed.
-
-    Args:
-        graph: Graph to modify in place.
-        radius_map: ``label_geometry.vessel_radius_map`` of the binary image.
-        guide: ``projection_guide`` of the binary image.
-        match_distance: Largest XY distance between a tip and its guide tip, in leaf radii.
-        direction_length: Length of the branch end used for its direction, in leaf radii.
-        z_scale: How many pixels a step along z counts in the distance of a point to the
-            axis (``Context.z_step_pixels``: the slice spacing over the pixel size).
+    Args: graph: The graph, changed in place. radius_map: The vessel radius map of the label
+        (``label_geometry.vessel_radius_map``). guide: The projection guide of the label
+        (``projection_guide``). match_distance: The largest in-plane distance between a tip and its
+        guide tip, in leaf radii. direction_length: The length of the end of a branch used for its
+        direction, in leaf radii. z_scale: How many pixels a step along z counts in the distance of
+        a point to the axis: the slice spacing over the pixel size (``Context.z_step_pixels``).
     """
     leaves = []         # (tip, parent, key, points cut at the z tail, radius, n points cut)
     for tip in [node for node in graph.nodes if graph.degree(node) == 1]:
@@ -162,8 +163,9 @@ def _place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Projec
 
 
 def _set_leaf_path(graph: nx.MultiGraph, tip, parent, key, points: np.ndarray) -> None:
-    """Sets the tip center and the path of a leaf branch from its points (parent center to
-    tip center); paths are stored from the node of smaller index to the larger one."""
+    """Sets the center of the tip and the path of a leaf branch from its points, which go from the
+    parent's center to the tip's center; the path is stored from the node of smaller index.
+    """
     points = np.round(points).astype(np.int32)
     data = graph[tip][parent][key]
     path = points[1:-1]

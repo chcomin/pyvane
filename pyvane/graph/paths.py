@@ -1,8 +1,5 @@
-"""Voxel paths: lines, shortest paths, arc lengths and trims at junctions.
-
-pyvane's conventions for an edge (u, v): its ``path`` holds the voxels between the two node
-centers (both excluded), from the node of smaller index to the larger one; ``length`` is the arc
-length from one center, along the path, to the other center, in voxels.
+"""Computations on voxel paths shared by the graph and refinement modules: straight lines,
+shortest paths, arc lengths, and the parts of a path that lie inside junctions.
 """
 
 import heapq
@@ -97,8 +94,9 @@ def bresenham_3d(p1: np.ndarray, p2: np.ndarray) -> np.ndarray:
 
 
 def line_between(start: np.ndarray, end: np.ndarray) -> np.ndarray:
-    """Voxels of the Bresenham line from ``start`` to ``end`` (2D or 3D), both excluded. The
-    result may be empty."""
+    """The voxels of the Bresenham line from ``start`` to ``end``, in 2D or 3D, both ends excluded;
+    possibly none.
+    """
     start, end = np.asarray(start, np.int32), np.asarray(end, np.int32)
     if len(start) == 2:
         line = bresenham_3d(np.r_[0, start].astype(np.int32), np.r_[0, end].astype(np.int32))
@@ -109,17 +107,18 @@ def line_between(start: np.ndarray, end: np.ndarray) -> np.ndarray:
 def shortest_voxel_path(
         start, is_goal: Callable[[tuple], bool], is_allowed: Callable[[tuple], bool],
         ) -> np.ndarray | None:
-    """Shortest path of adjacent voxels (26-neighbors in 3D, 8 in 2D; each step weighs its
-    length) from ``start`` to the nearest voxel for which ``is_goal`` holds, through voxels
-    for which ``is_allowed`` holds.
+    """The shortest path of adjacent voxels from ``start`` to the nearest voxel for which
+    ``is_goal`` holds, through voxels for which ``is_allowed`` holds. Voxels are adjacent when they
+    touch by a face, an edge or a corner (26 neighbours in 3D, 8 in 2D), and each step weighs its
+    length.
 
     Args:
-        start: Start voxel; it need not be allowed.
-        is_goal: Tells whether a voxel (a tuple) ends the path.
-        is_allowed: Tells whether the path may go through a voxel (a tuple).
+        start: The first voxel; it need not be allowed.
+        is_goal: Tells whether a voxel, given as a tuple, ends the path.
+        is_allowed: Tells whether the path may go through a voxel, given as a tuple.
 
     Returns:
-        Array of shape (N, D) from the start to the goal, both included, or None if no goal
+        The voxels from the start to the goal, both included, as an (n, ndim) array; None if no goal
         can be reached.
     """
     start = tuple(int(c) for c in start)
@@ -147,9 +146,10 @@ def shortest_voxel_path(
 
 
 def loop_erased(points: np.ndarray) -> np.ndarray:
-    """The sequence of voxels without the parts that come back to a voxel: when a voxel
-    appears again, the voxels since its first appearance are dropped. Consecutive voxels stay
-    adjacent if they were."""
+    """The sequence of voxels without the parts that come back to a voxel already visited: when a
+    voxel appears a second time, the voxels since its first appearance are dropped. Consecutive
+    voxels that were adjacent stay adjacent.
+    """
     points = np.asarray(points)
     kept, position = [], {}
     for point in map(tuple, points):
@@ -183,7 +183,6 @@ def _compute_arc_length_numba(
     D = center_u.shape[0]
     n_points = path.shape[0]
     
-    # Base case: 0-pixel path (direct connection between nodes)
     if n_points == 0:
         dist_sq = 0.0
         for j in range(D):
@@ -193,14 +192,12 @@ def _compute_arc_length_numba(
         
     length = 0.0
     
-    # Distance from center_u to the start of the path
     dist_sq = 0.0
     for j in range(D):
         diff = center_u[j] - path[0, j]
         dist_sq += diff * diff
     length += np.sqrt(dist_sq)
     
-    # Distance strictly along the path array
     for i in range(1, n_points):
         dist_sq = 0.0
         for j in range(D):
@@ -208,7 +205,6 @@ def _compute_arc_length_numba(
             dist_sq += diff * diff
         length += np.sqrt(dist_sq)
         
-    # Distance from the end of the path to center_v
     dist_sq = 0.0
     for j in range(D):
         diff = path[n_points-1, j] - center_v[j]
@@ -246,9 +242,9 @@ def compute_arc_length(path: np.ndarray, u: int, v: int, graph: nx.MultiGraph) -
 
 
 def edge_length_in_pixels(graph: nx.MultiGraph, u: int, v: int, key, z_scale: float = 1.0) -> float:
-    """Arc length of an edge, from one node center along the path to the other (as ``length``),
-    in units of the pixel size, with a step along z counted as ``z_scale`` pixels. With
-    ``z_scale`` 1 it is the stored ``length``."""
+    """The length of an edge from one node center along its path to the other, in pixels, with a
+    step along z counted as ``z_scale`` pixels. With ``z_scale`` 1 it is the stored ``length``.
+    """
     data = graph[u][v][key]
     if z_scale == 1.0:
         return float(data["length"])
@@ -281,8 +277,8 @@ def get_euclidean_trim_indices(
         r_v: Radius of the target junction sphere.
 
     Returns:
-        A tuple (trim_u, trim_v) of non-negative integers such that
-        ``path[trim_u : N - trim_v]`` is the exposed outer path segment.
+        A tuple (trim_u, trim_v) of non-negative integers such that ``path[trim_u : N - trim_v]`` is
+        the exposed outer path segment.
     """
     n_points = path.shape[0]
     D = path.shape[1]
@@ -294,7 +290,6 @@ def get_euclidean_trim_indices(
     trim_u = 0
     dist_u = 0.0
     
-    # Distance from center_u to path[0]
     dist_sq = 0.0
     for j in range(D):
         diff = center_u[j] - path[0, j]
@@ -321,7 +316,6 @@ def get_euclidean_trim_indices(
     trim_v = 0
     dist_v = 0.0
     
-    # Distance from center_v to path[-1]
     dist_sq = 0.0
     for j in range(D):
         diff = center_v[j] - path[n_points-1, j]
@@ -385,7 +379,6 @@ def get_outer_path_radii(
     center_start = np.array(graph.nodes[node_start]["center"], dtype=np.int32)
     center_end = np.array(graph.nodes[node_end]["center"], dtype=np.int32)
     
-    # Use exact Euclidean trimming
     trim_start, trim_end = get_euclidean_trim_indices(
         path, center_start, center_end, r_start, r_end)
     
@@ -395,7 +388,6 @@ def get_outer_path_radii(
         val = edt_bg[tuple(path[mid_idx])]
         return val, val
         
-    # Sample only the exposed "core" path
     outer_path = path[trim_start : path_len - trim_end]
     edt_vals = edt_bg[tuple(outer_path.T)]
     
@@ -403,8 +395,9 @@ def get_outer_path_radii(
 
 
 def oriented_points(graph: nx.MultiGraph, u, v, k, start) -> np.ndarray:
-    """The voxels of edge (u, v, k) from node ``start`` to the other node, both centers included
-    (2D or 3D)."""
+    """The voxels of the edge (u, v, k) from the center of node ``start`` to the center of the other
+    node, both centers included, in 2D or 3D.
+    """
     data = graph.edges[u, v, k]
     other = v if start == u else u
     a = np.asarray(graph.nodes[start]["center"], float)
@@ -416,16 +409,8 @@ def oriented_points(graph: nx.MultiGraph, u, v, k, start) -> np.ndarray:
 
 
 def scalar(val: Any) -> Any:
-    """Converts a 0-dim numpy array to a Python scalar value.
-
-    If `val` is not a 0-dim array, it is returned unchanged.
-
-    Args:
-        val: Value to convert. Can be a 0-dim numpy array or any other type.
-
-    Returns:
-        A Python scalar if `val` is a 0-dim array, otherwise `val` unchanged.
-    """
+    """The Python scalar held by a 0-dimensional numpy array; any other value is returned
+    unchanged."""
 
     if hasattr(val, "item"):
         return val.item()

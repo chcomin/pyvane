@@ -1,37 +1,4 @@
-"""Corrected Lee thinning: directional 3D thinning (Lee, Kashyap & Chu 1994 scheme) that
-preserves the end points.
-
-scikit-image's ``skeletonize`` for 3D images (Lee's method) checks the end-point condition only
-when the candidate points of a sub-iteration are collected, not when they are deleted one after
-the other. Objects of even width therefore erode from their free ends: an isolated 2 x 2 or
-4 x 4 bar disappears completely, and leaf branches of even width are shortened back to their
-junction or removed. Which branches survive depends on the parity of their width in voxels.
-
-This implementation follows the same scheme (six directional sub-iterations; candidates are
-border points that are not end points and are simple; candidates are then deleted
-sequentially after re-checking) but re-checks the end-point condition, together with
-simplicity, right before each deletion.
-
-Labels of axially blurred stacks are taller than wide. Thinned at the same speed from every
-side, such a label first becomes a vertical sheet, whose thinning ends on a curve set by the
-bumps and end caps of the label surface. With ``elongation`` e, the -z and +z sub-iterations
-run about e times per iteration, so the label is thinned as if its z coordinates were divided
-by e (as if it were round). Only the order of the deletions changes: every deletion is still
-simple on the original grid, so labels separated by a thin gap along z stay separate.
-
-A point is simple (26-connectivity for the object, 6-connectivity for the background) when its
-26-neighborhood contains exactly one 26-connected component of object points, and its
-18-neighborhood contains exactly one 6-connected component of background points 6-adjacent to
-it (topological numbers T26 = T6 = 1, Bertrand & Malandain 1994).
-
-Known limitation (vasynth docs/logs E020): candidates of a sub-iteration are deleted one after
-the other in raster order, so the result depends on the order. Where a sub-iteration leaves a
-sheet one voxel thick and two or more voxels wide (a branch whose width in voxels is even),
-the next sub-iteration can erode that sheet along its length up to the junction: a leaf branch
-attached to a junction can be lost whole. On round vessels this happens for some diameters and
-positions on the grid; on real labels mostly to short branches at the cut faces of a section.
-The same erosion removes the one-voxel fins of the label surface, so Lee gives few spurs.
-"""
+"""Lee's directional thinning, corrected so that it preserves the end points of the skeleton."""
 
 import numpy as np
 from numba import njit, prange
@@ -90,25 +57,53 @@ def _delete_sequentially(img, pts, flags, all_true, in_n18, is_n6, p26, a26, p6,
 
 
 def _directions(elongation: float, credit: float) -> tuple[list, float]:
-    """Directions of one iteration: the (-z, +z) pair ``elongation`` times on average (the
-    fraction is carried over in ``credit``), then -y, +y, -x, +x."""
+    """The directions of the sub-iterations of one iteration: the pair (-z, +z) repeated
+    ``elongation`` times on average, the fractional part being carried over to the next iteration in
+    ``credit``, then -y, +y, -x and +x.
+    """
     credit += elongation
     n_z = int(credit)
     return [*_Z_DIRECTIONS] * n_z + [*_XY_DIRECTIONS], credit - n_z
 
 
 def skeletonize(image: np.ndarray, elongation: float = 1.0) -> np.ndarray:
-    """Thins a 2D or 3D binary image to a one-voxel-wide skeleton, preserving the topology
-    (26-connected object, 6-connected background) and the free ends of all branches.
+    """Thins a 2D or 3D binary image to a skeleton one voxel wide, preserving its topology (a
+    26-connected object and a 6-connected background) and the free ends of all its branches.
 
-    Args:
-        image: Binary image (any dtype; nonzero is object).
-        elongation: 3D only: how many times taller than wide the label is along z; the label
-            is thinned as if its z coordinates were divided by it (see the module docstring).
-            1 thins at the same speed from every side.
+    The thinning follows the scheme of Lee, Kashyap and Chu (1994). Each iteration has six
+    directional sub-iterations; in each, the candidates are the border points on that side that are
+    not end points and are simple (``_topology._is_simple``), and they are then deleted one after
+    the other, each after checking again that it is still simple. scikit-image's 3D ``skeletonize``
+    implements the same scheme but checks the end-point condition only when the candidates are
+    collected, not when they are deleted. Objects of even width therefore erode from their free ends
+    there: an isolated bar 2 or 4 voxels wide disappears, and leaf branches of even width are
+    shortened back to their junction or removed, so which branches survive depends on the parity of
+    their width. This implementation checks the end-point condition again, together with simplicity,
+    right before each deletion.
+
+    The labels of stacks blurred along z are taller than wide. Thinned at the same speed from every
+    side, such a label first becomes a vertical sheet, whose thinning ends on a curve set by the
+    bumps and end caps of the label's surface. With ``elongation`` e, the sub-iterations along -z
+    and +z run about e times per iteration, so the label is thinned as if its z coordinates were
+    divided by e, that is, as if it were round. Only the order of the deletions changes: every
+    deletion is still simple on the original grid, so labels separated by a thin gap along z stay
+    separate.
+
+    A known limitation remains (vasynth log E020): the candidates of a sub-iteration are deleted in
+    raster order, so the result depends on that order. Where a sub-iteration leaves a sheet one
+    voxel thick and two or more voxels wide, as for a branch whose width is even, the next
+    sub-iteration can erode that sheet along its length up to the junction, and a leaf branch can be
+    lost whole. On round vessels this happens for some diameters and positions on the grid; on real
+    labels mostly to short branches at the cut faces of a section. The same erosion removes the
+    one-voxel fins of the label's surface, which is why this method gives few spurs.
+
+    Args: image: The binary image, of any dtype; nonzero values belong to the object. elongation:
+        Only for 3D images: how many times taller than wide the label is along z. The label is
+        thinned as if its z coordinates were divided by this factor; 1 thins at the same speed from
+        every side.
 
     Returns:
-        Boolean skeleton with the same shape.
+        The boolean skeleton, with the shape of ``image``.
     """
     img = np.asarray(image) != 0
     is_2d = img.ndim == 2

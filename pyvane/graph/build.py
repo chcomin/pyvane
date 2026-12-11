@@ -1,7 +1,4 @@
-"""The graph of a skeleton (``build``): every skeleton branch as an edge, the pixel clusters at
-junctions collapsed into single nodes on the skeleton, and the degree-2 nodes this leaves merged.
-No heuristic runs here; the refinement is ``pyvane.refinement``. Works in 2D and 3D.
-"""
+"""Construction of the graph of a skeleton."""
 
 import networkx as nx
 import numpy as np
@@ -14,17 +11,27 @@ from pyvane.volume import as_volume
 
 
 def build(skeleton, spacing=None, keep_rings: bool = True) -> nx.MultiGraph:
-    """The graph of a skeleton before refinement: every skeleton branch as an edge, the pixel
-    clusters at junctions collapsed into single nodes on the skeleton and the degree-2 nodes
-    this leaves merged. Works in 2D and 3D; no knobs.
+    """The graph of a skeleton, before any refinement.
 
-    ``graph.graph`` records ``img_shape``, ``ndim``, ``spacing`` and ``axial_correction``,
-    which the refinement and the measures read.
+    Every branch of the skeleton becomes an edge. The voxels where branches meet often form a small
+    cluster rather than a single voxel; each cluster becomes one node, placed on the cluster's voxel
+    nearest the mean position of its voxels. Nodes left with exactly two edges are then merged
+    into a single edge. No heuristic runs here: the artifacts of the skeleton are removed
+    afterwards by ``pyvane.refinement``.
+
+    The graph is a networkx ``MultiGraph``, since two nodes can be joined by several edges and an
+    edge can join a node to itself. Each node has a ``center``, the voxel that represents it, and
+    ``pixels``, the skeleton voxels it replaces. Each edge has a ``path``, the skeleton voxels
+    between the two node centers, excluding the centers and ordered from the node with the smaller
+    index to the other, and a ``length``, the length in voxels of the line from one center along
+    the path to the other center. The dictionary ``graph.graph`` records the number of dimensions
+    (``ndim``), the voxel size (``spacing``), the axial correction of the measures
+    (``axial_correction``) and the shape of the image (``img_shape``).
 
     Args:
-        skeleton: The skeleton, a binary array or a ``Volume``.
-        spacing: The pixel or voxel size in um, for an array (default: ones).
-        keep_rings: Whether pure rings (isolated loops) are kept.
+        skeleton: The skeleton, a binary array or a Volume, in 2D or 3D.
+        spacing: The pixel or voxel size in micrometres, for an array (default: 1 along every axis).
+        keep_rings: Whether isolated loops, skeleton components with no junction, are kept.
     """
     vol = as_volume(skeleton, spacing)
     graph = _remove_clusters(_graph_from_skeleton(vol.data, keep_rings=keep_rings), remove_degree_two=True,
@@ -51,7 +58,6 @@ def classify_pixels(img_padded: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     mask_V = np.zeros_like(img_padded, dtype=np.bool_)
     mask_P = np.zeros_like(img_padded, dtype=np.bool_)
     
-    # 26-connected neighborhood offsets
     offsets = np.zeros((26, 3), dtype=np.int32)
     idx = 0
     for dz in range(-1, 2):
@@ -70,7 +76,6 @@ def classify_pixels(img_padded: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
                 if not img_padded[z, y, x]:
                     continue
                 
-                # Count neighbors and record their positions
                 neighbors_z = np.zeros(26, dtype=np.int32)
                 neighbors_y = np.zeros(26, dtype=np.int32)
                 neighbors_x = np.zeros(26, dtype=np.int32)
@@ -85,7 +90,6 @@ def classify_pixels(img_padded: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
                         neighbors_x[count] = nx
                         count += 1
                 
-                # Classification Logic
                 if count != 2:
                     mask_V[z, y, x] = True
                 else:
@@ -123,7 +127,6 @@ def trace_path(path_coords: np.ndarray) -> np.ndarray:
     degrees = np.zeros(n_points, dtype=np.int32)
     for i in range(n_points):
         for j in range(i + 1, n_points):
-            # Chebyshev distance
             dz = abs(path_coords[i, 0] - path_coords[j, 0])
             dy = abs(path_coords[i, 1] - path_coords[j, 1])
             dx = abs(path_coords[i, 2] - path_coords[j, 2])
@@ -138,7 +141,6 @@ def trace_path(path_coords: np.ndarray) -> np.ndarray:
             start_idx = i
             break
             
-    # Trace the path
     ordered = np.zeros_like(path_coords)
     visited = np.zeros(n_points, dtype=np.bool_)
     
@@ -171,30 +173,22 @@ def group_coordinates_by_label(labels: np.ndarray) -> dict[int, np.ndarray]:
     Returns:
         Dictionary mapping each label ID to an (N, 3) array of voxel coordinates.
     """
-    # Get 1D indices of all non-zero elements
     flat_indices = np.flatnonzero(labels)
     
-    # Get the label values for these indices
     valid_labels = labels.ravel()[flat_indices]
     
-    # Sort indices by their label
     sort_order = np.argsort(valid_labels)
     sorted_labels = valid_labels[sort_order]
     sorted_flat_indices = flat_indices[sort_order]
     
-    # Find the boundaries where the label ID changes
     _, split_indices = np.unique(sorted_labels, return_index=True)
     
-    # Split the sorted flat indices into a list of arrays
     grouped_flat_indices = np.split(sorted_flat_indices, split_indices[1:])
     unique_labels = sorted_labels[split_indices]
     
-    # Convert flat indices back to 3D coordinates and store in dict
     shape = labels.shape
     grouped_coords = {}
     for label_id, flat_idx_array in zip(unique_labels, grouped_flat_indices):
-        # unravel_index returns a tuple of arrays (Z_arr, Y_arr, X_arr)
-        # we stack them to get an (N, 3) array
         coords = np.column_stack(np.unravel_index(flat_idx_array, shape))
         grouped_coords[label_id] = coords
         
@@ -225,18 +219,15 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
         
     img_padded = np.pad(skel_img, 1, mode="constant", constant_values=0)
     
-    # Find Node (V) and Path (P) pixels
     mask_P_padded, mask_V_padded = classify_pixels(img_padded)
     
-    # Remove padding to match original image coordinates
     mask_P = mask_P_padded[1:-1, 1:-1, 1:-1]
     mask_V = mask_V_padded[1:-1, 1:-1, 1:-1]
     
     struct_26 = generate_binary_structure(3, 3)
 
-    # Pure Ring Fix
-    # If a path component does not touch ANY V-pixel, it's a pure ring.
-    # We force one pixel to become a V-pixel to break the loop.
+    # A path component that touches no node pixel is an isolated ring: one of its pixels becomes
+    # a node, so that the ring becomes an edge from that node to itself.
     labels_P, num_P = label(mask_P, structure=struct_26) # type: ignore
     if num_P > 0:
         dilated_V = binary_dilation(mask_V, structure=struct_26)
@@ -244,14 +235,12 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
         for _, coords in node_coords_dict.items():
             if not np.any(dilated_V[tuple(coords.T)]):
                 if keep_rings:
-                    # Pick the first pixel of the ring and turn it into a Node
                     first_pixel = coords[0]
                     mask_V[tuple(first_pixel)] = True
                     mask_P[tuple(first_pixel)] = False
                 else:
                     mask_P[tuple(coords.T)] = False
                 
-    # Node & Path Identification
     labels_V, _ = label(mask_V, structure=struct_26) # type: ignore
     labels_P, _ = label(mask_P, structure=struct_26) # type: ignore
     
@@ -260,7 +249,6 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
         "img_shape": img_shape,
     }
     
-    # Add Nodes
     node_coords_dict = group_coordinates_by_label(labels_V)
     for label_id, node_coords in node_coords_dict.items():
         if is_2d:
@@ -270,12 +258,11 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
 
     label_shape: tuple[int, int, int] = labels_V.shape # type: ignore
         
-    # Topology Linking (Edge Construction)
+    # Each path component becomes an edge between the nodes its two ends touch
     path_coords_dict = group_coordinates_by_label(labels_P)
     for _, path_coords in path_coords_dict.items():
         ordered_path = trace_path(path_coords)
         
-        # Find which nodes the endpoints touch
         end_A = ordered_path[0]
         end_B = ordered_path[-1]
         
@@ -285,8 +272,6 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
         for dz in [-1, 0, 1]:
             for dy in [-1, 0, 1]:
                 for dx in [-1, 0, 1]:
-                    # Bounds check (handled safely by numpy slice padding if we were careful, 
-                    # but manual check here against shape is safer)
                     nzA, nyA, nxA = end_A[0]+dz, end_A[1]+dy, end_A[2]+dx
                     if (
                         0 <= nzA < label_shape[0] and 
@@ -307,7 +292,6 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
                         if val_B > 0: 
                             neighbors_B.append(val_B)
 
-        # Some sanity checks
         if not neighbors_A:
             raise ValueError(f"Start of path coords {ordered_path} do touch any nodes")
         
@@ -331,7 +315,7 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
             # Multipixel path with two neighbors
             node_A, node_B = neighbors_A[0], neighbors_B[0]
         
-        # Enforce ordering: Smallest node index to largest node index
+        # paths are stored from the node of smaller index
         if node_A > node_B:
             node_A, node_B = node_B, node_A
             ordered_path = ordered_path[::-1] # Reverse path to match node order

@@ -1,20 +1,5 @@
-"""3D curve thinning of Palágyi and Kuba (1998): six directional sub-iterations (U, D, N, S, E,
-W), each deleting in parallel every object voxel whose 3x3x3 neighbourhood matches one of the
-direction's templates.
-
-Translation to Python/numba of pyvane's original C implementation (C. H. Comin, 2019), which
-pyvane called through ctypes until 2026; the results are identical (vasynth docs/logs E020).
-Reference: K. Palágyi and A. Kuba, A 3D 6-subiteration thinning algorithm for extracting medial
-lines, Pattern Recognition Letters 19(7): 613-627, 1998.
-
-Templates: per direction, 6 template families in 4 rotations, 27 values indexed
-9 * (dz + 1) + 3 * (dy + 1) + (dx + 1): 0 and 1 must match the voxel; 2 marks a group of which
-at least one voxel must be object; 3 is "don't care". Each sub-iteration reads the image as it
-was at its start and deletes all matching voxels at once, so the result does not depend on the
-order in which voxels are visited. Voxels outside the image count as background.
-
-Every template of a direction requires the voxel's 6-neighbour on that side to be background
-(``BORDER``), so only those voxels are matched against the templates.
+"""The parallel thinning of Palágyi and Kuba (1998), which removes voxels from the six directions in
+turn.
 """
 
 import numpy as np
@@ -227,7 +212,29 @@ def _deletable(img, pts, masks, border):
 
 
 def skeletonize(image: np.ndarray) -> np.ndarray:
-    """Curve skeleton of a 2D or 3D binary image (nonzero is object); boolean, same shape."""
+    """The curve skeleton of a 2D or 3D binary image by the thinning of Palágyi and Kuba.
+
+    Reference: K. Palágyi and A. Kuba, A 3D 6-subiteration thinning algorithm for extracting medial
+    lines, Pattern Recognition Letters 19(7): 613-627, 1998. This is a translation to Python and
+    numba of pyvane's former C implementation (C. H. Comin, 2019), with identical results (vasynth
+    log E020).
+
+    Each iteration has six directional sub-iterations (up, down, north, south, east, west). Each
+    sub-iteration deletes at once every object voxel whose 3x3x3 neighbourhood matches one of the
+    direction's templates, reading the image as it was at the start of the sub-iteration, so the
+    result does not depend on the order in which voxels are visited. Every template of a direction
+    requires the voxel's face neighbour on that side to be background (``BORDER``), so only those
+    voxels are compared with the templates. Each direction has six families of templates in four
+    rotations, stored as 27 values indexed 9 (dz + 1) + 3 (dy + 1) + (dx + 1): 0 and 1 must match
+    the voxel, 2 marks a group of voxels of which at least one must be object, and 3 matches
+    anything. Voxels outside the image count as background.
+
+    Args:
+        image: The binary image; nonzero values belong to the object.
+
+    Returns:
+        The boolean skeleton, with the shape of ``image``.
+    """
     img = np.asarray(image) != 0
     is_2d = img.ndim == 2
     if is_2d:

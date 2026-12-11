@@ -1,19 +1,4 @@
-"""Gap bridging: joining two leaf tips that face each other across a gap in the label, in 2D or
-3D (docs/interface_design.md, section 5.4; evaluated in vasynth, logs E034, E042, E045).
-
-A vessel broken by the segmentation ends in two leaf tips that point at each other. A **bridge**
-joins them by a straight edge when:
-- the gap between the tips is at most ``max_gap`` tip radii (the larger of the two);
-- each tip points at the other within ``ANGLE`` degrees, the tip's direction taken over
-  ``SPAN`` tip radii of its edge.
-
-The tip radius is the median distance to the background along the tip's edge. Positions,
-directions and radii are in um (the grid spacing), so the rule means the same on an anisotropic
-3D grid as on a 2D image. Border tips (``border=True``) are not bridged. Bridges are taken in
-order of their gap times (1 + the larger angle in radians), each tip once. A bridge whose voxels
-cross another edge passes under it with no node (``crossing=True``). Every bridge gets
-``bridge=True``.
-"""
+"""The refinement step ``BridgeGaps``."""
 
 from __future__ import annotations
 
@@ -33,7 +18,9 @@ SPAN = 2.0          # tip radii
 
 
 def straight_voxels(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """The voxels on the segment from a to b (rounded, evenly spaced), without a and b."""
+    """The voxels on the segment from ``a`` to ``b``, evenly spaced and rounded, without ``a`` and
+    ``b``.
+    """
     n = int(np.ceil(np.abs(b - a).max()))
     t = np.linspace(0, 1, n + 1)[1:-1, None]
     return np.round(a + t * (b - a)).astype(int)
@@ -44,8 +31,9 @@ def _angle(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def leaf_tips(graph: nx.MultiGraph, edt_um: np.ndarray, spacing: np.ndarray) -> list[tuple]:
-    """Per leaf tip: (node, position in voxels, position in um, unit direction in um pointing
-    out of the tip, radius in um)."""
+    """The leaf tips of the graph, each as (node, position in voxels, position in micrometres, unit
+    direction in micrometres pointing out of the tip, radius in micrometres).
+    """
     shape = np.array(edt_um.shape) - 1
     tips = []
     for n in graph.nodes:
@@ -68,16 +56,19 @@ def leaf_tips(graph: nx.MultiGraph, edt_um: np.ndarray, spacing: np.ndarray) -> 
 
 
 def _bridge_gaps(graph: nx.MultiGraph, edt_um: np.ndarray, spacing, max_gap: float) -> list[dict]:
-    """Adds the bridges (module docstring) to ``graph`` in place and returns them as
-    [{"nodes": (a, b), "voxels": the bridge's voxels, tips included, "gap": in tip radii,
-    "crossing": bool}].
+    """Adds the bridges to the graph, in place (the method of ``BridgeGaps``).
 
     Args:
         graph: The refined graph.
-        edt_um: The distance transform of the label in um (``distance_transform_edt(label,
-            sampling=spacing)``).
-        spacing: The voxel size in um.
+        edt_um: The distance of each label voxel to the background, in micrometres
+            (``distance_transform_edt(label, sampling=spacing)``).
+        spacing: The voxel size in micrometres.
         max_gap: The largest gap bridged, in tip radii.
+
+    Returns:
+        The bridges, each as a dictionary with the two tip nodes (``"nodes"``), the bridge's voxels
+        with the tips (``"voxels"``), the gap in tip radii (``"gap"``) and whether the bridge
+        crosses another edge (``"crossing"``).
     """
     spacing = np.asarray(spacing, float)
     tips = leaf_tips(graph, edt_um, spacing)
@@ -115,10 +106,25 @@ def _bridge_gaps(graph: nx.MultiGraph, edt_um: np.ndarray, spacing, max_gap: flo
 
 @dataclass(frozen=True)
 class BridgeGaps:
-    """Joins two leaf tips that face each other across a gap of at most ``max_gap`` tip radii,
-    each pointing at the other within 45 degrees (``_bridge_gaps``, vasynth E045).
-    The same rule in 2D and 3D, in um. The degree-2 nodes it leaves are merged. Higher
-    ``max_gap``: more breaks closed, more false joins."""
+    """Joins two vessel ends that face each other across a short gap, where the segmentation broke a
+    vessel.
+
+    A vessel broken by the segmentation, for example where its staining is faint, ends in two leaf
+    tips that point at each other. Two tips are joined by a straight edge, a bridge, when the gap
+    between them is at most ``max_gap`` radii of the larger tip and each tip points at the other
+    within 45 degrees, the direction of a tip being taken over the last two tip radii of its edge.
+    The radius of a tip is the median distance to the background along its edge. Positions,
+    directions and radii are measured in micrometres, so the rule means the same in 2D and on a 3D
+    grid whose voxels are not cubes. Tips marked as cut by a side of the image (``border=True``) are
+    not joined. Candidate bridges are taken in the order of their gap times one plus their larger
+    angle in radians, and each tip is joined at most once. A bridge whose voxels cross another edge
+    passes it without creating a node and is marked ``crossing=True``; every bridge is marked
+    ``bridge=True``. Nodes left with two edges are then merged.
+
+    On synthetic data, one rule at 6 tip radii worked for both 2D and 3D, and on real stacks and
+    projections nearly every bridge checked joined a vessel visible across the break (vasynth logs
+    E045 and E052). A higher ``max_gap`` closes more breaks and makes more false joins.
+    """
 
     max_gap: float = 6.0
     name: str = field(default="BridgeGaps", init=False, repr=False)

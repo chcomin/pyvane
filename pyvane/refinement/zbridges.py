@@ -1,22 +1,4 @@
-"""Vertical bridges between vessels stacked in Z (3D).
-
-In axially blurred stacks, two vessels at different depths whose blurred profiles overlap are
-joined in the label by the halo between them, and the skeleton joins them by a short edge that
-runs mostly along Z. The image contrast along such an edge dips between the two vessels; along a
-real vessel diving in Z it does not. ``_dipped_z_bridges`` finds them (vasynth R1, dip variant,
-logs E029, E030;
-moved into pyvane in E051):
-
-- a **candidate** is an edge between two junctions (degree >= 3) whose node centers are farther
-  apart along Z than in XY (in um);
-- its **relative dip** is the deepest valley of the contrast along the edge (node center, path,
-  node center) between two higher values, over the smaller of the two maxima framing it
-  (``dip_depth``);
-- a candidate is cut when its relative dip is at least ``dip``.
-
-The contrast is the one the segmentation thresholds (``segmentation.local_contrast``, sharpened
-with ``segmentation.sharpen_axially`` when the label was), on the label's grid. A ratio of contrasts does not depend on the modality's intensities.
-"""
+"""The refinement step ``CutDippedZBridges``, for 3D stacks."""
 
 from dataclasses import dataclass, field
 
@@ -29,10 +11,13 @@ from pyvane.refinement.base import _pair, _recorded, removed_path
 
 
 def dip_depth(profile: np.ndarray) -> tuple[float, float]:
-    """(dip, relative dip) of a profile: the deepest valley between two maxima, i.e. the
-    largest, over interior points, of min(highest value before it, highest value after it)
-    minus the value there (0 with a single maximum), and that dip over the smaller of the two
-    maxima framing it."""
+    """The deepest valley of a profile between two higher values, as (dip, relative dip).
+
+    The dip is the largest, over the interior points, of the smaller of the highest value before the
+    point and the highest value after it, minus the value at the point; it is 0 for a profile with a
+    single maximum. The relative dip is the dip divided by the smaller of the two maxima around the
+    valley.
+    """
     p = np.asarray(profile, float)
     if len(p) < 3:
         return 0.0, 0.0
@@ -45,8 +30,9 @@ def dip_depth(profile: np.ndarray) -> tuple[float, float]:
 
 
 def steep_interior_edges(graph: nx.MultiGraph, spacing) -> list[tuple]:
-    """Edges between two junctions (degree >= 3) whose node centers are farther apart along Z
-    than in XY, in um: (u, v, key) per edge."""
+    """The edges between two junctions whose centers are farther apart along z than within the
+    plane, in micrometres, as (u, v, key).
+    """
     spacing = np.asarray(spacing, float)
     edges = []
     for u, v, key, data in graph.edges(keys=True, data=True):
@@ -60,8 +46,9 @@ def steep_interior_edges(graph: nx.MultiGraph, spacing) -> list[tuple]:
 
 def _dipped_z_bridges(graph: nx.MultiGraph, contrast: np.ndarray, spacing,
                      dip: float) -> list[tuple]:
-    """The candidates (module docstring) whose relative dip is at least ``dip``: (u, v, key,
-    relative dip) per edge."""
+    """The candidate edges whose relative dip is at least ``dip``, as (u, v, key, relative dip); the
+    method of ``CutDippedZBridges``.
+    """
     cut = []
     for u, v, key in steep_interior_edges(graph, spacing):
         points = oriented_points(graph, u, v, key, u)
@@ -74,12 +61,26 @@ def _dipped_z_bridges(graph: nx.MultiGraph, contrast: np.ndarray, spacing,
 
 @dataclass(frozen=True)
 class CutDippedZBridges:
-    """3D only, needs the image contrast. Cuts the edges between two junctions that run mostly
-    along Z and along which the contrast dips by at least ``dip`` of the smaller of the two
-    maxima framing the dip (``_dipped_z_bridges``, vasynth R1, E030): the halo
-    between two vessels stacked in Z. Runs once, on the first pass. An option for dense
-    stacks: ``ref.default(3).insert(ref.CutDippedZBridges(), before="RemoveContacts")``.
-    Lower ``dip``: more bridges cut, more pieces split."""
+    """Cuts the edges that join two vessels stacked along z through the blur between them.
+
+    In a 3D stack blurred along z, two vessels at different depths whose blurred images overlap are
+    joined in the label by the haze between them, and the skeleton joins them by a short edge that
+    runs mostly along z. The image contrast dips along such an edge, between the two vessels, while
+    it does not along a real vessel that dives in z. A *candidate* is an edge between two junctions
+    whose centers are farther apart along z than within the plane, in micrometres. Its *relative
+    dip* is the depth of the deepest valley of the contrast along the edge, from one center along
+    the path to the other, divided by the smaller of the two maxima around the valley
+    (``dip_depth``). A candidate is cut when its relative dip is at least ``dip``. Being a ratio of
+    contrasts, the dip does not depend on the brightness of the image. The step runs once, on the
+    first pass, and needs the contrast the label was thresholded on, on the label's grid
+    (``segmentation.local_contrast``, sharpened with ``segmentation.sharpen_axially`` when the label
+    was), given to ``Refiner.run``.
+
+    It is not in the default refiner. On synthetic dense stacks it removed many false junctions and
+    loops (vasynth logs E030 and E051), but on a real dense stack some cuts split real vessels whose
+    brightness varies along them, so its cuts should be checked on the data. A lower ``dip`` cuts
+    more bridges and splits more vessels.
+    """
 
     dip: float = 0.5
     name: str = field(default="CutDippedZBridges", init=False, repr=False)

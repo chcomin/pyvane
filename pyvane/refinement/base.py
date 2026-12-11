@@ -1,5 +1,6 @@
-"""What every refinement step shares: the ``Context`` of a run, the ``Decision`` record, the
-``Step`` protocol, the recording of a step's changes as decisions, and the removed paths."""
+"""The parts every refinement step uses: the ``Context`` of a run, the ``Decision`` record, the
+``Step`` protocol, and the recording of a step's changes as decisions.
+"""
 
 from __future__ import annotations
 
@@ -18,16 +19,27 @@ from pyvane.label_geometry import label_elongation, vessel_radius_map
 
 @dataclass(frozen=True)
 class Decision:
-    """One change made by a step.
+    """A change made to the graph by a refinement step.
+
+    When a step decides by comparing a measurement with its setting, the decision records the
+    measured value and the threshold it was compared with, in the same units: a leaf's reach out
+    of its parent vessel in parent radii for ``PruneSpurs``; a bridge's smallest radius over the
+    smaller junction radius for ``RemoveContacts``; a bridge's length over the sum of the two
+    junction radii for ``CollapseJunctions``; the largest distance between two paths in label
+    widths for ``MergeTunnels``; a gap in radii of the larger tip for ``BridgeGaps``; the bend of
+    two lines in degrees for ``SplitCrossings``; and the relative dip of the image contrast for
+    ``CutDippedZBridges``. Changes that follow from another decision rather than from a
+    measurement, such as merging the node that a removed branch leaves with two edges, have
+    their own action and NaN as value and threshold. So do the changes of ``MergeDegreeTwo``,
+    ``PlaceLeafTips`` and ``MarkBorder``, which measure nothing.
 
     Args:
-        step: The step's name, e.g. "PruneSpurs".
-        action: What was done, e.g. "remove_node", "remove_edge".
-        nodes: The node ids involved, before the change.
-        where: Coordinates, one row per point (a node center, or a removed path).
-        value: What the step measured (module docstring); NaN when no measure is behind the
-            decision.
-        threshold: What it compared the value with, in the same units (NaN likewise).
+        step: The name of the step, for example "PruneSpurs".
+        action: What was done, for example "remove_leaf" or "merge_junctions".
+        nodes: The ids of the nodes involved, as they were before the change.
+        where: Coordinates of the change, one row per point: a node center, or a removed path.
+        value: The measured value, or NaN.
+        threshold: The threshold the value was compared with, or NaN.
     """
 
     step: str
@@ -39,10 +51,16 @@ class Decision:
 
 
 class Context:
-    """What the steps of one run share: the label, its spacing and dimension, the optional
-    image contrast, how a step along z counts in lengths (``z_lengths``, see ``Refiner``), and
-    maps computed on first use (the distance transform of the label and the in-plane vessel
-    radius map). Steps keep their own extras in ``extras``."""
+    """What the steps of one refinement run share.
+
+    It holds the binary label, its spacing and number of dimensions, the image contrast when one is
+    given, whether isolated loops are kept (``keep_rings``) and how lengths along z are counted
+    (``z_lengths``, see ``Refiner``). Two maps of the label that several steps need are computed the
+    first time they are used and then kept: the distance of each label voxel to the background
+    (``edt_bg``) and the vessel radius map (``radius_map``). A step keeps what it alone needs, such
+    as the projection guide of ``PruneSpurs``, in the dictionary ``extras``, and adds the paths of
+    the edges it removes to ``removed_paths``.
+    """
 
     def __init__(self, label: np.ndarray, spacing: tuple, contrast: np.ndarray | None = None,
                  keep_rings: bool = True, z_lengths: str = "elongation"):
@@ -60,15 +78,15 @@ class Context:
 
     @property
     def edt_bg(self) -> np.ndarray:
-        """``distance_transform_edt`` of the label (the distance of each label voxel to the
-        background), in voxels."""
+        """The distance of each voxel of the label to the nearest background voxel, in voxels."""
         if self._edt_bg is None:
             self._edt_bg = distance_transform_edt(self.label)
         return self._edt_bg
 
     def measure_elongation(self, graph: nx.MultiGraph) -> None:
-        """Sets ``elongation``: in 3D, how many times taller than wide the label is at the
-        graph's skeleton points, in voxels (``label_geometry.label_elongation``); 1 in 2D."""
+        """Sets ``elongation``, the number of times the label is taller than wide at the voxels of
+        the graph's skeleton, in voxels (``label_geometry.label_elongation``). In 2D it is 1.
+        """
         if self.ndim != 3:
             self.elongation = 1.0
             return
@@ -78,13 +96,15 @@ class Context:
 
     @property
     def z_scale(self) -> float:
-        """How many pixels a step along z counts in the lengths that decide whether a piece of
-        the skeleton stays inside a vessel's body (``RemoveContacts``, ``CollapseJunctions``).
-        With ``z_lengths`` "elongation", a length along z is measured relative to the label's
-        height as a length in the plane is relative to its width: the z step in pixels divided
-        by the label's height over width in the same units (an axially blurred vessel is taller
-        than wide), at least 1 (a label no taller than wide keeps the z step). With "pixels",
-        the z step in pixels. 1 in 2D."""
+        """How many pixels a step along z counts in the lengths with which ``RemoveContacts`` and
+        ``CollapseJunctions`` decide whether a piece of the skeleton lies inside a vessel's body.
+
+        The microscope's blur makes the label of a vessel taller than wide. With ``z_lengths`` set
+        to "elongation", a length along z is therefore measured relative to the label's height, as a
+        length within the plane is measured relative to its width: the z step in pixels is divided
+        by the label's height over width, in the same units, but never made larger than it is. With
+        "pixels", a step along z counts its size in pixels. In 2D the value is 1.
+        """
         if self.z_lengths == "pixels":
             return self.z_step_pixels
         height_over_width = max(1.0, self.elongation * self.z_step_pixels)
@@ -92,13 +112,15 @@ class Context:
 
     @property
     def z_step_pixels(self) -> float:
-        """The slice spacing over the pixel size (1 in 2D): how many pixels a step along z
-        counts in positions, such as the distance of a point to a vessel's axis."""
+        """The slice spacing divided by the pixel size, that is, how many pixels a step along z
+        covers (1 in 2D). Steps use it for positions, such as the distance of a point to a vessel's
+        axis.
+        """
         return float(self.spacing[0] / self.spacing[-1]) if self.ndim == 3 else 1.0
 
     @property
     def radius_map(self) -> np.ndarray:
-        """``label_geometry.vessel_radius_map`` of the label."""
+        """The vessel radius map of the label (``label_geometry.vessel_radius_map``)."""
         if self._radius_map is None:
             self._radius_map = vessel_radius_map(self.label)
         return self._radius_map
@@ -106,9 +128,13 @@ class Context:
 
 @runtime_checkable
 class Step(Protocol):
-    """A refinement step. ``prepare`` runs once on the graph before the first pass and builds
-    what the step alone needs; ``__call__`` changes the graph in place and returns the
-    decisions ([] when nothing changed)."""
+    """The interface of a refinement step.
+
+    A step is an object with a ``name``, the dimensions it works in (``ndims``), a method
+    ``prepare``, which ``Refiner.run`` calls once before the first pass so that the step can build
+    what it needs from the graph and the context, and a call, which changes the graph in place and
+    returns the list of decisions made (empty when nothing changed).
+    """
 
     name: str
     ndims: tuple[int, ...]
@@ -128,8 +154,10 @@ def _snapshot(graph: nx.MultiGraph) -> tuple[set, set]:
 
 def _changes(step: str, graph: nx.MultiGraph, before: tuple[set, set], centers: dict, paths: dict,
              changed: bool, node_action: str, edge_action: str) -> list[Decision]:
-    """The decisions of one call: one per node and per edge that disappeared. A change that
-    removed nothing (e.g. a path moved) is one "modify" decision."""
+    """The decisions of one call of a step, found by comparing the graph before and after it: one
+    decision per node and per edge that disappeared. A call that changed the graph without
+    removing anything, for example by moving a path, gives a single "modify" decision.
+    """
     nodes_before, edges_before = before
     nodes_after, edges_after = _snapshot(graph)
     decisions = [Decision(step, node_action, (n,), np.atleast_2d(centers[n]))
@@ -144,12 +172,15 @@ def _changes(step: str, graph: nx.MultiGraph, before: tuple[set, set], centers: 
 def _recorded(step: str, graph: nx.MultiGraph, run: Callable[[], bool], node_action: str,
               edge_action: str, measured: dict | None = None,
               unmeasured: tuple[str, str] | None = None) -> list[Decision]:
-    """Runs ``run`` (which changes the graph and returns whether it did) and returns the
-    decisions from the graph's change. ``measured`` maps the nodes of a decision (one node,
-    or a sorted pair for an edge) to its (value, threshold); ``run`` may fill it. The node and
-    edge decisions it has no entry for get the actions ``unmeasured`` if given: changes the
-    step makes as a consequence of its decisions (e.g. merging the degree-2 node a removed
-    leaf leaves behind)."""
+    """Runs ``run``, a function that changes the graph and returns whether it did, and returns the
+    decisions found from the change (``_changes``).
+
+    ``run`` may fill ``measured``, which maps the nodes of a decision (one node, or the sorted pair
+    of an edge's nodes) to the value the step measured and the threshold it used. Removed nodes and
+    edges with no measurement are changes the step made as a consequence of its decisions, such as
+    merging the node that a removed branch leaves with two edges; they get the actions given in
+    ``unmeasured``, when given.
+    """
     before = _snapshot(graph)
     centers = {n: np.asarray(d["center"]) for n, d in graph.nodes(data=True)}
     paths = {_edge_key(u, v, k): d.get("path", ()) for u, v, k, d in graph.edges(keys=True, data=True)}
@@ -177,11 +208,14 @@ def removed_path(
         key: int, 
         edt_bg: np.ndarray
         ) -> np.ndarray:
-    """The part of an edge's path outside the junctions at its two ends (spheres of the
-    junction's distance to the background; a leaf tip is not trimmed): what a step records in
-    ``Context.removed_paths`` when it removes the edge. When the label is mapped to the graph
-    (``pyvane.graph.map_label_to_centerline``), the voxels around a removed path go to no edge
-    and the junctions keep their whole volume. Empty if the junctions cover the whole path.
+    """The part of an edge's path that lies outside the junctions at its two ends, recorded in
+    ``Context.removed_paths`` when a step removes the edge.
+
+    A junction is taken as the sphere around its center whose radius is the distance of the center
+    to the background; the end of a branch that is a leaf tip is not trimmed. When the label is
+    later mapped onto the graph (``pyvane.graph.map_label_to_centerline``), the voxels around a
+    removed path are left unassigned while the junctions keep their whole volume. The result is
+    empty when the junctions cover the whole path.
     """
     path = graph[u][v][key]["path"]
     path_len = len(path)

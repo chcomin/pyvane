@@ -1,10 +1,5 @@
-"""The projection guide of the 3D leaf rules: the tips of the graph of the label projected along
-z, and the matching of a leaf of the 3D graph to them (``PruneSpurs``, ``PlaceLeafTips``).
-
-Real vessel ends that point along z are short in XY, like the z-spurs of tall labels; the
-projection of the label along z tells them apart: a real vessel end or branch is a tip of the
-projected graph, a z-spur is not. The projected graph is pruned with the leaf rule's own
-``reach``, so that a branch is judged by its reach whatever its direction.
+"""The projection guide, which the 3D steps ``PruneSpurs`` and ``PlaceLeafTips`` use to tell real
+vessel ends from spurs grown along z, and the matching of leaf branches to it.
 """
 
 from __future__ import annotations
@@ -21,19 +16,28 @@ from pyvane.refinement.base import Context
 
 
 class ProjectionGuide(NamedTuple):
-    """Tips of the graph of the label projected along z.
+    """The tips of the graph of the label projected along z.
+
+    Projecting a 3D label along z (a pixel of the projection is label if any voxel of its column
+    is) removes the vertical extent that the microscope's blur gives to each vessel, so the spurs
+    that thinning grows towards the top and bottom of tall labels do not appear in the projection's
+    graph, while real vessel ends do, including those that point along z. A leaf of the 3D graph
+    whose tip matches a tip of this guide is therefore a real vessel end.
 
     Attributes:
-        tip_positions: (n, 2) YX positions of the tips.
-        tip_directions: (n, 2) unit YX directions of the branch ends, pointing to the tips.
+        tip_positions: The (y, x) positions of the tips, an (n, 2) array.
+        tip_directions: For each tip, the unit (y, x) direction of the end of its branch, pointing
+            to the tip.
     """
     tip_positions: np.ndarray
     tip_directions: np.ndarray
 
 
 def points_from(graph: nx.MultiGraph, start, end, data: dict) -> np.ndarray:
-    """Points of an edge from the center of ``start`` to the center of ``end`` (paths are
-    stored from the node of smaller index to the larger one)."""
+    """The points of an edge from the center of node ``start`` to the center of node ``end``, both
+    centers included. Paths are stored from the node of smaller index, so the path is reversed when
+    ``end`` is the smaller one.
+    """
     n_dims = len(graph.nodes[start]["center"])
     path = np.asarray(data["path"], float).reshape(-1, n_dims)
     if end < start:
@@ -43,8 +47,9 @@ def points_from(graph: nx.MultiGraph, start, end, data: dict) -> np.ndarray:
 
 def _branch_end(graph: nx.MultiGraph, tip, parent, data: dict,
                 direction_length: float) -> tuple[np.ndarray, np.ndarray]:
-    """YX position of a tip and the unit YX direction of the last ``direction_length`` path
-    points of its branch (voxels), pointing to the tip."""
+    """The (y, x) position of a branch's tip, and the unit (y, x) direction of the last
+    ``direction_length`` points of the branch, pointing to the tip.
+    """
     points = points_from(graph, parent, tip, data)
     tip_position = points[-1, -2:]
     back_index = max(len(points) - 1 - round(direction_length), 0)
@@ -55,19 +60,18 @@ def _branch_end(graph: nx.MultiGraph, tip, parent, data: dict,
 
 def projection_guide(bin_img: np.ndarray, reach: float = 1.0,
                      direction_length: float = 3.0) -> ProjectionGuide:
-    """Tips of the graph of the label projected along z (a pixel is foreground if any voxel
-    of its column is).
+    """The projection guide of a 3D label (``ProjectionGuide``).
 
-    The projection is thinned with scikit-image and refined with the steps of the 2D
-    refinement and the knob values pyvane had before the defaults per dimension: leaves
-    pruned with ``reach``, junctions collapsed at 1.5, tunnels merged at 3, then the border
-    marked.
+    The projection is thinned with scikit-image's method and its graph refined with the 2D steps
+    and the settings pyvane used before it had settings per dimension: spurs pruned with ``reach``,
+    junctions collapsed at 1.5, holes merged at a width of 3, and the image's sides marked. The
+    guide holds the tips of that graph.
 
     Args:
-        bin_img: 3D binary image (z, y, x).
-        reach: The ``PruneSpurs`` reach of the projected graph, in parent radii.
-        direction_length: Length of the branch end used for its direction, in units of the
-            radius of the projected label at the branch's parent node.
+        bin_img: The 3D binary label, indexed (z, y, x).
+        reach: The ``PruneSpurs`` reach used on the projected graph, in parent radii.
+        direction_length: The length of the end of a branch used for its direction, in radii of
+            the projected label at the branch's junction.
     """
     # Imported here: the refiner imports the steps, which import this module
     from pyvane.graph.build import build
@@ -108,9 +112,10 @@ PARENT_WINDOW = 3.0
 
 
 def parent_vessel(graph: nx.MultiGraph, parent, radius_map: np.ndarray) -> np.ndarray:
-    """Centerline points of the parent vessel of the leaves of a junction: the path points of
-    its edges that are not leaf branches or self-loops, within ``PARENT_WINDOW`` junction radii
-    outside the junction sphere. Empty if the junction has no such edge."""
+    """The centerline points of the parent vessel of the leaf branches of a junction: the points of
+    the junction's edges that are neither leaves nor loops, within ``PARENT_WINDOW`` junction radii
+    beyond the junction. Empty when the junction has no such edge.
+    """
     center = np.asarray(graph.nodes[parent]["center"], float)
     junction_radius = vessel_radius(radius_map, center)
     vessel_points = []
@@ -129,10 +134,11 @@ def parent_vessel(graph: nx.MultiGraph, parent, radius_map: np.ndarray) -> np.nd
 
 
 def mean_parent_radius(graph: nx.MultiGraph, parent, radius_map: np.ndarray) -> float:
-    """Distance unit of a leaf branch: the mean in-plane radius along its parent vessel
-    (``parent_vessel``), or the in-plane radius at the junction center if the junction has no
-    parent vessel (only leaves and self-loops). The radius at the junction node is not the
-    vessel radius: the node lies off the vessel axis, inside the junction region."""
+    """The unit of distance for the leaf branches of a junction: the mean in-plane radius along the
+    parent vessel (``parent_vessel``), or the radius at the junction's center when the junction has
+    no parent vessel. The radius at the junction node itself is not used because the node lies off
+    the vessel's axis, inside the wider region where the vessels meet.
+    """
     vessel_points = parent_vessel(graph, parent, radius_map)
     radii = radius_map[tuple(vessel_points.astype(int).T)]
     radii = radii[radii > 0]
@@ -142,7 +148,7 @@ def mean_parent_radius(graph: nx.MultiGraph, parent, radius_map: np.ndarray) -> 
 
 
 def junction_leaves(graph: nx.MultiGraph) -> list[tuple]:
-    """(tip, parent, edge data) of the leaf branches attached to a node of degree >= 3."""
+    """The leaf branches attached to a node of degree three or more, as (tip, parent, edge data)."""
     leaves = []
     for u, v, data in graph.edges(data=True):
         degree_u, degree_v = graph.degree(u), graph.degree(v)
@@ -154,10 +160,15 @@ def junction_leaves(graph: nx.MultiGraph) -> list[tuple]:
 def match_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: ProjectionGuide,
                 kept_tips: set, claimed_guide_tips: set, match_distance: float,
                 direction_length: float) -> None:
-    """Matches the leaf branches not kept yet to the guide tips not claimed yet, greedily,
-    nearest first. A pair needs the two branch ends to point the same way in XY (non-negative
-    cosine). Distances are in units of the leaf's parent radius. Updates ``kept_tips`` (3D tip
-    nodes) and ``claimed_guide_tips`` (guide indices)."""
+    """Matches the leaf branches not yet kept to the guide tips not yet claimed, greedily, nearest
+    pair first.
+
+    A leaf and a guide tip are paired when the tips lie within ``match_distance`` radii of the
+    leaf's parent vessel of each other in the plane, and the two branch ends point the same way (the
+    cosine of the angle between them is not negative). The paired leaves are added to ``kept_tips``
+    (as tip nodes) and the paired guide tips to ``claimed_guide_tips`` (as indices), both changed in
+    place.
+    """
     leaves = [leaf for leaf in junction_leaves(graph) if leaf[0] not in kept_tips]
     if not leaves or not len(guide.tip_positions):
         return
@@ -182,7 +193,9 @@ def match_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: ProjectionGu
 
 
 def guide_for(ctx: Context, reach: float):
-    """The projection guide of the label pruned with ``reach`` (3D), built once per reach."""
+    """The projection guide of the context's label with the given ``reach``, computed once per reach
+    and kept in ``ctx.extras``.
+    """
     key = ("guide", reach)
     if key not in ctx.extras:
         ctx.extras[key] = projection_guide(ctx.label, reach=reach)
