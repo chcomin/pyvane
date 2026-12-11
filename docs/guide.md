@@ -42,13 +42,18 @@ acquired (`axial_sigma_um`); without `axial_sigma_um` the label is not sharpened
 
 ### 3D
 
-| objective | `k` | `smoothing_um` (Z, Y, X) | `background_radius_px` | `min_component` (um3) |
+| objective | `k` | `smoothing_sigma_um` (Z, Y, X) | `background_sigma_um` | `min_component` (um3) |
 |---|---|---|---|---|
-| default | 2.5 | 1.0 | 40 | 412 |
-| Apotome 10x, dense | 2.34 | (0.5, 0.908, 0.908) | 40 | 412 |
-| Apotome 10x, sparse | 3.72 | (0.5, 0.908, 0.908) | 40 | 412 |
-| Apotome 20x | 4.5 | 1.0 | 40 | 103 |
-| confocal 10x | 2.36 | 1.0 | 200 | 547 |
+| default | 2.5 | 1.0 | 18.16 | 412 |
+| Apotome 10x, dense | 2.34 | (0.5, 0.908, 0.908) | 18.16 | 412 |
+| Apotome 10x, sparse | 3.72 | (0.5, 0.908, 0.908) | 18.16 | 412 |
+| Apotome 20x | 4.5 | 1.0 | 18.16 | 103 |
+| confocal 10x | 2.36 | 1.0 | 33.08 | 547 |
+
+The evaluated 20x pipeline averaged the background over half the width used here (a standard
+deviation of 9.08 um); the wider background of the default removed about 11 spurs and 2 missed
+pieces per field in 3D and 15 spurs and 13 missed pieces in 2D, with the junctions and loops
+unchanged (E053).
 
 ```python
 import pyvane as pv
@@ -60,9 +65,9 @@ label = pv.segmentation.local_threshold(pv.resample(vol), k=4.5, min_component=1
 result = pv.extract(label)
 pv.metrics.summary(result.graph)
 
-# confocal: estimate the blur with the larger background window too
-sigma = pv.segmentation.estimate_axial_sigma(vol, background_radius_px=200)
-label = pv.segmentation.local_threshold(pv.resample(vol), k=2.36, background_radius_px=200,
+# confocal: estimate the blur with the wider background too
+sigma = pv.segmentation.estimate_axial_sigma(vol, background_sigma_um=33.08)
+label = pv.segmentation.local_threshold(pv.resample(vol), k=2.36, background_sigma_um=33.08,
                                         min_component=547, axial_sigma_um=sigma)
 ```
 
@@ -105,10 +110,15 @@ class. Raising or lowering one moves the errors as below.
   many more background fragments kept. At 10x, 103 um3 instead of 412 finds about 3-14 fewer
   missed ends per field but adds 60-100 spurs and 30-45 false pieces; at 20x and on confocal
   206 um3 is a mild trade (E050).
-- **`background_radius_px`**, the window of the local background. A window too small for the
-  largest vessels lifts the background around them; confocal needs 200 pixels.
-- **`smoothing_um`**, the pre-smoothing. Less smoothing along Z (0.5 um) keeps vessels stacked
-  in Z apart at 10x.
+- **`background_sigma_um`**, the standard deviation of the Gaussian that averages the local
+  background, in um. Too small a background lifts the background around the larger vessels:
+  their edges fall below the threshold and break into fragments and spurs. Below the default
+  (18.16 um) every objective gains many spurs and pieces: at 6.6 um, about 25-60 more spurs per
+  3D field and up to 120 more in 2D. Larger values remove a few more spurs (on confocal, 33 um
+  removes about 10 more per 3D field than the default) but widen the label, so the radius bias
+  grows (E053).
+- **`smoothing_sigma_um`**, the standard deviation of the pre-smoothing, in um. Less smoothing
+  along Z (0.5 um) keeps vessels stacked in Z apart at 10x.
 - **`axial_sigma_um`** (3D), the objective's axial blur, for an unsharp mask along Z. Estimate
   it from the stack as acquired (`pv.segmentation.estimate_axial_sigma`). The sharpening removes
   most of the blur above and below vessels and is the largest single gain in 3D (E027). If the

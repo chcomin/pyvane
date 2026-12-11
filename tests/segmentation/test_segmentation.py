@@ -22,7 +22,7 @@ def test_local_threshold_finds_a_tube_in_2d_and_3d():
     rng = np.random.default_rng(0)
     for shape in ((64, 200), (24, 40, 160)):
         image = tube_image(shape, 3, rng)
-        label = seg.local_threshold(Volume(image), k=3.0, smoothing_um=1.0, min_component=20.0, max_hole=0.0)
+        label = seg.local_threshold(Volume(image), k=3.0, smoothing_sigma_um=1.0, min_component=20.0, max_hole=0.0)
         truth = image > 0.5
         assert (label.data & truth).sum() > 0.9 * truth.sum()
         assert (label.data & ~truth).sum() < truth.sum()      # the smoothing widens it by about a pixel
@@ -38,7 +38,7 @@ def test_small_components_and_holes():
     image[31:33, 100:102] -= 1.0                      # a 4-pixel hole inside the tube
 
     def label(**cleanup):
-        return seg.local_threshold(Volume(image), k=3.0, smoothing_um=0.1, **cleanup).data
+        return seg.local_threshold(Volume(image), k=3.0, smoothing_sigma_um=0.1, **cleanup).data
     keep_all = label(min_component=0.0, max_hole=0.0)
     assert keep_all[5, 5] and not keep_all[31, 100]
     cleaned = label(min_component=10.0, max_hole=10.0)

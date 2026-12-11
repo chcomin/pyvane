@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 from scipy import ndimage as ndi
 
-from pyvane.segmentation.contrast import local_contrast, noise_level
+from pyvane.segmentation.contrast import BACKGROUND_SIGMA_UM, local_contrast, noise_level
 from pyvane.volume import Volume, as_volume
 
 __all__ = ["estimate_axial_sigma", "sharpen_axially"]
@@ -15,8 +15,8 @@ __all__ = ["estimate_axial_sigma", "sharpen_axially"]
 FWHM_TO_SIGMA = 1 / 2.355
 
 
-def sharpen_axially(contrast: np.ndarray, z_spacing: float, axial_sigma_um: float, alpha: float = 2.0,
-                    blur_scale: float = 2.0) -> np.ndarray:
+def sharpen_axially(contrast: np.ndarray, z_spacing: float, axial_sigma_um: float,
+                    alpha: float = 2.0, blur_scale: float = 2.0) -> np.ndarray:
     """The contrast of a 3D stack sharpened along z by unsharp masking.
 
     A microscope blurs a stack more along its optical axis z than within a slice, which makes the
@@ -39,8 +39,9 @@ def sharpen_axially(contrast: np.ndarray, z_spacing: float, axial_sigma_um: floa
     return contrast + np.float32(alpha) * (contrast - blurred)
 
 
-def estimate_axial_sigma(vol: Volume | np.ndarray, spacing=None, smoothing_um: float = 1.0,
-                         background_radius_px: float = 40.0, min_peak: float = 6.0) -> float:
+def estimate_axial_sigma(vol: Volume | np.ndarray, spacing=None, smoothing_sigma_um: float = 1.0,
+                         background_sigma_um: float = BACKGROUND_SIGMA_UM,
+                         min_peak: float = 6.0) -> float:
     """The width of the microscope's blur along z, estimated from the stack itself, as the standard
     deviation of a Gaussian in micrometres.
 
@@ -64,9 +65,10 @@ def estimate_axial_sigma(vol: Volume | np.ndarray, spacing=None, smoothing_um: f
 
     Args:
         vol: A 3D stack, given as a Volume or as an array with ``spacing``.
-        smoothing_um: The smoothing within the slices, in micrometres; there is none along z.
-        background_radius_px: The size in pixels of the window of the local background, as in
-            ``local_contrast``.
+        smoothing_sigma_um: The standard deviation, in micrometres, of the smoothing within the
+            slices; there is none along z.
+        background_sigma_um: The standard deviation, in micrometres, of the Gaussian that averages
+            the local background, as in ``local_contrast``.
         min_peak: The height of the smallest peak used, in noise levels.
 
     Raises:
@@ -75,8 +77,8 @@ def estimate_axial_sigma(vol: Volume | np.ndarray, spacing=None, smoothing_um: f
     vol = as_volume(vol, spacing)
     if vol.ndim != 3:
         raise ValueError("the axial blur is estimated on 3D stacks")
-    contrast = local_contrast(vol, smoothing_um=(0.0, smoothing_um, smoothing_um),
-                              background_radius_px=background_radius_px)
+    contrast = local_contrast(vol, smoothing_sigma_um=(0.0, smoothing_sigma_um, smoothing_sigma_um),
+                              background_sigma_um=background_sigma_um)
     widths = _peak_widths(contrast, vol.spacing, min_peak)
     if len(widths) < 20:
         raise ValueError(f"only {len(widths)} usable peaks: the stack may be too thin or too faint "
@@ -117,7 +119,8 @@ def _peak_widths(contrast: np.ndarray, spacing, min_peak: float = 6.0, max_peaks
     if len(peaks) > max_peaks:
         peaks = peaks[np.random.default_rng(seed).choice(len(peaks), max_peaks, replace=False)]
     dz, dy, dx = spacing
-    directions = (((1, 0), dy), ((0, 1), dx), ((1, 1), np.hypot(dy, dx)), ((1, -1), np.hypot(dy, dx)))
+    diagonal = np.hypot(dy, dx)
+    directions = (((1, 0), dy), ((0, 1), dx), ((1, 1), diagonal), ((1, -1), diagonal))
     reach = np.arange(-15, 16)
     rows = []
     for z, y, x in peaks:

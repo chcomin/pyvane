@@ -9,43 +9,51 @@ from scipy import ndimage as ndi
 
 from pyvane.volume import Volume, as_volume
 
-__all__ = ["local_contrast", "noise_level"]
+__all__ = ["BACKGROUND_SIGMA_UM", "local_contrast", "noise_level"]
+
+# The default standard deviation, in micrometres, of the Gaussian that averages the local background
+BACKGROUND_SIGMA_UM = 18.16
 
 
-def local_contrast(vol: Volume | np.ndarray, smoothing_um: float | tuple = 1.0,
-                   background_radius_px: float = 40.0, spacing=None) -> np.ndarray:
+def local_contrast(vol: Volume | np.ndarray, smoothing_sigma_um: float | tuple = 1.0,
+                   background_sigma_um: float = BACKGROUND_SIGMA_UM, spacing=None) -> np.ndarray:
     """The local contrast of an image: the image smoothed by a Gaussian, minus its local background.
 
     Fluorescence images are rarely evenly lit: the background is brighter in some regions than in
     others, so a vessel is recognized by being brighter than its surroundings rather than by its
     absolute brightness. The image is first smoothed by a Gaussian whose width is given in
     micrometres, to reduce the noise of single pixels. The local background, the average of the
-    smoothed image over a large window around each pixel (a Gaussian of standard deviation
-    ``background_radius_px`` / 2 pixels), is then subtracted. In a 3D stack the background is
-    computed within each slice, because the brightness of a stack often changes with depth. The
-    contrast is near zero on the background, positive on vessels, and negative next to bright
-    vessels.
+    smoothed image over a large neighbourhood of each pixel (a Gaussian of standard deviation
+    ``background_sigma_um`` along y and x), is then subtracted. The neighbourhood must be much
+    wider than the largest vessels, or they raise their own background. In a 3D stack the
+    background is computed within each slice, because the brightness of a stack often changes
+    with depth. The contrast is near zero on the background, positive on vessels, and negative
+    next to bright vessels.
 
     Args:
         vol: A 2D image or 3D stack, given as a Volume or as an array with ``spacing``.
-        smoothing_um: The standard deviation, in micrometres, of the smoothing Gaussian: one value
-            for every axis or one value per axis. Zero along an axis means no smoothing along it.
-        background_radius_px: The size, in pixels, of the window of the local background.
+        smoothing_sigma_um: The standard deviation, in micrometres, of the smoothing Gaussian: one
+            value for every axis or one value per axis. Zero along an axis means no smoothing
+            along it.
+        background_sigma_um: The standard deviation, in micrometres, of the Gaussian that averages
+            the local background, along y and x.
 
     Returns:
         The contrast, a float32 array with the shape of the image.
     """
     vol = as_volume(vol, spacing)
-    sigma = np.broadcast_to(np.asarray(smoothing_um, float), (vol.ndim,)) / np.asarray(vol.spacing, float)
+    spacing = np.asarray(vol.spacing, float)
+    sigma = np.broadcast_to(np.asarray(smoothing_sigma_um, float), (vol.ndim,)) / spacing
+    background_sigma = background_sigma_um / spacing[-2:]          # in pixels, along (y, x)
     data = vol.data.astype(np.float32)
     if vol.ndim == 2:
         smooth = ndi.gaussian_filter(data, sigma) if sigma.any() else data
-        return smooth - ndi.gaussian_filter(smooth, background_radius_px / 2.0)
+        return smooth - ndi.gaussian_filter(smooth, background_sigma)
     if sigma[0] > 0:
         data = ndi.gaussian_filter1d(data, sigma[0], axis=0)
     for i in range(data.shape[0]):
         smooth = ndi.gaussian_filter(data[i], sigma[1:]) if sigma[1:].any() else data[i].copy()
-        data[i] = smooth - ndi.gaussian_filter(smooth, background_radius_px / 2.0)
+        data[i] = smooth - ndi.gaussian_filter(smooth, background_sigma)
     return data
 
 

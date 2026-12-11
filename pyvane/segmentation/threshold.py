@@ -7,27 +7,27 @@ import math
 import numpy as np
 
 from pyvane.segmentation.cleanup import fill_holes, remove_small_components
-from pyvane.segmentation.contrast import local_contrast, noise_level
+from pyvane.segmentation.contrast import BACKGROUND_SIGMA_UM, local_contrast, noise_level
 from pyvane.segmentation.sharpening import sharpen_axially
 from pyvane.volume import Volume, as_volume
 
 __all__ = ["DEFAULTS", "local_threshold"]
 
 # The default settings for 3D stacks and 2D images: the threshold k in noise levels, and the
-# sizes min_component and max_hole in cubic micrometres (3D) or square micrometres (2D). The 3D
-# min_component is 500 voxels of the 10x benchmark stacks (1 x 0.908 x 0.908 um).
+# sizes min_component and max_hole in cubic micrometres (3D) or square micrometres (2D). 
 DEFAULTS = {
-    3: {"k": 2.5, "min_component": 500 * 1.0 * 0.908 * 0.908, "max_hole": math.inf},
+    3: {"k": 2.5, "min_component": 412, "max_hole": math.inf},
     2: {"k": 0.2, "min_component": 40.0, "max_hole": 0.0},
 }
 
 
 def local_threshold(vol: Volume | np.ndarray, k: float | None = None, *, spacing=None,
-                    smoothing_um: float | tuple = 1.0, background_radius_px: float = 40.0,
+                    smoothing_sigma_um: float | tuple = 1.0,
+                    background_sigma_um: float = BACKGROUND_SIGMA_UM,
                     min_component: float | None = None, max_hole: float | None = None,
                     axial_sigma_um: float | None = None, sharpening_alpha: float = 2.0,
                     sharpening_blur_scale: float = 2.0, signal_floor: float = 1.0) -> Volume:
-    """The binary label of an image or a stack by a local threshold on its contrast.
+    """Calculate the binary label of an image or a stack by a local threshold on its contrast.
 
     A pixel is labelled when its local contrast (``local_contrast``) is larger than ``k`` times the
     noise level of the contrast (``noise_level``). Pieces of label smaller than ``min_component``
@@ -53,10 +53,10 @@ def local_threshold(vol: Volume | np.ndarray, k: float | None = None, *, spacing
     Args:
         vol: A 2D image or 3D stack, given as a Volume or as an array with ``spacing``.
         k: The threshold, as a multiple of the noise level of the contrast.
-        smoothing_um: The standard deviation, in micrometres, of the Gaussian that smooths the
-            image, one value or one per axis (``local_contrast``).
-        background_radius_px: The size in pixels of the window of the local background
-            (``local_contrast``).
+        smoothing_sigma_um: The standard deviation, in micrometres, of the Gaussian that smooths
+            the image, one value or one per axis (``local_contrast``).
+        background_sigma_um: The standard deviation, in micrometres, of the Gaussian that averages
+            the local background (``local_contrast``).
         min_component: The volume (3D, cubic micrometres) or area (2D, square micrometres) of the
             smallest piece of label kept.
         max_hole: The size of the largest hole filled, in the same units; ``math.inf`` fills every
@@ -84,17 +84,19 @@ def local_threshold(vol: Volume | np.ndarray, k: float | None = None, *, spacing
     min_component = defaults["min_component"] if min_component is None else min_component
     max_hole = defaults["max_hole"] if max_hole is None else max_hole
 
-    plain = local_contrast(vol, smoothing_um, background_radius_px)
+    plain = local_contrast(vol, smoothing_sigma_um, background_sigma_um)
     contrast = plain
     if axial_sigma_um is not None:
-        contrast = sharpen_axially(plain, vol.spacing[0], axial_sigma_um, sharpening_alpha, sharpening_blur_scale)
+        contrast = sharpen_axially(plain, vol.spacing[0], axial_sigma_um, sharpening_alpha,
+                                   sharpening_blur_scale)
     label = contrast > k * noise_level(contrast)
     if axial_sigma_um is not None and signal_floor > 0:
         label &= plain > signal_floor * noise_level(plain)
 
-    settings = {"k": k, "smoothing_um": smoothing_um, "background_radius_px": background_radius_px,
-                "min_component": min_component, "max_hole": max_hole, "axial_sigma_um": axial_sigma_um,
-                "sharpening_alpha": sharpening_alpha, "sharpening_blur_scale": sharpening_blur_scale,
-                "signal_floor": signal_floor}
+    settings = {"k": k, "smoothing_sigma_um": smoothing_sigma_um,
+                "background_sigma_um": background_sigma_um, "min_component": min_component,
+                "max_hole": max_hole, "axial_sigma_um": axial_sigma_um,
+                "sharpening_alpha": sharpening_alpha,
+                "sharpening_blur_scale": sharpening_blur_scale, "signal_floor": signal_floor}
     label = Volume(label, vol.spacing, {**vol.meta, "segmentation": settings})
     return fill_holes(remove_small_components(label, min_component), max_hole)
