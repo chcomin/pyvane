@@ -5,15 +5,11 @@ import networkx as nx
 import numpy as np
 from conftest import draw_tubes as draw
 
-from pyvane.graph.creation import graph_from_skeleton, remove_clusters
-from pyvane.graph.refinement import collapse_internal_bridges
-from pyvane.graph.util import (
-    calculate_edge_lengths,
-    find_inconsistent_edges,
-    loop_erased,
-    shortest_voxel_path,
-)
-from pyvane.graph.validate import find_repeated_voxels
+from pyvane.graph.build import _graph_from_skeleton, _remove_clusters
+from pyvane.graph.edit import set_edge_lengths
+from pyvane.graph.paths import loop_erased, shortest_voxel_path
+from pyvane.graph.validate import find_inconsistent_edges, find_repeated_voxels
+from pyvane.refinement.junctions import _collapse_junctions
 from pyvane.skeletonization import skeletonize
 
 
@@ -43,13 +39,13 @@ def test_loop_erased_drops_the_part_that_comes_back():
     assert loop_erased(points).tolist() == [[0, 0], [0, 1], [0, 2]]
 
 
-def test_remove_clusters_keeps_the_graph_on_the_skeleton():
+def test_cluster_removal_keeps_the_graph_on_the_skeleton():
     """Crossing and branching tubes: junction clusters of several voxels, whose mean is not
     always one of them."""
     img = draw((24, 80, 80), [((12, 40, 8), (12, 40, 72)), ((12, 17, 17), (12, 63, 63)),
                               ((4, 10, 60), (20, 70, 30))], 3)
     skel = skeletonize(img)
-    graph = remove_clusters(graph_from_skeleton(skel))
+    graph = _remove_clusters(_graph_from_skeleton(skel))
     voxels = _graph_voxels(graph)
     assert skel[tuple(voxels.T)].all()
     assert not find_inconsistent_edges(graph)
@@ -73,12 +69,12 @@ def test_collapse_merges_at_the_middle_of_a_bent_bridge():
         line = [a + (b - a) * t // steps for t in range(1, steps)]
         path = np.array(line if u < v else line[::-1], np.int32)
         graph.add_edge(u, v, path=path)
-    calculate_edge_lengths(graph)
+    set_edge_lengths(graph)
     label = np.zeros((10, 32, 32), bool)
     label[tuple(_graph_voxels(graph).T)] = True
     radius_map = np.where(label, 10.0, 0.0)
 
-    assert collapse_internal_bridges(graph, radius_map)
+    assert _collapse_junctions(graph, radius_map)
     assert 1 not in graph
     assert tuple(graph.nodes[0]["center"]) == (5, 10, 20)
     assert label[tuple(_graph_voxels(graph).T)].all()

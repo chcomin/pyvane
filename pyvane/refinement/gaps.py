@@ -17,11 +17,16 @@ cross another edge passes under it with no node (``crossing=True``). Every bridg
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 import networkx as nx
 import numpy as np
+from scipy.ndimage import distance_transform_edt
 from scipy.spatial import cKDTree
 
-from pyvane.graph.util import add_path_edge, oriented_points
+from pyvane.graph.edit import add_path_edge, merge_degree_two_nodes, set_edge_lengths
+from pyvane.graph.paths import oriented_points
+from pyvane.refinement.base import Decision
 
 ANGLE = 45.0        # degrees
 SPAN = 2.0          # tip radii
@@ -62,7 +67,7 @@ def leaf_tips(graph: nx.MultiGraph, edt_um: np.ndarray, spacing: np.ndarray) -> 
     return tips
 
 
-def bridge_gaps(graph: nx.MultiGraph, edt_um: np.ndarray, spacing, max_gap: float) -> list[dict]:
+def _bridge_gaps(graph: nx.MultiGraph, edt_um: np.ndarray, spacing, max_gap: float) -> list[dict]:
     """Adds the bridges (module docstring) to ``graph`` in place and returns them as
     [{"nodes": (a, b), "voxels": the bridge's voxels, tips included, "gap": in tip radii,
     "crossing": bool}].
@@ -106,3 +111,27 @@ def bridge_gaps(graph: nx.MultiGraph, edt_um: np.ndarray, spacing, max_gap: floa
         used |= {i, j}
         bridges.append({"nodes": (na, nb), "voxels": np.vstack([a, body, b]), "gap": gap, "crossing": crosses})
     return bridges
+
+
+@dataclass(frozen=True)
+class BridgeGaps:
+    """Joins two leaf tips that face each other across a gap of at most ``max_gap`` tip radii,
+    each pointing at the other within 45 degrees (``_bridge_gaps``, vasynth E045).
+    The same rule in 2D and 3D, in um. The degree-2 nodes it leaves are merged. Higher
+    ``max_gap``: more breaks closed, more false joins."""
+
+    max_gap: float = 6.0
+    name: str = field(default="BridgeGaps", init=False, repr=False)
+    ndims: tuple = field(default=(2, 3), init=False, repr=False)
+
+    def prepare(self, graph, ctx):
+        pass
+
+    def __call__(self, graph, ctx):
+        edt_um = distance_transform_edt(ctx.label, sampling=ctx.spacing)
+        bridges = _bridge_gaps(graph, edt_um, ctx.spacing, self.max_gap)
+        if bridges:
+            merge_degree_two_nodes(graph, keep_rings=ctx.keep_rings)
+            set_edge_lengths(graph)
+        return [Decision(self.name, "join_tips", b["nodes"], b["voxels"], value=b["gap"], threshold=self.max_gap)
+                for b in bridges]

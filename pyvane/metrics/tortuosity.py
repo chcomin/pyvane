@@ -1,7 +1,32 @@
-"""Calculation of blood vessel tortuosity."""
+"""The windowed tortuosity of the vessels (``windowed_tortuosity``): along each edge, how far
+the vessel strays from the straight line fitted to a window of ``scale`` um around each point.
+
+This is a local tortuosity at the given scale, not the per-edge ``tortuosity`` attribute (arc
+length / end-to-end distance) written by ``pyvane.metrics.measure_edges``.
+"""
 
 import networkx as nx
 import numpy as np
+
+from pyvane.metrics.edges import measure_spacing
+
+
+def windowed_tortuosity(graph: nx.MultiGraph, scale: float, use_valid: bool = True) -> float:
+    """The mean windowed tortuosity of the vessels (module docstring), over the edges longer
+    than ``scale`` / sqrt(2), on the measured ``points`` (``pyvane.metrics.measure_edges``).
+
+    Args:
+        graph: A measured graph.
+        scale: The window, in um. Smaller values capture fine local curvature; larger values
+            only broad changes of direction.
+        use_valid: If True, the parts of the paths near terminations and bifurcations are left
+            out.
+    """
+    if any("points" not in d for *_, d in graph.edges(data=True)):
+        raise ValueError("the graph's edges are not measured; run pyvane.metrics.measure_edges first")
+    return _tortuosity(graph, scale, scale / 2**0.5, graph_reduction_func=avg_func,
+                       path_reduction_func=avg_func, pix_size=measure_spacing(graph),
+                       use_valid=use_valid, path_attr="points")
 
 
 def avg_func(x):
@@ -278,7 +303,7 @@ def resample_path(path, step=1.0):
     return np.stack([np.interp(positions, arc, path[:, axis])
                      for axis in range(path.shape[1])], axis=1)
 
-def tortuosity(graph, scale, length_threshold, graph_reduction_func=None, path_reduction_func=None,
+def _tortuosity(graph, scale, length_threshold, graph_reduction_func=None, path_reduction_func=None,
                pix_size=(1., 1., 1.), use_valid=True, path_attr="path"):
     """Calculates the mean tortuosity of blood vessels represented by the graph.
 

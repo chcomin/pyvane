@@ -3,7 +3,7 @@
 In axially blurred stacks, two vessels at different depths whose blurred profiles overlap are
 joined in the label by the halo between them, and the skeleton joins them by a short edge that
 runs mostly along Z. The image contrast along such an edge dips between the two vessels; along a
-real vessel diving in Z it does not. ``dipped_z_bridges`` finds them (vasynth R1, dip variant,
+real vessel diving in Z it does not. ``_dipped_z_bridges`` finds them (vasynth R1, dip variant,
 logs E029, E030;
 moved into pyvane in E051):
 
@@ -14,15 +14,18 @@ moved into pyvane in E051):
   (``dip_depth``);
 - a candidate is cut when its relative dip is at least ``dip``.
 
-The contrast is the one the segmentation thresholds (``segment.LocalThreshold.contrast``), on
-the label's grid. A ratio of contrasts does not depend on the modality's intensities.
+The contrast is the one the segmentation thresholds (``segmentation.local_contrast``, sharpened
+with ``segmentation.sharpen_axially`` when the label was), on the label's grid. A ratio of contrasts does not depend on the modality's intensities.
 """
+
+from dataclasses import dataclass, field
 
 import networkx as nx
 import numpy as np
 from scipy import ndimage as ndi
 
-from pyvane.graph.util import oriented_points
+from pyvane.graph.paths import oriented_points
+from pyvane.refinement.base import _pair, _recorded, removed_path
 
 
 def dip_depth(profile: np.ndarray) -> tuple[float, float]:
@@ -55,7 +58,7 @@ def steep_interior_edges(graph: nx.MultiGraph, spacing) -> list[tuple]:
     return edges
 
 
-def dipped_z_bridges(graph: nx.MultiGraph, contrast: np.ndarray, spacing,
+def _dipped_z_bridges(graph: nx.MultiGraph, contrast: np.ndarray, spacing,
                      dip: float) -> list[tuple]:
     """The candidates (module docstring) whose relative dip is at least ``dip``: (u, v, key,
     relative dip) per edge."""
@@ -67,3 +70,41 @@ def dipped_z_bridges(graph: nx.MultiGraph, contrast: np.ndarray, spacing,
         if relative_dip >= dip:
             cut.append((u, v, key, relative_dip))
     return cut
+
+
+@dataclass(frozen=True)
+class CutDippedZBridges:
+    """3D only, needs the image contrast. Cuts the edges between two junctions that run mostly
+    along Z and along which the contrast dips by at least ``dip`` of the smaller of the two
+    maxima framing the dip (``_dipped_z_bridges``, vasynth R1, E030): the halo
+    between two vessels stacked in Z. Runs once, on the first pass. An option for dense
+    stacks: ``ref.default(3).insert(ref.CutDippedZBridges(), before="RemoveContacts")``.
+    Lower ``dip``: more bridges cut, more pieces split."""
+
+    dip: float = 0.5
+    name: str = field(default="CutDippedZBridges", init=False, repr=False)
+    ndims: tuple = field(default=(3,), init=False, repr=False)
+
+    def prepare(self, graph, ctx):
+        if ctx.contrast is None:
+            raise ValueError("CutDippedZBridges needs the image contrast (Refiner.run(..., contrast=...))")
+        if np.shape(ctx.contrast) != np.shape(ctx.label):
+            raise ValueError("the contrast must have the label's shape")
+
+    def __call__(self, graph, ctx):
+        done = ("zbridges_done", id(self))
+        if ctx.extras.get(done):
+            return []
+        ctx.extras[done] = True
+        measured = {}
+
+        def run():
+            cut = _dipped_z_bridges(graph, ctx.contrast, ctx.spacing, self.dip)
+            for u, v, key, relative_dip in cut:
+                removed = removed_path(graph, u, v, key, ctx.edt_bg)
+                if len(removed):
+                    ctx.removed_paths.append(removed)
+                graph.remove_edge(u, v, key)
+                measured[_pair(u, v)] = (relative_dip, self.dip)
+            return bool(cut)
+        return _recorded(self.name, graph, run, "remove_node", "cut_z_bridge", measured)

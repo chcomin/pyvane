@@ -1,29 +1,22 @@
-from pyvane import graph, io, optics, refine, segment
-from pyvane.pipeline import Config, Network, config_from_dict, extract
-from pyvane.metrics import metrics
-from pyvane.segmentation import local_threshold
-from pyvane import skeletonization
+"""Python Vascular Network Analysis: from a binary label of blood vessels to their graph and its
+measures.
+
+The stages, one subpackage each:
+
+- ``io``: images and stacks read as ``Volume`` objects (data and pixel or voxel size);
+- ``segmentation``: the binary label (a separate step: its settings depend on the acquisition);
+- ``skeletonization``: the label's medial lines;
+- ``graph``: the graph of the skeleton, and its mapping back onto the label;
+- ``refinement``: the graph's artifacts removed, step by step;
+- ``metrics``: lengths, radii, tortuosity, densities.
+
+``extract`` runs the stages from the label to the measured graph.
+"""
+
+from pyvane import graph, io, metrics, refinement, segmentation, skeletonization
+from pyvane.pipeline import Extraction, extract
 from pyvane.skeletonization import skeletonize
-from pyvane.util import file_util, img_io, misc
 from pyvane.volume import Volume, resample
 
-__all__ = [
-    "Config",
-    "Network",
-    "config_from_dict",
-    "extract",
-    "file_util",
-    "graph",
-    "img_io",
-    "io",
-    "local_threshold",
-    "metrics",
-    "misc",
-    "optics",
-    "refine",
-    "resample",
-    "segment",
-    "skeletonization",
-    "skeletonize",
-    "Volume",
-]
+__all__ = ["Extraction", "Volume", "extract", "graph", "io", "metrics", "refinement", "resample",
+           "segmentation", "skeletonization", "skeletonize"]

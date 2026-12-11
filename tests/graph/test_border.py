@@ -1,19 +1,19 @@
-"""Vessels cut by the XY faces of the image (pyvane.graph.border)."""
+"""Vessels cut by the XY faces of the image (pyvane.refinement.border)."""
 
 import networkx as nx
 import numpy as np
 import pytest
 from conftest import draw_tubes as draw
+from conftest import knob_graph
 
-from pyvane.graph.border import mark_border
-from pyvane.graph.creation import create_graph
-from pyvane.graph.util import calculate_edge_lengths
+from pyvane.graph.edit import set_edge_lengths
 from pyvane.graph.validate import find_repeated_voxels
+from pyvane.refinement.border import _mark_border
 from pyvane.skeletonization import skeletonize
 
 
 def _graph(img):
-    return create_graph(skeletonize(img), img)
+    return knob_graph(skeletonize(img), img)
 
 
 def _leaves(graph):
@@ -89,8 +89,8 @@ def test_a_leaf_pointing_away_from_the_face_is_not_marked():
     graph.add_node(0, center=np.array([3, 20]))
     graph.add_node(1, center=np.array([6, 20]))
     graph.add_edge(0, 1, path=np.array([[4, 20], [5, 20]]))
-    calculate_edge_lengths(graph)
-    mark_border(graph, radius_map)
+    set_edge_lengths(graph)
+    _mark_border(graph, radius_map)
     assert graph.nodes[0]["border"] and graph.nodes[0]["center"][0] == 0
     assert not graph.nodes[1]["border"] and graph.nodes[1]["center"][0] == 6
     assert not find_repeated_voxels(graph)

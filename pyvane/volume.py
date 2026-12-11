@@ -56,7 +56,7 @@ class Volume:
             return self.spacing
         return (self.spacing[0] * self.axial_correction,) + self.spacing[1:]
 
-    def with_axial_correction(self, factor: float) -> "Volume":
+    def with_axial_correction(self, factor: float) -> Volume:
         """The same data and spacing, with Z distances in the measures multiplied by ``factor``,
         e.g. the focus shift of a mounting medium whose refractive index differs from the
         immersion's, or a correction for tissue shrinkage (``pyvane.io``). ``meta["axial_correction"]``

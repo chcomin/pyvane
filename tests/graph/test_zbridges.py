@@ -1,12 +1,12 @@
-"""Vertical bridges between vessels stacked in Z (pyvane.graph.zbridges, refine.CutDippedZBridges)."""
+"""Vertical bridges between vessels stacked in Z (pyvane.refinement.zbridges)."""
 
 import numpy as np
 import pytest
 from conftest import draw_tubes as draw
 
-from pyvane import refine as ref
-from pyvane.graph.creation import build
-from pyvane.graph.zbridges import dip_depth, dipped_z_bridges, steep_interior_edges
+from pyvane import refinement as ref
+from pyvane.graph import build
+from pyvane.refinement.zbridges import _dipped_z_bridges, dip_depth, steep_interior_edges
 from pyvane.skeletonization import skeletonize
 
 
@@ -35,7 +35,7 @@ def test_the_bridge_is_a_steep_interior_edge_and_is_cut():
     graph = build(skeletonize(label))
     steep = steep_interior_edges(graph, (1, 1, 1))
     assert len(steep) == 1
-    (cut,) = dipped_z_bridges(graph, contrast, (1, 1, 1), dip=0.5)
+    (cut,) = _dipped_z_bridges(graph, contrast, (1, 1, 1), dip=0.5)
     assert cut[3] == pytest.approx(0.7, abs=0.05)
 
 

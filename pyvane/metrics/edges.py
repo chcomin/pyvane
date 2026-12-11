@@ -1,5 +1,5 @@
-"""The "smoothed" edge measurement (``pyvane.metrics.metrics.measure_edges``): smoothed paths
-for length and tortuosity, and in-plane radii.
+"""The geometry of every edge (``measure_edges``): smoothed paths for length and tortuosity,
+and in-plane radii.
 
 - Voxel paths are staircases: their arc length overestimates vessel length by 7-11 % and
   tortuosity by 11-14 % on exact masks. Gaussian smoothing of the coordinates along the path
@@ -17,13 +17,67 @@ back on the 2D graph. On drawn bands and rings of known length and radius (tests
 vasynth E044) the length is within 2% of the label's; the radius is within 2.5% on rings and
 inclined bands, but 11-32% large on bands along the pixel axes or diagonals, where the nearest
 background pixel lies 0.2-1 pixel beyond the drawn edge.
+
+The radius measured on a thresholded label is the label's half-width, which is larger than the
+vessel's: by 16% to 51% at the benchmark's 3D segmentation defaults (vasynth E036) and 14% to
+41% with the 2D defaults (E044), depending on the modality and on the threshold.
 """
 
 import networkx as nx
 import numpy as np
 from scipy import ndimage as ndi
 
-from pyvane.graph.label_geometry import MAX_RADIUS, inplane_edt, label_elongation
+from pyvane.label_geometry import MAX_RADIUS, inplane_edt, label_elongation
+from pyvane.volume import Volume
+
+
+def measure_edges(graph: nx.MultiGraph, label) -> None:
+    """Measures the geometry of every edge, in place (module docstring). Works on 2D and 3D
+    graphs. Edge attributes written (lengths and radii in um):
+
+    - ``points``: (n, ndim) polyline of the vessel, in pixels or voxels, from the center of
+      min(u, v) to the center of max(u, v): the path smoothed along its length, with leaf tips
+      extended to the label surface;
+    - ``measured_length``: arc length of ``points``;
+    - ``radii``: in-plane radius at each pixel or voxel of the edge ``path`` (NaN off the label);
+    - ``mean_radius``, ``min_radius``, ``max_radius``: of the in-plane radius along ``points``,
+      away from the junctions;
+    - ``tortuosity``: ``measured_length`` / end-to-end distance (NaN for self-loops).
+
+    On ideal 3D labels the length density is within 2% of the ground truth and the radius
+    within 2% (vasynth E036); on drawn 2D shapes the length is within 2.5% (E044).
+
+    The spacing is the label's ``measure_spacing`` (Z multiplied by its axial correction) if it
+    is a Volume; for an array, the graph's ``spacing`` and ``axial_correction``.
+
+    Args:
+        graph: The refined graph (``pyvane.refinement``).
+        label: The binary label the graph was made from, a Volume or an array.
+    """
+    if isinstance(label, Volume):
+        spacing, bin_img = label.measure_spacing, label.data
+    else:
+        spacing, bin_img = measure_spacing(graph), label
+    bin_img = np.asarray(bin_img, bool)
+    if bin_img.ndim != graph.graph.get("ndim", bin_img.ndim):
+        raise ValueError(f"a {bin_img.ndim}D label for a {graph.graph['ndim']}D graph")
+    if len(spacing) != bin_img.ndim:
+        raise ValueError(f"the spacing {tuple(spacing)} does not match a {bin_img.ndim}D label")
+    _measure_edges(graph, bin_img, pix_size=spacing)
+
+
+def measure_spacing(graph: nx.MultiGraph) -> tuple[float, ...]:
+    """The pixel or voxel size the measures use, in um: the graph's ``spacing`` (set by
+    ``pyvane.graph.build``) with Z multiplied by its ``axial_correction``."""
+    spacing = graph.graph.get("spacing")
+    if spacing is None:
+        raise ValueError("the graph records no spacing; build it with pyvane.graph.build")
+    spacing = tuple(float(s) for s in spacing)
+    if len(spacing) == 3:
+        spacing = (spacing[0] * graph.graph.get("axial_correction", 1.0),) + spacing[1:]
+    return spacing
+
+
 # Smallest radius assigned to a point inside the label
 MIN_RADIUS = 0.5
 
@@ -201,7 +255,7 @@ def measure_edge(graph: nx.MultiGraph, u, v, key, bin_img: np.ndarray, edt_xy: n
             "tortuosity": tortuosity}
 
 
-def measure_edges(graph: nx.MultiGraph, bin_img: np.ndarray, pix_size=None,
+def _measure_edges(graph: nx.MultiGraph, bin_img: np.ndarray, pix_size=None,
                   edt_xy: np.ndarray | None = None, elongation: float | None = None,
                   sigma: float | str = "auto", extend_tips: bool = True) -> None:
     """Stores the smoothed geometry and in-plane radii of every edge (in place).
@@ -274,7 +328,7 @@ def _measure_edges_2d(graph: nx.MultiGraph, bin_img: np.ndarray, pix_size, edt_x
                       extend_tips: bool) -> None:
     """``measure_edges`` of a 2D graph through the one-slice lift (module docstring)."""
     lifted = lift_to_one_slice(graph)
-    measure_edges(lifted, np.asarray(bin_img)[None], (1.0, *np.asarray(pix_size, float)),
+    _measure_edges(lifted, np.asarray(bin_img)[None], (1.0, *np.asarray(pix_size, float)),
                   edt_xy=None if edt_xy is None else np.asarray(edt_xy)[None], elongation=1.0,
                   sigma=sigma, extend_tips=extend_tips)
     for u, v, key, data in lifted.edges(keys=True, data=True):

@@ -36,9 +36,18 @@ The same erosion removes the one-voxel fins of the label surface, so Lee gives f
 import numpy as np
 from numba import njit, prange
 
-from pyvane.skeletonization._topology import (_ADJ6, _ADJ6_PTR, _ADJ26, _ADJ26_PTR, _IN_N18,
-                                              _IS_N6, _OFFSETS, _is_endpoint, _is_simple,
-                                              _neighborhood)
+from pyvane.skeletonization._topology import (
+    _ADJ6,
+    _ADJ6_PTR,
+    _ADJ26,
+    _ADJ26_PTR,
+    _IN_N18,
+    _IS_N6,
+    _OFFSETS,
+    _is_endpoint,
+    _is_simple,
+    _neighborhood,
+)
 
 # 6-neighbor index for each thinning direction: -z, +z, then -y, +y, -x, +x
 _Z_DIRECTIONS = np.array([4, 22], np.int64)

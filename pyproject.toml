@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyvane"
-version = "2.0"
-description = "Segmentation and analysis of vascular sctructures."
+version = "3.0"
+description = "Graph extraction and analysis of blood vessel images."
 readme = "readme.md"
 
-[tool.setuptools]
-packages = ["pyvane"]
+[tool.setuptools.packages.find]
+include = ["pyvane*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

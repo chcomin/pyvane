@@ -1,8 +1,8 @@
 """Nodes formed by merging junctions are marked ``merged`` (junction_reach)."""
 
 from conftest import draw_tubes as draw
+from conftest import knob_graph
 
-from pyvane.graph.creation import create_graph
 from pyvane.skeletonization import skeletonize
 
 
@@ -18,7 +18,7 @@ def _junctions(graph):
 
 def test_merged_crossing_is_marked():
     img = _oblique_crossing()
-    graph = create_graph(skeletonize(img), img)
+    graph = knob_graph(skeletonize(img), img)
     (junction,) = _junctions(graph)
     assert graph.nodes[junction]["merged"] is True
     assert all(graph.nodes[n]["merged"] is False for n in graph.nodes if n != junction)
@@ -26,6 +26,6 @@ def test_merged_crossing_is_marked():
 
 def test_no_merge_marks_nothing():
     img = _oblique_crossing()
-    graph = create_graph(skeletonize(img), img, junction_reach=0)
+    graph = knob_graph(skeletonize(img), img, junction_reach=0)
     assert len(_junctions(graph)) == 2
     assert not any(merged for _, merged in graph.nodes(data="merged"))

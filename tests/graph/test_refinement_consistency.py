@@ -1,24 +1,22 @@
 """Randomized checks that the refinement functions keep the edge conventions of pyvane.
 
 Random multigraphs are built with consistent paths (Bresenham lines between node centers,
-stored from the smaller to the larger node id). Each refinement function must run without
+stored from the smaller to the larger node id). Each refinement step's function must run without
 raising and leave a graph that `find_inconsistent_edges` accepts.
 """
 
 import networkx as nx
 import numpy as np
 import pytest
+from conftest import knob_refiner
 
-from pyvane.graph.guided import prune_leaves
-from pyvane.graph.refinement import (
-    collapse_internal_bridges,
-    merge_tunnels,
-    refine_graph,
-    remove_degree_two_nodes,
-    remove_false_anastomoses,
-    to_simple_graph,
-)
-from pyvane.graph.util import bresenham_3d, calculate_edge_lengths, find_inconsistent_edges
+from pyvane.graph.edit import merge_degree_two_nodes, set_edge_lengths, to_simple_graph
+from pyvane.graph.paths import bresenham_3d
+from pyvane.graph.validate import find_inconsistent_edges
+from pyvane.refinement.contacts import _remove_contacts
+from pyvane.refinement.junctions import _collapse_junctions
+from pyvane.refinement.spurs import _prune_leaves
+from pyvane.refinement.tunnels import _merge_tunnels
 
 
 def _line(c0, c1):
@@ -67,7 +65,7 @@ def random_graph(seed, n_nodes=12, n_edges=18, size=24):
             else:
                 path = _detour_path(centers[a], centers[b], rng, size)
         g.add_edge(u, v, path=path.reshape(-1, 3).astype(np.int32))
-    calculate_edge_lengths(g)
+    set_edge_lengths(g)
     return g, np.full((size, size, size), float(rng.uniform(1, 6)))
 
 
@@ -83,30 +81,30 @@ def test_random_graph_is_consistent(seed):
 @pytest.mark.parametrize("seed", SEEDS)
 def test_collapse_internal_bridges_random(seed):
     g, edt = random_graph(seed)
-    remove_degree_two_nodes(g)
-    collapse_internal_bridges(g, edt, collapse_length_ratio_threshold=1.0)
+    merge_degree_two_nodes(g)
+    _collapse_junctions(g, edt, collapse_length_ratio_threshold=1.0)
     assert not find_inconsistent_edges(g)
 
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_other_heuristics_random(seed):
     g, edt = random_graph(seed)
-    remove_degree_two_nodes(g)
+    merge_degree_two_nodes(g)
     assert not find_inconsistent_edges(g)
     # the distance transform also serves as the radius map here
-    remove_false_anastomoses(g, edt, edt)
-    prune_leaves(g, edt, edt)
-    merge_tunnels(g, edt, edt, elongation=1.0)
+    _remove_contacts(g, edt, edt)
+    _prune_leaves(g, edt, edt)
+    _merge_tunnels(g, edt, edt, elongation=1.0)
     assert not find_inconsistent_edges(g)
     to_simple_graph(g)
     assert not find_inconsistent_edges(g)
 
 
 @pytest.mark.parametrize("seed", range(100))
-def test_refine_graph_random(seed):
+def test_refiner_random(seed):
     g, edt = random_graph(seed)
     mask = edt > 0  # only used for the distance transform
-    refined, _, _ = refine_graph(g, mask)
+    refined = knob_refiner(3).run(g, mask).graph
     assert not find_inconsistent_edges(refined)
 
 
@@ -122,8 +120,8 @@ def test_collapse_transfers_parallel_edges_of_v():
     rng = np.random.default_rng(0)
     g.add_edge(1, 4, path=_line(centers[1], centers[4]).reshape(-1, 3))
     g.add_edge(1, 4, path=_detour_path(centers[1], centers[4], rng, 30))
-    calculate_edge_lengths(g)
-    collapse_internal_bridges(g, np.full((10, 30, 30), 5.0), collapse_length_ratio_threshold=1.0)
+    set_edge_lengths(g)
+    _collapse_junctions(g, np.full((10, 30, 30), 5.0), collapse_length_ratio_threshold=1.0)
     assert 1 not in g
     assert g.number_of_edges(0, 4) == 2
     assert not find_inconsistent_edges(g)
@@ -133,11 +131,12 @@ def test_a_short_leaf_ending_on_the_top_face_is_pruned():
     """A leaf climbing from a vessel lying near the top of the stack to the last slice reaches
     nothing in the image plane: it is pruned like any other short leaf (no exemption at the
     top or bottom face; vasynth E052)."""
-    from scipy.ndimage import distance_transform_edt
     from conftest import draw_tubes
-    from pyvane.graph.gaps import straight_voxels
-    from pyvane.graph.label_geometry import vessel_radius_map
-    from pyvane.graph.util import add_path_edge
+    from scipy.ndimage import distance_transform_edt
+
+    from pyvane.graph.edit import add_path_edge
+    from pyvane.label_geometry import vessel_radius_map
+    from pyvane.refinement.gaps import straight_voxels
     label = draw_tubes((12, 30, 60), [((7, 15, 3), (7, 15, 57)), ((7, 15, 30), (11, 15, 30))], 2)
     centers = {0: (7, 15, 3), 1: (7, 15, 30), 2: (7, 15, 57), 3: (11, 15, 30)}     # 3: on the last slice
     graph = nx.MultiGraph()
@@ -145,5 +144,5 @@ def test_a_short_leaf_ending_on_the_top_face_is_pruned():
         graph.add_node(node, center=np.array(center), pixels=np.array([center]))
     for u, v in ((0, 1), (1, 2), (1, 3)):
         add_path_edge(graph, u, v, straight_voxels(np.array(centers[u]), np.array(centers[v])))
-    changed, _ = prune_leaves(graph, distance_transform_edt(label), vessel_radius_map(label), None, spur_reach=2.0)
+    changed, _ = _prune_leaves(graph, distance_transform_edt(label), vessel_radius_map(label), None, spur_reach=2.0)
     assert changed and 3 not in graph and sorted(graph.nodes) == [0, 2]

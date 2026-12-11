@@ -3,7 +3,7 @@
 import networkx as nx
 import numpy as np
 
-from pyvane.graph.util import find_inconsistent_edges
+from pyvane.graph.paths import compute_arc_length
 
 
 def find_repeated_voxels(graph: nx.MultiGraph) -> list[tuple[tuple, str]]:
@@ -89,5 +89,51 @@ def check_graph(
             inside = fg[tuple(path.T)].mean()
             if inside < min_inside:
                 problems.append(((u, v, key), f"only {inside:.0%} of the path is foreground"))
+
+    return problems
+
+
+def find_inconsistent_edges(
+        graph: nx.MultiGraph, length_tol: float = 1e-4) -> list[tuple[tuple, str]]:
+    """Checks that every edge follows the path and length conventions of pyvane.
+
+    The conventions are: the ``path`` of an edge excludes the node centers and runs from the
+    node of smaller index to the node of larger index; consecutive path voxels, and each path
+    end and its node center, are adjacent (Chebyshev distance <= 1); ``length`` is the arc
+    length from one center, along the path, to the other center.
+
+    Args:
+        graph: Graph whose nodes have ``center`` and whose edges have ``path`` and
+            ``length`` attributes.
+        length_tol: Tolerance for the comparison between the stored and the recomputed
+            length.
+
+    Returns:
+        A list of ((u, v, key), message) for the edges that break a convention. Empty if the
+        graph is consistent.
+    """
+    problems = []
+    for u, v, key, data in graph.edges(keys=True, data=True):
+        a, b = min(u, v), max(u, v)
+        path = np.asarray(data["path"])
+        c_a = np.asarray(graph.nodes[a]["center"])
+        c_b = np.asarray(graph.nodes[b]["center"])
+        edge = (a, b, key)
+
+        if len(path) > 0:
+            if np.abs(path[0] - c_a).max() > 1:
+                problems.append((edge, "path start is not adjacent to center of min node"))
+            if np.abs(path[-1] - c_b).max() > 1:
+                problems.append((edge, "path end is not adjacent to center of max node"))
+            if len(path) > 1 and np.abs(np.diff(path, axis=0)).max() > 1:
+                problems.append((edge, "path is not connected"))
+        elif np.abs(c_a - c_b).max() > 1:
+            problems.append((edge, "empty path between non-adjacent centers"))
+
+        if "length" in data:
+            expected = compute_arc_length(path.reshape(-1, len(c_a)), a, b, graph)
+            if abs(data["length"] - expected) > length_tol:
+                problems.append(
+                    (edge, f"stored length {data['length']:.4f} != arc length {expected:.4f}"))
 
     return problems

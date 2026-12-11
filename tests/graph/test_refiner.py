@@ -1,38 +1,19 @@
-"""pyvane.refine: the step-based refiner reproduces refine_graph's loop (the implementation of
-create_graph before pyvane 3) exactly in 2D and 3D, checks the data's dimension, and records the
-changes as decisions."""
+"""pyvane.refinement: the refiner checks the data's dimension, its defaults per dimension, the
+z lengths, the variations of a refiner, and the decisions it records."""
 
 from pathlib import Path
 
 import numpy as np
 import pytest
-
-from pyvane import refine as ref
-from pyvane.graph import build
-from pyvane.graph.creation import assign_node_radii_and_outer_props, create_graph
-from pyvane.graph.refinement import refine_graph
-from pyvane.skeletonization import skeletonize
+from conftest import knob_refiner
 from PIL import Image
+
+from pyvane import refinement as ref
+from pyvane.graph import build
+from pyvane.skeletonization import skeletonize
 
 HERE = Path(__file__).parent
 IMAGES_2D = sorted(HERE.glob("test_image_*.png")) + [HERE / "12749_segmented.png"]
-
-
-def signature(graph):
-    """Node centers with their flags, and every edge as its two centers and its path."""
-    center = {n: tuple(np.round(np.asarray(graph.nodes[n]["center"], float), 3).tolist()) for n in graph.nodes}
-    nodes = sorted((center[n], bool(graph.nodes[n].get("border")), bool(graph.nodes[n].get("merged")))
-                   for n in graph.nodes)
-    edges = sorted((sorted((center[u], center[v])), np.asarray(d.get("path", [])).reshape(-1, len(center[u])).tolist())
-                   for u, v, d in graph.edges(data=True))
-    return nodes, edges
-
-
-def loop_graph(skeleton, label, **knobs):
-    """The graph of refine_graph's loop, as create_graph built it before pyvane 3."""
-    graph, edt_bg, _ = refine_graph(build(skeleton), label, **knobs)
-    assign_node_radii_and_outer_props(graph, edt_bg)
-    return graph
 
 
 def label_2d(path):
@@ -44,32 +25,6 @@ def label_2d(path):
 
 def labels_3d(draw):
     yield draw((24, 64, 64), [((12, 32, 4), (12, 32, 60)), ((12, 4, 30), (12, 60, 34))], 3)      # a crossing
-    yield draw((24, 64, 64), [((12, 32, 4), (12, 32, 60)), ((12, 32, 30), (12, 60, 30)),          # a T, a spur,
-                              ((12, 10, 10), (12, 16, 12)), ((6, 50, 50), (18, 50, 52))], 3)      # a short piece
-    yield draw((30, 70, 70), [((15, 10, 10), (15, 60, 60)), ((15, 10, 60), (15, 60, 10)),
-                              ((5, 35, 35), (25, 35, 35))], 4)
-
-
-KNOBS = [dict(), dict(spur_reach=2.0), dict(spur_reach=0, junction_reach=1.0), dict(tunnel_width=2.0)]
-
-
-@pytest.mark.parametrize("path", IMAGES_2D, ids=lambda p: p.name)
-@pytest.mark.parametrize("knobs", KNOBS, ids=str)
-def test_refiner_equals_the_loop_in_2d(path, knobs):
-    label = label_2d(path)
-    skeleton = skeletonize(label, method="lee")
-    expected = loop_graph(skeleton, label, **knobs)
-    assert signature(ref.from_knobs(2, **knobs).run(build(skeleton), label).graph) == signature(expected)
-    assert signature(create_graph(skeleton, label, **knobs)) == signature(expected)
-
-
-@pytest.mark.parametrize("knobs", KNOBS, ids=str)
-def test_refiner_equals_the_loop_in_3d(draw, knobs):
-    for label in labels_3d(draw):
-        skeleton = skeletonize(label, method="lee")
-        expected = loop_graph(skeleton, label, **knobs)
-        assert signature(ref.from_knobs(3, **knobs).run(build(skeleton), label).graph) == signature(expected)
-        assert signature(create_graph(skeleton, label, **knobs)) == signature(expected)
 
 
 def test_a_3d_only_step_raises_on_2d_data():
@@ -88,12 +43,12 @@ def test_defaults_per_dimension():
 
 
 def test_z_lengths(draw):
-    """The default refiner divides lengths along z by the label's elongation; create_graph's
-    refiner counts them in pixels. Both round-trip through plain data."""
-    assert ref.default(3).z_lengths == "elongation" and ref.from_knobs(3).z_lengths == "pixels"
+    """The default refiner divides lengths along z by the label's elongation; pyvane 2's refiner
+    counts them in pixels. Both round-trip through plain data."""
+    assert ref.default(3).z_lengths == "elongation" and knob_refiner(3).z_lengths == "pixels"
     collapse = next(s for s in ref.default(3).steps if isinstance(s, ref.CollapseJunctions))
     assert collapse.reach == 1.0
-    for refiner in (ref.default(3), ref.from_knobs(3)):
+    for refiner in (ref.default(3), knob_refiner(3)):
         assert ref.from_dict(refiner.to_dict()) == refiner
     with pytest.raises(ValueError, match="z_lengths"):
         ref.Refiner(z_lengths="um")
@@ -110,7 +65,8 @@ def test_z_lengths(draw):
 
 def test_edge_length_in_pixels():
     import networkx as nx
-    from pyvane.graph.util import edge_length_in_pixels
+
+    from pyvane.graph.paths import edge_length_in_pixels
     graph = nx.MultiGraph()
     graph.add_node(0, center=np.array([0, 0, 0]))
     graph.add_node(1, center=np.array([3, 0, 4]))
@@ -130,7 +86,7 @@ def test_variations_and_decisions(draw):
     assert all(isinstance(d, ref.Decision) and d.step in {s.name for s in refiner.steps + refiner.then}
                for d in result.decisions)
     assert graph.number_of_nodes() >= result.graph.number_of_nodes()       # the input is not changed
-    assert result.graph.graph["params"]["steps"][2] == ["PruneSpurs", {"reach": 3.0}]
+    assert result.graph.graph["refinement"]["steps"][2] == ["PruneSpurs", {"reach": 3.0}]
 
 
 MEASURED = {("PruneSpurs", "remove_leaf"), ("PruneSpurs", "remove_edge"), ("RemoveContacts", "remove_contact"),

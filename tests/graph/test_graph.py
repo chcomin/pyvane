@@ -2,16 +2,11 @@ from pathlib import Path
 
 import networkx as nx
 import numpy as np
+from conftest import knob_refiner
 from PIL import Image
 
-from pyvane.graph.creation import (
-    assign_node_radii_and_outer_props,
-    graph_from_skeleton,
-    map_foreground_to_graph,
-    remove_clusters,
-)
-from pyvane.graph.refinement import refine_graph, to_simple_graph
-from pyvane.metrics import metrics
+from pyvane import metrics
+from pyvane.graph import build, map_label_to_centerline, to_simple_graph
 from pyvane.skeletonization import skeletonize
 
 
@@ -49,23 +44,13 @@ def test_graph():
     bin_img = np.array(Image.open(Path(__file__).parent / "12749_segmented.png"))
     skel_img = skeletonize(bin_img, method="skimage")
 
-    init_graph = graph_from_skeleton(skel_img, keep_rings = False)
-    cond_graph = remove_clusters(init_graph)
-    simple_graph, edt_bg, trash_paths = refine_graph(cond_graph, bin_img)
+    result = knob_refiner(2).run(build(skel_img, keep_rings=False), bin_img)
+    simple_graph = result.graph
     to_simple_graph(simple_graph)
 
-    assign_node_radii_and_outer_props(simple_graph, edt_bg)
-
-    labeled_volume, id_cl_map = map_foreground_to_graph(
-        graph = simple_graph, 
-        bin_img = bin_img, 
-        edt_bg = edt_bg, 
-        edges_only = True, 
-        compactness = 0.1,
-        trash_paths = trash_paths
-        )
-
-    metrics.assign_centerline_radii(simple_graph, labeled_volume > 0)
+    labeled_volume, id_cl_map, _ = map_label_to_centerline(simple_graph, bin_img, result.removed_paths)
+    assert id_cl_map and (labeled_volume[bin_img > 0] > 0).mean() > 0.8
+    metrics.measure_edges(simple_graph, bin_img > 0)
 
     stats = check_graph_artifacts(simple_graph, return_ids=False)
     

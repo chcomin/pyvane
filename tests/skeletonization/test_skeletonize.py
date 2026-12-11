@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 from scipy import ndimage as ndi
 
-from pyvane.skeletonization import METHODS, skeletonize as skeletonize_any
+from pyvane.skeletonization import METHODS
+from pyvane.skeletonization import skeletonize as skeletonize_any
 from pyvane.skeletonization.lee import skeletonize
 
 S26 = np.ones((3, 3, 3))
@@ -112,8 +113,8 @@ def _t_shape(width, n=40, stem=14):
 
 @pytest.mark.parametrize("width", [2, 3, 4, 5, 6])
 def test_palagyi_kuba_keeps_every_branch_of_a_t(width):
-    from pyvane.graph.creation import graph_from_skeleton
-    graph = graph_from_skeleton(skeletonize_any(_t_shape(width), method="palagyi_kuba"))
+    from pyvane.graph.build import _graph_from_skeleton
+    graph = _graph_from_skeleton(skeletonize_any(_t_shape(width), method="palagyi_kuba"))
     assert sum(1 for n in graph.nodes if graph.degree(n) == 1) == 3
 
 

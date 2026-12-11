@@ -27,14 +27,16 @@ Terms (r: the label's distance transform, the local vessel radius in pixels):
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import combinations
 
 import networkx as nx
 import numpy as np
 from skimage.draw import line
 
-from pyvane.graph.util import add_path_edge, loop_erased, oriented_points
+from pyvane.graph.edit import add_path_edge
+from pyvane.graph.paths import loop_erased, oriented_points
+from pyvane.refinement.base import Decision
 
 REACH = 1.0     # sums of the two radii
 SKIP = 1.5      # candidate radii
@@ -130,7 +132,7 @@ def _outside(arm: Arm, center: np.ndarray, radius: float) -> np.ndarray:
     return arm.points[far[0]:] if len(far) else arm.points[-1:]
 
 
-def split_crossings(graph: nx.MultiGraph, edt: np.ndarray, max_bend: float) -> list[dict]:
+def _split_crossings(graph: nx.MultiGraph, edt: np.ndarray, max_bend: float) -> list[dict]:
     """Splits the crossings of a 2D graph in place (module docstring) and returns them as
     [{"nodes": the candidate's nodes, "center": (y, x), "bends": per pair}].
 
@@ -169,3 +171,26 @@ def split_crossings(graph: nx.MultiGraph, edt: np.ndarray, max_bend: float) -> l
         graph.remove_nodes_from(group)
         found.append({"nodes": tuple(group), "center": center, "bends": [bend(a, b) for a, b in pairs]})
     return found
+
+
+@dataclass(frozen=True)
+class SplitCrossings:
+    """2D only. Splits the places where two vessels at different depths cross in the image: a
+    node with four arms (or a few close junctions) whose arms pair into two nearly straight
+    lines (each pair's bend at most ``bend`` degrees) of similar widths becomes two edges that
+    pass through each other with no node, marked ``crossing=True``
+    (``_split_crossings``, vasynth E042). For branch-point counts on clean
+    images: on noisy labels it splits wrongly more often. Higher ``bend``: more crossings split,
+    more real junctions split."""
+
+    bend: float = 45.0
+    name: str = field(default="SplitCrossings", init=False, repr=False)
+    ndims: tuple = field(default=(2,), init=False, repr=False)
+
+    def prepare(self, graph, ctx):
+        pass
+
+    def __call__(self, graph, ctx):
+        found = _split_crossings(graph, ctx.edt_bg, self.bend)
+        return [Decision(self.name, "split_crossing", f["nodes"], np.atleast_2d(f["center"]),
+                         value=max(f["bends"]), threshold=self.bend) for f in found]

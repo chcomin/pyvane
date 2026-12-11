@@ -1,7 +1,11 @@
-"""Reading images as ``Volume`` objects (docs/interface_design.md, section 5.1).
+"""Reading images as ``Volume`` objects.
 
-``read_image`` reads tif, oib, lsm and czi files. ``read_czi`` also reads the optics recorded in a
-Zeiss CZI file into ``Volume.meta``:
+``read_image`` reads tif, tiff, lsm, oib and czi files by calling the reader of the file's
+format (``read_tiff``, ``read_lsm``, ``read_oib``, ``read_czi``). Every reader returns a
+``Volume``: the 2D image or 3D stack of one channel, with the pixel or voxel size (um) stored
+in the file, or unit spacing if the file has none.
+
+``read_czi`` also reads the optics recorded in a Zeiss CZI file into ``Volume.meta``:
 
 - ``numerical_aperture``: the objective's;
 - ``magnification``: the objective's nominal magnification;
@@ -21,7 +25,7 @@ stored in the file, so the graph does not depend on it (``Volume.with_axial_corr
 
 from __future__ import annotations
 
-import re
+import warnings
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -29,32 +33,75 @@ import numpy as np
 
 from pyvane.volume import Volume
 
+__all__ = ["read_czi", "read_image", "read_lsm", "read_oib", "read_tiff"]
+
 
 def read_image(path: str | Path, channel: int | str | None = None) -> Volume:
-    """Reads a 2D image or a 3D stack (tif, tiff, oib, lsm, czi) with the pixel or voxel size
-    from its metadata (unit size if the file has none; tif metadata are not standard and may be
-    misread).
+    """Reads a 2D image or a 3D stack (tif, tiff, lsm, oib, czi) with the pixel or voxel size
+    from its metadata (module docstring).
 
     Args:
         path: The file.
         channel: For a file with several channels, the channel's index (or, for czi, a part of
             its name, e.g. "488").
     """
-    from pyvane.util import img_io
     path = Path(path)
     suffix = path.suffix.lower().lstrip(".")
-    if suffix == "czi":
-        return read_czi(path, channel)
-    readers = {"tif": img_io.read_tiff, "tiff": img_io.read_tiff, "oib": img_io.read_oib, "lsm": img_io.read_lsm}
+    readers = {"tif": read_tiff, "tiff": read_tiff, "lsm": read_lsm, "oib": read_oib, "czi": read_czi}
     if suffix not in readers:
-        raise ValueError(f"cannot read '{suffix}' files; supported: tif, tiff, oib, lsm, czi")
-    data, spacing = readers[suffix](path, True)
-    data = np.squeeze(data)
-    if channel is not None:
-        data = data[channel]
-    if data.ndim not in (2, 3):
-        raise ValueError(f"{path.name}: {data.ndim} dimensions after choosing the channel; give `channel`")
-    return Volume(data, tuple(spacing)[-data.ndim:], meta={"path": str(path)})
+        raise ValueError(f"cannot read '{suffix}' files; supported: {', '.join(readers)}")
+    return readers[suffix](path, channel)
+
+
+def read_tiff(path: str | Path, channel: int | None = None) -> Volume:
+    """Reads a TIFF file. The pixel size is read from the ImageJ tags or the resolution tags;
+    tif metadata are not standard and may be misread (unit spacing if none is found).
+
+    Args:
+        path: The file.
+        channel: For a file with several channels, the channel's index.
+    """
+    import tifffile
+    path = Path(path)
+    with tifffile.TiffFile(path) as tiff:
+        data = tiff.asarray()
+        spacing = _tiff_spacing(tiff)
+    return _volume_of_channel(data, spacing, channel, path)
+
+
+def read_lsm(path: str | Path, channel: int | None = None) -> Volume:
+    """Reads a Zeiss LSM file with its voxel size.
+
+    Args:
+        path: The file.
+        channel: For a file with several channels, the channel's index.
+    """
+    import tifffile
+    path = Path(path)
+    with tifffile.TiffFile(path) as lsm:
+        data = lsm.asarray(series=0)
+        scan_info = lsm.pages[0].cz_lsm_scan_info
+        xy = float(scan_info["line_spacing"])
+        spacing = (float(scan_info["plane_spacing"]), xy, xy)
+    return _volume_of_channel(data, spacing, channel, path)
+
+
+def read_oib(path: str | Path, channel: int | None = None) -> Volume:
+    """Reads an Olympus OIB file with its pixel size. The Z spacing is not read: it is set to 1
+    with a warning.
+
+    Args:
+        path: The file.
+        channel: For a file with several channels, the channel's index.
+    """
+    import oiffile
+    path = Path(path)
+    oib = oiffile.OifFile(path)
+    data = oib.asarray()
+    info = oib.mainfile["Reference Image Parameter"]
+    warnings.warn(f"{path.name}: the Z spacing is not read from oib files; it is set to 1")
+    spacing = (1.0, float(info["HeightConvertValue"]), float(info["WidthConvertValue"]))
+    return _volume_of_channel(data, spacing, channel, path)
 
 
 def read_czi(path: str | Path, channel: int | str | None = None, axial_correction: float = 1.0) -> Volume:
@@ -76,7 +123,7 @@ def read_czi(path: str | Path, channel: int | str | None = None, axial_correctio
     names = [c.get("Name", "") for c in channels]
     dims = list(array.dims)
     data = np.asarray(array)
-    index = _channel_index(names, channel, path.name)
+    index = _czi_channel_index(names, channel, path.name)
     if "C" in dims:
         data = np.take(data, index, axis=dims.index("C"))
         dims.remove("C")
@@ -87,17 +134,68 @@ def read_czi(path: str | Path, channel: int | str | None = None, axial_correctio
         data = np.take(data, 0, axis=dims.index(axis))
         dims.remove(axis)
     data = np.transpose(data, [dims.index(d) for d in ("Z", "Y", "X") if d in dims])
-    spacing = tuple(_distance_um(root, axis) for axis in ("Z", "Y", "X") if axis in dims)
+    spacing = tuple(_czi_distance_um(root, axis) for axis in ("Z", "Y", "X") if axis in dims)
     chosen = channels[index] if channels else None
     meta = {"path": str(path), "channel": names[index] if names else None,
-            "emission_wavelength_um": _number(chosen, "EmissionWavelength", 1e-3),
-            "acquisition_mode": _text(chosen, "AcquisitionMode"),
-            **_objective(root)}
+            "emission_wavelength_um": _xml_number(chosen, "EmissionWavelength", 1e-3),
+            "acquisition_mode": _xml_text(chosen, "AcquisitionMode"),
+            **_czi_objective(root)}
     vol = Volume(data, spacing, meta)
     return vol.with_axial_correction(axial_correction) if axial_correction != 1.0 and vol.ndim == 3 else vol
 
 
-def _channel_index(names: list[str], channel, filename: str) -> int:
+# ----- shared by the tif, lsm and oib readers ---------------------------------------------------
+
+def _volume_of_channel(data: np.ndarray, spacing: tuple, channel: int | None, path: Path) -> Volume:
+    """The Volume of one channel: the data squeezed, the channel taken along the first axis, and
+    the last ``ndim`` values of ``spacing``."""
+    data = np.squeeze(data)
+    if channel is not None:
+        data = data[channel]
+    if data.ndim not in (2, 3):
+        raise ValueError(f"{path.name}: {data.ndim} dimensions after choosing the channel; give `channel`")
+    return Volume(data, tuple(spacing)[-data.ndim:], meta={"path": str(path)})
+
+
+def _tiff_spacing(tiff) -> tuple[float, float, float]:
+    """(z, y, x) spacing from the ImageJ tags (Z ``spacing``, Olympus ``HeightConvertValue`` and
+    ``WidthConvertValue`` in ``info``) or else the resolution tags; ones if neither is readable."""
+    try:
+        z = 1.0
+        n_chars = 21
+        try:
+            imagej_tags = tiff.pages[0].imagej_tags
+            if "spacing" in imagej_tags:
+                z = imagej_tags["spacing"]
+            if "info" in imagej_tags:
+                info = imagej_tags["info"]
+                k1 = info.find("HeightConvertValue")
+                if k1 != -1:
+                    text = info[k1 + n_chars:k1 + n_chars + 10]
+                    y = float(text[:text.find("\n")])
+                    k1 = info.find("WidthConvertValue")
+                    text = info[k1 + n_chars - 1:k1 + n_chars + 10 - 1]
+                    x = float(text[:text.find("\n")])
+                else:
+                    y, x = -1, -1
+        except Exception as error:
+            tags = tiff.pages[0].tags
+            if "x_resolution" in tags:
+                tag_x, tag_y = tags["x_resolution"].value, tags["y_resolution"].value
+            elif "XResolution" in tags:
+                tag_x, tag_y = tags["XResolution"].value, tags["YResolution"].value
+            else:
+                raise ValueError from error
+            y = tag_y[1] / float(tag_y[0])
+            x = tag_x[1] / float(tag_x[0])
+    except Exception:
+        z = y = x = 1.0
+    return (z, y, x)
+
+
+# ----- czi metadata -------------------------------------------------------------------------------
+
+def _czi_channel_index(names: list[str], channel, filename: str) -> int:
     if channel is None:
         if len(names) > 1:
             raise ValueError(f"{filename} has channels {names}; give `channel`")
@@ -110,28 +208,28 @@ def _channel_index(names: list[str], channel, filename: str) -> int:
     return int(channel)
 
 
-def _distance_um(root, axis: str) -> float:
+def _czi_distance_um(root, axis: str) -> float:
     node = root.find(f".//Scaling/Items/Distance[@Id='{axis}']/Value")
     if node is None:
         raise ValueError(f"no {axis} spacing in the file's metadata")
     return float(node.text) * 1e6
 
 
-def _text(node, tag: str):
+def _xml_text(node, tag: str):
     found = node.find(tag) if node is not None else None
     return found.text.strip() if found is not None and found.text else None
 
 
-def _number(node, tag: str, scale: float = 1.0):
-    text = _text(node, tag)
+def _xml_number(node, tag: str, scale: float = 1.0):
+    text = _xml_text(node, tag)
     return float(text) * scale if text else None
 
 
-def _objective(root) -> dict:
+def _czi_objective(root) -> dict:
     """The numerical aperture and magnification of the objective the image refers to."""
     ref = root.find(".//Information/Image/ObjectiveSettings/ObjectiveRef")
     objectives = root.findall(".//Information/Instrument/Objectives/Objective")
     chosen = next((o for o in objectives if ref is not None and o.get("Id") == ref.get("Id")),
                   objectives[0] if len(objectives) == 1 else None)
-    return {"numerical_aperture": _number(chosen, "LensNA"),
-            "magnification": _number(chosen, "NominalMagnification")}
+    return {"numerical_aperture": _xml_number(chosen, "LensNA"),
+            "magnification": _xml_number(chosen, "NominalMagnification")}

@@ -1,0 +1,178 @@
+"""``CollapseJunctions``: two junctions joined by a short edge merged into one."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import networkx as nx
+import numpy as np
+
+from pyvane.graph.paths import compute_arc_length, edge_length_in_pixels, loop_erased, scalar
+from pyvane.label_geometry import vessel_radius
+from pyvane.refinement.base import _pair, _recorded
+
+JUNCTION_REACH = 1.5
+
+
+@dataclass(frozen=True)
+class CollapseJunctions:
+    """Merges two junctions joined by an edge shorter than ``reach`` times the sum of their
+    radii (``_collapse_junctions``). Higher ``reach``: fewer junctions split in two, more
+    close real junctions merged."""
+
+    reach: float = JUNCTION_REACH
+    name: str = field(default="CollapseJunctions", init=False, repr=False)
+    ndims: tuple = field(default=(2, 3), init=False, repr=False)
+
+    def prepare(self, graph, ctx):
+        pass
+
+    def __call__(self, graph, ctx):
+        measured = {}
+
+        def run():
+            report = []
+            changed = _collapse_junctions(graph, ctx.radius_map, self.reach, z_scale=ctx.z_scale,
+                                                report=report)
+            for kept, merged, value, threshold in report:
+                measured[(merged,)] = measured[_pair(kept, merged)] = (value, threshold)
+            return changed
+        return _recorded(self.name, graph, run, "merge_junctions", "remove_edge", measured,
+                         unmeasured=("merge_junctions", "move_edge"))
+
+
+def _halfway_index(chain: np.ndarray) -> int:
+    """Index of the voxel of a chain of adjacent voxels nearest half its length along it."""
+    along = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(chain, axis=0), axis=1))]
+    return int(np.argmin(np.abs(along - along[-1] / 2)))
+
+
+def _is_collapsible_bridge(graph: nx.MultiGraph, u: int, v: int) -> bool:
+    """Checks, on the current graph, whether the edge u-v is a candidate bridge.
+
+    Both nodes must exist and be branching nodes (degree > 2), they must be joined by exactly
+    one edge, and ``v`` must not have a self-loop.
+    """
+    if u == v or u not in graph or v not in graph:
+        return False
+    if graph.degree(u) <= 2 or graph.degree(v) <= 2:
+        return False
+    if graph.number_of_edges(u, v) != 1:
+        return False
+    return not graph.has_edge(v, v)
+
+
+def _collapse_junctions(
+        graph: nx.MultiGraph, 
+        radius_map: np.ndarray, 
+        collapse_length_ratio_threshold: float = 1.5,
+        z_scale: float = 1.0,
+        report: list | None = None,
+        ) -> bool:
+    """Collapses short internal bridges between adjacent branching junctions.
+
+    When two high-degree nodes are connected by an edge whose length is less than
+    ``collapse_length_ratio_threshold`` times the sum of their radii, the edge is
+    collapsed and the two nodes are merged into one, which gets ``merged=True``. Iterates
+    until stable.
+
+    A bridge u-v is only collapsed when u and v are joined by exactly one edge and v has no
+    self-loop. These conditions are checked on the current graph right before each
+    collapse, since earlier collapses in the same pass change the graph. When a bridge is
+    collapsed, u moves to the voxel halfway along the bridge (from the center of u along the
+    path to the center of v), or stays if it has a self-loop; the edges of u and v are joined
+    to the new center along the bridge, without the parts that come back to a voxel
+    (``loop_erased``), so they stay on the graph's own voxels.
+
+    Args:
+        graph: The graph to modify in-place.
+        radius_map: Vessel radius map (``label_geometry.vessel_radius_map``).
+        collapse_length_ratio_threshold: An edge is collapsed if its length divided by
+            the sum of the connected node radii is below this value.
+        z_scale: How many pixels a step along z counts in the bridge length (3D;
+            ``Context.z_scale``: one over the label's elongation).
+        report: If a list, one ``(u, v, bridge length / (r_u + r_v),
+            collapse_length_ratio_threshold)`` is appended per collapse (v is merged into u).
+
+    Returns:
+        True if at least one bridge was collapsed, False otherwise.
+    """
+    if collapse_length_ratio_threshold <= 0:
+        return False
+
+    graph_changed = False
+    iteration_changed = True    
+
+    while iteration_changed:
+        iteration_changed = False
+
+        cand_bridge_edges = [
+            (u, v) for u, v in graph.edges() if _is_collapsible_bridge(graph, u, v)
+        ]
+
+        for u, v in cand_bridge_edges:
+            # Earlier collapses in this pass may have changed the graph.
+            if not _is_collapsible_bridge(graph, u, v):
+                continue
+
+            bridge_length = edge_length_in_pixels(graph, u, v, next(iter(graph[u][v])), z_scale)
+
+            # Get radii of the two branching nodes
+            r_u = vessel_radius(radius_map, graph.nodes[u]["center"])
+            r_v = vessel_radius(radius_map, graph.nodes[v]["center"])
+            
+            # Criterion: Junctions geometrically overlap into a single body
+            if bridge_length >= (r_u + r_v) * collapse_length_ratio_threshold:
+                continue
+            if report is not None:
+                report.append((u, v, bridge_length / (r_u + r_v), collapse_length_ratio_threshold))
+
+            # The merged node: halfway along the bridge, or u itself if u has a self-loop (the
+            # loop keeps its node)
+            n_dims = len(graph.nodes[u]["center"])
+            bridge_path = np.asarray(next(iter(graph[u][v].values()))["path"]).reshape(-1, n_dims)
+            chain = np.vstack([graph.nodes[u]["center"],
+                               bridge_path if u < v else bridge_path[::-1],
+                               graph.nodes[v]["center"]])
+            k = 0 if graph.has_edge(u, u) else _halfway_index(chain)
+            new_center = chain[k].astype(np.int32)
+            to_old_center = {u: chain[:k][::-1], v: chain[k + 1:]}
+
+            graph.nodes[u]["center"] = new_center
+            graph.nodes[u]["merged"] = True
+
+            # Re-join the edges of u and transfer the edges of v to u, along the bridge. The
+            # bridge u-v is dropped together with v. v has no self-loops (checked above).
+            for ref_node in (u, v):
+                for neighbor in list(graph.neighbors(ref_node)):
+                    if neighbor in (u, v):
+                        continue
+
+                    for edge_key, edge_data in list(graph[ref_node][neighbor].items()):
+                        path = np.asarray(edge_data["path"]).reshape(-1, n_dims)
+                        # Orient path so it flows ref_node -> neighbor
+                        ordered_path = path if ref_node < neighbor else path[::-1]
+                        joined = loop_erased(np.vstack([
+                            new_center, to_old_center[ref_node], ordered_path,
+                            graph.nodes[neighbor]["center"]]))
+                        new_path = joined[1:-1]
+                        # Re-orient to flow min(node) -> max(node)
+                        if u > neighbor:
+                            new_path = new_path[::-1]
+
+                        new_length = compute_arc_length(new_path, u, neighbor, graph)
+                        # Edges of u keep their key; edges of v get a new one.
+                        graph.add_edge(
+                            u,
+                            neighbor,
+                            key=edge_key if ref_node == u else None,
+                            path=new_path.astype(np.int32),
+                            length=scalar(new_length),
+                        )
+
+            # Delete v (also removes the bridge and the original edges of v)
+            graph.remove_node(v)
+            graph_changed = True
+            iteration_changed = True
+
+    return graph_changed

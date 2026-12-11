@@ -12,7 +12,7 @@ that touches the face cannot be told from the image. This module
   ``END_RADII`` tip radii make an angle of at most ``BORDER_ANGLE`` degrees with the outward
   normal of the face. Spurs that the skeleton grows along z inside axially blurred vessels
   point along z, not to an XY face;
-- marks the graph (``mark_border``): the tips of the leaf branches whose mask reaches an XY
+- marks the graph (``_mark_border``): the tips of the leaf branches whose mask reaches an XY
   face and whose end does not point away from it (at most ``MARK_ANGLE`` degrees from the
   outward normal) get ``border=True`` and are moved to the face, their path extended by the
   straight segment; every
@@ -26,18 +26,20 @@ The mask is taken from a vessel radius map (``label_geometry.vessel_radius_map``
 inside the mask. Arrays are indexed (z, y, x) or (y, x).
 """
 
+from dataclasses import dataclass, field
+
 import networkx as nx
 import numpy as np
 
-from pyvane.graph.label_geometry import vessel_radius
-from pyvane.graph.util import bresenham_3d, compute_arc_length
+from pyvane.graph.paths import bresenham_3d, compute_arc_length
+from pyvane.label_geometry import vessel_radius
 
 # A leaf points to the border if its last END_RADII tip radii make an angle of at most
 # BORDER_ANGLE degrees with the outward normal of the nearest XY face (chosen on synthetic
 # stacks with ground truth: 75 degrees kept too many spurs, 45 degrees fewer real cut vessels)
 BORDER_ANGLE = 60.0
 END_RADII = 3.0
-# The border flag (mark_border) only needs the end not to point away from the face: with
+# The border flag (_mark_border) only needs the end not to point away from the face: with
 # BORDER_ANGLE, half of the vessels cut by the face were not flagged on synthetic stacks
 # (oblique vessels, ends bent by the thinning) for no gain in precision
 MARK_ANGLE = 90.0
@@ -145,7 +147,7 @@ def _extend_to_face(graph: nx.MultiGraph, tip, radius_map: np.ndarray) -> None:
     data["length"] = float(compute_arc_length(data["path"], u, v, graph))
 
 
-def mark_border(graph: nx.MultiGraph, radius_map: np.ndarray) -> None:
+def _mark_border(graph: nx.MultiGraph, radius_map: np.ndarray) -> None:
     """Marks the vessels cut by the XY faces (in place).
 
     Every node gets ``border``: True for the tips of the leaf branches whose mask reaches an XY
@@ -185,3 +187,19 @@ def mark_border(graph: nx.MultiGraph, radius_map: np.ndarray) -> None:
         near = np.nonzero(face_distance <= TIP_TOLERANCE_RADII * radii + 1)[0]
         n_touching = sum(touches_xy_border(radius_map, path[i]) for i in near)
         data["border_fraction"] = n_touching / len(path)
+
+
+@dataclass(frozen=True)
+class MarkBorder:
+    """Marks the tips of vessels cut by the XY faces of the image (``border=True``) and moves
+    them to the face (``border._mark_border``). Housekeeping, no knob."""
+
+    name: str = field(default="MarkBorder", init=False, repr=False)
+    ndims: tuple = field(default=(2, 3), init=False, repr=False)
+
+    def prepare(self, graph, ctx):
+        pass
+
+    def __call__(self, graph, ctx):
+        _mark_border(graph, ctx.radius_map)
+        return []

@@ -1,9 +1,15 @@
-"""Utility functions for graph processing, including path tracing and arc-length calculations."""
+"""Voxel paths: lines, shortest paths, arc lengths and trims at junctions.
+
+pyvane's conventions for an edge (u, v): its ``path`` holds the voxels between the two node
+centers (both excluded), from the node of smaller index to the larger one; ``length`` is the arc
+length from one center, along the path, to the other center, in voxels.
+"""
 
 import heapq
 import itertools
 import math
-from typing import Callable
+from collections.abc import Callable
+from typing import Any
 
 import networkx as nx
 import numpy as np
@@ -89,6 +95,7 @@ def bresenham_3d(p1: np.ndarray, p2: np.ndarray) -> np.ndarray:
             
     return line
 
+
 def line_between(start: np.ndarray, end: np.ndarray) -> np.ndarray:
     """Voxels of the Bresenham line from ``start`` to ``end`` (2D or 3D), both excluded. The
     result may be empty."""
@@ -137,17 +144,6 @@ def shortest_voxel_path(
                 previous[neighbor] = voxel
                 heapq.heappush(queue, (dist + length, neighbor))
     return None
-
-
-def mask_voxel_test(mask: np.ndarray, low, high) -> Callable[[tuple], bool]:
-    """Tells whether a voxel lies in the box from ``low`` to ``high`` (both included, clipped
-    to the image) and in the mask."""
-    low = np.maximum(np.asarray(low, int), 0)
-    high = np.minimum(np.asarray(high, int), np.array(mask.shape) - 1)
-
-    def test(voxel: tuple) -> bool:
-        return all(lo <= c <= hi for c, lo, hi in zip(voxel, low, high)) and bool(mask[voxel])
-    return test
 
 
 def loop_erased(points: np.ndarray) -> np.ndarray:
@@ -221,6 +217,7 @@ def _compute_arc_length_numba(
         
     return length
 
+
 def compute_arc_length(path: np.ndarray, u: int, v: int, graph: nx.MultiGraph) -> float:
     """Computes the arc-length of an edge, bridging the gaps to node centers.
 
@@ -245,7 +242,8 @@ def compute_arc_length(path: np.ndarray, u: int, v: int, graph: nx.MultiGraph) -
     center_u = np.array(graph.nodes[u]["center"], dtype=np.int32)
     center_v = np.array(graph.nodes[v]["center"], dtype=np.int32)
 
-    return _compute_arc_length_numba(path, center_u, center_v)    
+    return _compute_arc_length_numba(path, center_u, center_v)
+
 
 def edge_length_in_pixels(graph: nx.MultiGraph, u: int, v: int, key, z_scale: float = 1.0) -> float:
     """Arc length of an edge, from one node center along the path to the other (as ``length``),
@@ -261,59 +259,6 @@ def edge_length_in_pixels(graph: nx.MultiGraph, u: int, v: int, key, z_scale: fl
     points[:, 0] *= z_scale
     return float(np.linalg.norm(np.diff(points, axis=0), axis=1).sum())
 
-def calculate_edge_lengths(graph: nx.MultiGraph) -> None:
-    """Computes and assigns arc-length to every edge in the graph in-place.
-
-    Args:
-        graph: Graph whose edges are annotated with a ``length`` attribute.
-    """
-    for u, v, key, data in graph.edges(keys=True, data=True):
-        graph[u][v][key]["length"] = compute_arc_length(data["path"], u, v, graph)
-
-def find_inconsistent_edges(
-        graph: nx.MultiGraph, length_tol: float = 1e-4) -> list[tuple[tuple, str]]:
-    """Checks that every edge follows the path and length conventions of pyvane.
-
-    The conventions are: the ``path`` of an edge excludes the node centers and runs from the
-    node of smaller index to the node of larger index; consecutive path voxels, and each path
-    end and its node center, are adjacent (Chebyshev distance <= 1); ``length`` is the arc
-    length from one center, along the path, to the other center.
-
-    Args:
-        graph: Graph whose nodes have ``center`` and whose edges have ``path`` and
-            ``length`` attributes.
-        length_tol: Tolerance for the comparison between the stored and the recomputed
-            length.
-
-    Returns:
-        A list of ((u, v, key), message) for the edges that break a convention. Empty if the
-        graph is consistent.
-    """
-    problems = []
-    for u, v, key, data in graph.edges(keys=True, data=True):
-        a, b = min(u, v), max(u, v)
-        path = np.asarray(data["path"])
-        c_a = np.asarray(graph.nodes[a]["center"])
-        c_b = np.asarray(graph.nodes[b]["center"])
-        edge = (a, b, key)
-
-        if len(path) > 0:
-            if np.abs(path[0] - c_a).max() > 1:
-                problems.append((edge, "path start is not adjacent to center of min node"))
-            if np.abs(path[-1] - c_b).max() > 1:
-                problems.append((edge, "path end is not adjacent to center of max node"))
-            if len(path) > 1 and np.abs(np.diff(path, axis=0)).max() > 1:
-                problems.append((edge, "path is not connected"))
-        elif np.abs(c_a - c_b).max() > 1:
-            problems.append((edge, "empty path between non-adjacent centers"))
-
-        if "length" in data:
-            expected = compute_arc_length(path.reshape(-1, len(c_a)), a, b, graph)
-            if abs(data["length"] - expected) > length_tol:
-                problems.append(
-                    (edge, f"stored length {data['length']:.4f} != arc length {expected:.4f}"))
-
-    return problems
 
 @njit
 def get_euclidean_trim_indices(
@@ -401,6 +346,7 @@ def get_euclidean_trim_indices(
 
     return trim_u, trim_v
 
+
 def get_outer_path_radii(
         graph: nx.MultiGraph,
         u: int,
@@ -455,135 +401,6 @@ def get_outer_path_radii(
     
     return np.mean(edt_vals), np.min(edt_vals)
 
-def map_centerline_labels_to_edges(
-        labeled_volume: np.ndarray, id_cl_map: dict) -> tuple[np.ndarray, dict]:
-    """Collapses per-pixel centerline labels into per-edge labels.
-
-    Replaces each per-pixel label in ``labeled_volume`` with a single shared label for
-    the entire edge, so all pixels belonging to the same edge share one ID.
-
-    Args:
-        labeled_volume: Integer array with one unique label per centerline pixel, as
-            produced by ``map_foreground_to_graph``.
-        id_cl_map: Mapping from per-pixel label IDs to edge and centerline-index data.
-
-    Returns:
-        A tuple (labeled_elems, id_edge_map). ``labeled_elems`` is a new integer array
-        with per-edge labels. ``id_edge_map`` maps each new label ID to the
-        corresponding edge identifier tuple (u, v, key).
-    """
-
-    # Create map from edge_id to list of label_ids (multiple labels usually belong to the same edge)
-    edge_ids_map = {}
-    for label_id, edge_data in id_cl_map.items():
-        edge_id = edge_data["edge"]
-        if edge_id not in edge_ids_map:
-            edge_ids_map[edge_id] = []    
-        edge_ids_map[edge_id].append(label_id)
-
-    # Initialize mapping array where index == value (Nodes inherently map to themselves)
-    max_id = labeled_volume.max()
-    mapping = np.arange(max_id + 1, dtype=np.int32)
-    
-    # Find node IDs (for calculating current_id)
-    ids = set(np.unique(labeled_volume).tolist())
-    ids.discard(0)
-    node_ids = ids - set(id_cl_map.keys())
-
-    # Update mapping array for edges
-    current_id = max(node_ids) + 1 if node_ids else 1    
-    id_edge_map = {}
-    
-    for edge_id, label_ids in edge_ids_map.items():
-        for label_id in label_ids:
-            mapping[label_id] = current_id # Instant 1D update
-        id_edge_map[current_id] = edge_id
-        current_id += 1
-
-    # 4. Instantly project to 3D volume
-    labeled_elems = mapping[labeled_volume]
-
-    return labeled_elems, id_edge_map
-
-def construct_attribute_volume(
-        graph: nx.MultiGraph, 
-        labeled_volume: np.ndarray, 
-        id_cl_map: dict | None = None,
-        id_edge_map: dict | None = None, 
-        edge_attr: str | None = None,
-        id_node_map: dict | None = None, 
-        node_attr: str | None = None, 
-        ) -> np.ndarray:
-    """Constructs a volume where each voxel holds the value of a graph attribute.
-
-    Uses a lookup table indexed by ``labeled_volume`` to map each label ID to the
-    specified edge or node attribute. Background voxels (label 0) are set to NaN.
-
-    Args:
-        graph: The graph containing the attribute values.
-        labeled_volume: Integer array assigning each foreground voxel to a label ID.
-        id_cl_map: Per-pixel centerline label map (mutually exclusive with
-            ``id_edge_map``).
-        id_edge_map: Per-edge label map (mutually exclusive with ``id_cl_map``).
-        edge_attr: Name of the edge attribute to map. Required when ``id_edge_map`` or
-            ``id_cl_map`` is provided.
-        id_node_map: Per-node label map.
-        node_attr: Name of the node attribute to map. Required when ``id_node_map`` is
-            provided.
-
-    Returns:
-        Float32 array with the same shape as ``labeled_volume`` where each voxel holds
-        the attribute value of its assigned graph element, or NaN for background.
-
-    Raises:
-        ValueError: If required arguments are missing or mutually exclusive arguments
-            are both provided.
-    """
-    
-    if id_node_map is None and id_edge_map is None and id_cl_map is None:
-        raise ValueError("At least one of id_node_map, id_edge_map, or id_cl_map must be provided.")
-    
-    if id_cl_map is not None and id_edge_map is not None:
-        raise ValueError("id_cl_map and id_edge_map are mutually exclusive.")
-    
-    if id_node_map is not None and node_attr is None:
-        raise ValueError("node_attr must be specified if id_node_map is provided.")
-    
-    if (id_edge_map is not None or id_cl_map is not None) and edge_attr is None:
-        raise ValueError("edge_attr must be specified if id_edge_map or id_cl_map is provided.")
-    
-    # Build a lookup table up to the max ID found in the volume
-    max_id = max(
-        max(id_map) for id_map in [id_node_map, id_edge_map, id_cl_map] if id_map is not None
-        )
-    
-    lookup = np.zeros(max_id + 1, dtype=np.float32)
-
-    # Set Background to NaN
-    lookup[:] = np.nan
-
-    if id_node_map is not None:
-        for label_id, node_id in id_node_map.items():
-            val = graph.nodes[node_id][node_attr]
-            lookup[label_id] = val
-
-    if id_edge_map is not None:
-        for label_id, edge_data in id_edge_map.items():
-            u, v, key = edge_data
-            val = graph[u][v][key][edge_attr]            
-            lookup[label_id] = val
-
-    elif id_cl_map is not None:
-        for label_id, edge_data in id_cl_map.items():
-            u, v, key = edge_data["edge"]
-            idx = edge_data["abs_idx"]
-            val = graph[u][v][key][edge_attr][idx]
-            lookup[label_id] = val
-
-    # Project it to the full 3D volume
-    attribute_volume = lookup[labeled_volume]
-
-    return attribute_volume
 
 def oriented_points(graph: nx.MultiGraph, u, v, k, start) -> np.ndarray:
     """The voxels of edge (u, v, k) from node ``start`` to the other node, both centers included
@@ -598,16 +415,19 @@ def oriented_points(graph: nx.MultiGraph, u, v, k, start) -> np.ndarray:
     return np.vstack([a, path, b])
 
 
-def add_path_edge(graph: nx.MultiGraph, u, v, points_from_u: np.ndarray, **attrs) -> None:
-    """Adds edge (u, v) whose path (the voxels between the two centers) is given from u, with
-    pyvane's conventions: the path is stored from the node of smaller id to the larger one, and
-    ``length`` is the arc length of the centers joined by the path. Every step that adds edges
-    must follow them: other functions (e.g. the degree-2 merge) rely on the path's direction."""
-    ndim = len(graph.nodes[u]["center"])
-    path = np.asarray(points_from_u).reshape(-1, ndim).astype(int)
-    chain = np.vstack([np.asarray(graph.nodes[u]["center"], float), path,
-                       np.asarray(graph.nodes[v]["center"], float)])
-    attrs["length"] = float(np.linalg.norm(np.diff(chain, axis=0), axis=1).sum())
-    if v < u:
-        path = path[::-1]
-    graph.add_edge(u, v, path=path, **attrs)
+def scalar(val: Any) -> Any:
+    """Converts a 0-dim numpy array to a Python scalar value.
+
+    If `val` is not a 0-dim array, it is returned unchanged.
+
+    Args:
+        val: Value to convert. Can be a 0-dim numpy array or any other type.
+
+    Returns:
+        A Python scalar if `val` is a 0-dim array, otherwise `val` unchanged.
+    """
+
+    if hasattr(val, "item"):
+        return val.item()
+    else:
+        return val

@@ -1,14 +1,12 @@
-"""The refine_graph knobs are relative to the vessel radius: a phantom drawn at twice the size
+"""The refinement knobs are relative to the vessel radius: a phantom drawn at twice the size
 gives the same graph with the same values."""
 
 import networkx as nx
 import numpy as np
 import pytest
-from conftest import draw_tubes
+from conftest import draw_tubes, knob_graph
 
-from pyvane.graph.creation import graph_from_skeleton, remove_clusters
-from pyvane.graph.label_geometry import vessel_radius, vessel_radius_map
-from pyvane.graph.refinement import refine_graph
+from pyvane.label_geometry import vessel_radius, vessel_radius_map
 from pyvane.skeletonization import skeletonize
 
 
@@ -60,7 +58,7 @@ def _counts(graph):
 
 def _refine(img, **knobs):
     skeleton = skeletonize(img)
-    graph, _, _ = refine_graph(remove_clusters(graph_from_skeleton(skeleton)), img, **knobs)
+    graph = knob_graph(skeleton, img, **knobs)
     return _counts(graph)
 
 

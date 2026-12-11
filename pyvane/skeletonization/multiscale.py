@@ -29,9 +29,18 @@ import numpy as np
 from numba import njit
 from scipy.ndimage import distance_transform_edt
 
-from pyvane.skeletonization._topology import (_ADJ6, _ADJ6_PTR, _ADJ26, _ADJ26_PTR, _IN_N18,
-                                              _IS_N6, _OFFSETS, _is_endpoint, _is_simple,
-                                              _neighborhood)
+from pyvane.skeletonization._topology import (
+    _ADJ6,
+    _ADJ6_PTR,
+    _ADJ26,
+    _ADJ26_PTR,
+    _IN_N18,
+    _IS_N6,
+    _OFFSETS,
+    _is_endpoint,
+    _is_simple,
+    _neighborhood,
+)
 
 COVER_EPS = 1e-3    # relative margin before a scaled ball counts as covered
 

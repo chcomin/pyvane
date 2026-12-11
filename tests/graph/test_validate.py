@@ -1,48 +1,45 @@
-"""The step callback of refine_graph and the invariants of check_graph."""
+"""The refiner's callback and the invariants of check_graph."""
 
 from pathlib import Path
 
 import networkx as nx
 import numpy as np
+from conftest import knob_refiner
 from PIL import Image
 
-from pyvane.graph.creation import graph_from_skeleton, remove_clusters
-from pyvane.graph.refinement import refine_graph
+from pyvane.graph import build
 from pyvane.graph.validate import check_graph, find_repeated_voxels
 from pyvane.skeletonization import skeletonize
 
-STEPS = ["degree_two", "false_anastomoses", "leaves", "collapse", "tunnels"]
+STEPS = ["MergeDegreeTwo", "RemoveContacts", "PruneSpurs", "CollapseJunctions", "MergeTunnels"]
 
 
-def _condensed():
+def _raw():
     bin_img = np.array(Image.open(Path(__file__).parent / "12749_segmented.png")) > 0
-    skel = skeletonize(bin_img, method="skimage")
-    return bin_img, remove_clusters(graph_from_skeleton(skel))
+    return bin_img, build(skeletonize(bin_img, method="skimage"))
 
 
-def test_step_callback_reports_every_step_and_the_graph_stays_valid():
-    bin_img, cond = _condensed()
+def test_callback_reports_every_step_and_the_graph_stays_valid():
+    bin_img, raw = _raw()
     calls = []
 
-    def cb(step, graph, changed, trash):
-        calls.append((step, changed, len(trash)))
+    def cb(step, graph, decisions):
+        calls.append((step, bool(decisions)))
         # between steps degree-2 nodes may exist (they are merged at the start of each pass)
         assert check_graph(graph, bin_img, allow_degree_two=True, min_inside=0.0) == []
 
-    graph, _, trash = refine_graph(cond, bin_img, step_callback=cb)
+    result = knob_refiner(2).run(raw, bin_img, callback=cb)
     names = [c[0] for c in calls]
-    n_pass = len(names) // len(STEPS)
-    assert names == STEPS * n_pass and n_pass >= 2
-    # the last pass changes nothing; every trash path was reported to the callback
-    assert not any(c[1] for c in calls[-len(STEPS):])
-    assert sum(c[2] for c in calls) == len(trash)
-    assert check_graph(graph, bin_img, min_inside=0.0) == []
+    assert names == STEPS * result.passes + ["MarkBorder"] and result.passes >= 2
+    # the last pass changes nothing
+    assert not any(c[1] for c in calls[-len(STEPS) - 1:-1])
+    assert check_graph(result.graph, bin_img, min_inside=0.0) == []
 
 
 def test_callback_does_not_change_the_result():
-    bin_img, cond = _condensed()
-    a, _, _ = refine_graph(cond, bin_img)
-    b, _, _ = refine_graph(cond, bin_img, step_callback=lambda *args: None)
+    bin_img, raw = _raw()
+    a = knob_refiner(2).run(raw, bin_img).graph
+    b = knob_refiner(2).run(raw, bin_img, callback=lambda *args: None).graph
 
     def summary(g):
         nodes = {n: tuple(c) for n, c in g.nodes(data="center")}
@@ -75,7 +72,7 @@ def test_check_graph_finds_violations():
     r = nx.MultiGraph()
     r.add_node(0, center=np.array([0, 0, 0]))
     ring = np.array([[0, 1, 0], [1, 1, 0], [1, 0, 0]])
-    from pyvane.graph.util import compute_arc_length
+    from pyvane.graph.paths import compute_arc_length
     r.add_edge(0, 0, path=ring, length=0.0)
     r[0][0][0]["length"] = compute_arc_length(ring, 0, 0, r)
     assert check_graph(r) == []

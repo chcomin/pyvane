@@ -14,8 +14,9 @@ the centre of one node, along the path, to the centre of the other.
 
 import networkx as nx
 import numpy as np
-from pyvane.graph.refinement import collapse_internal_bridges, remove_degree_two_nodes
-from pyvane.graph.util import calculate_edge_lengths
+
+from pyvane.graph.edit import merge_degree_two_nodes, set_edge_lengths
+from pyvane.refinement.junctions import _collapse_junctions
 
 
 def line(x0, x1):
@@ -46,7 +47,7 @@ def test_remove_degree_two_nodes_length():
     g.add_node(0, center=np.array([0, 0, 8]))
     g.add_edge(1, 2, path=line(3, 1), length=4.0)  # from 1 (x=4) to 2 (x=0)
     g.add_edge(0, 1, path=line(7, 5), length=4.0)  # from 0 (x=8) to 1 (x=4)
-    remove_degree_two_nodes(g)
+    merge_degree_two_nodes(g)
     ((u, v, data),) = g.edges(data=True)
     assert abs(data["length"] - true_length(g, u, v, data["path"])) < 1e-6, data["length"]
     assert abs(data["length"] - 8.0) < 1e-6, data["length"]
@@ -83,7 +84,7 @@ def bridge_graph(with_self_loop=False):
             np.int32,
         )
         g.add_edge(5, 5, path=loop)
-    calculate_edge_lengths(g)
+    set_edge_lengths(g)
     return g
 
 
@@ -96,7 +97,7 @@ def test_collapse_internal_bridges_transferred_edge_length():
     go from min(u, neighbor) to max(u, neighbor). With neighbor < u the ends are swapped.
     """
     g = bridge_graph()
-    collapse_internal_bridges(g, EDT, collapse_length_ratio_threshold=1.0)
+    _collapse_junctions(g, EDT, collapse_length_ratio_threshold=1.0)
     assert 6 not in g, "the bridge was not collapsed"
     wrong = [
         (u, v, round(d["length"], 3), round(true_length(g, u, v, d["path"]), 3))
@@ -112,7 +113,7 @@ def test_collapse_internal_bridges_self_loop_length():
     path and the new centre.
     """
     g = bridge_graph(with_self_loop=True)
-    collapse_internal_bridges(g, EDT, collapse_length_ratio_threshold=1.0)
+    _collapse_junctions(g, EDT, collapse_length_ratio_threshold=1.0)
     assert 6 not in g, "the bridge was not collapsed"
     loops = [(u, d) for u, v, d in g.edges(data=True) if u == v]
     assert loops, "the self-loop was removed"
@@ -149,8 +150,8 @@ def test_collapse_internal_bridges_does_not_raise():
         g.add_node(n, center=np.array(c))
     for u, v in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 2), (1, 3), (3, 4), (3, 5)]:
         g.add_edge(u, v, path=np.zeros((0, 3), np.int32))
-    calculate_edge_lengths(g)
-    collapse_internal_bridges(g, np.full((20, 20, 20), 3.0), collapse_length_ratio_threshold=1.0)
+    set_edge_lengths(g)
+    _collapse_junctions(g, np.full((20, 20, 20), 3.0), collapse_length_ratio_threshold=1.0)
 
 
 def test_calculate_edge_lengths_node_order():
@@ -163,7 +164,7 @@ def test_calculate_edge_lengths_node_order():
     g.add_node(1, center=np.array([0, 0, 8]))  # inserted first
     g.add_node(0, center=np.array([0, 0, 0]))
     g.add_edge(1, 0, path=line(1, 7))  # stored from 0 (x=0) to 1 (x=8)
-    calculate_edge_lengths(g)
+    set_edge_lengths(g)
     ((_, _, d),) = g.edges(data=True)
     assert abs(d["length"] - 8.0) < 1e-6, d["length"]
 

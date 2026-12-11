@@ -1,21 +1,19 @@
-"""Tests of the refine_graph knobs (leaves, split junctions, tunnels) and of to_simple_graph."""
+"""Tests of the refinement knobs (leaves, split junctions, tunnels; pyvane 2's refinement,
+``conftest.knob_refiner``) and of to_simple_graph."""
 
 import networkx as nx
 import numpy as np
 import pytest
 from conftest import draw_tubes as draw
+from conftest import knob_refiner
 
-from pyvane.graph.creation import graph_from_skeleton, remove_clusters
-from pyvane.graph.refinement import refine_graph, to_simple_graph
+from pyvane.graph import build, to_simple_graph
 from pyvane.graph.validate import check_graph
 from pyvane.skeletonization import skeletonize
 
 
-def _refine(img, **knobs):
-    skeleton = skeletonize(img)
-    condensed = remove_clusters(graph_from_skeleton(skeleton))
-    graph, _, _ = refine_graph(condensed, img, **knobs)
-    return graph
+def _refine(img, callback=None, **knobs):
+    return knob_refiner(img.ndim, **knobs).run(build(skeletonize(img)), img, callback=callback).graph
 
 
 def _counts(graph):
@@ -59,7 +57,7 @@ def test_self_loop_around_a_hole_becomes_a_leaf_to_its_far_point():
     # a T whose branch ends just past a hole: its skeleton is a self-loop around the hole
     img = draw((17, 60, 80), [((8, 20, 5), (8, 20, 75)), ((8, 20, 40), (8, 50, 40))], 4)
     img[:, 40:45, 39:42] = False
-    condensed = remove_clusters(graph_from_skeleton(skeletonize(img)))
+    condensed = build(skeletonize(img))
     assert any(u == v for u, v in condensed.edges())
     graph = _refine(img)
     assert _counts(graph) == {"branch_points": 1, "leaves": 3, "multi_pairs": 0}
@@ -74,7 +72,7 @@ def test_a_component_made_of_one_tight_self_loop_is_kept():
     # a small closed ring of tubes: one node with a self-loop whose halves are close
     corners = [(8, 12, 12), (8, 12, 26), (8, 26, 26), (8, 26, 12)]
     img = draw((17, 40, 40), list(zip(corners, corners[1:] + corners[:1])), 3)
-    condensed = remove_clusters(graph_from_skeleton(skeletonize(img)))
+    condensed = build(skeletonize(img))
     assert [u == v for u, v in condensed.edges()] == [True]
     graph = _refine(img)
     assert graph.number_of_edges() == 1 and _counts(graph)["leaves"] == 2
@@ -108,11 +106,11 @@ def test_z_spurs_are_removed_and_the_real_branch_is_kept(scale):
 def test_callback_reports_the_steps_of_the_knobs():
     img = _tube_with_hole(3)
     steps = []
-    _refine(img, step_callback=lambda step, *rest: steps.append(step))
-    assert steps[:5] == ["degree_two", "false_anastomoses", "leaves", "collapse", "tunnels"]
+    _refine(img, callback=lambda step, *rest: steps.append(step))
+    assert steps[:5] == ["MergeDegreeTwo", "RemoveContacts", "PruneSpurs", "CollapseJunctions", "MergeTunnels"]
     steps.clear()
-    _refine(img, spur_reach=0.0, step_callback=lambda step, *rest: steps.append(step))
-    assert "leaves" not in steps
+    _refine(img, spur_reach=0.0, callback=lambda step, *rest: steps.append(step))
+    assert "PruneSpurs" not in steps
 
 
 def test_to_simple_graph_keeps_the_longest_of_parallel_edges_and_no_loops():

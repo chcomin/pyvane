@@ -4,7 +4,7 @@ import networkx as nx
 import numpy as np
 import pytest
 
-from pyvane import refine as ref
+from pyvane import refinement as ref
 from pyvane.graph import build
 from pyvane.graph.validate import check_graph
 from pyvane.skeletonization import skeletonize
