@@ -99,22 +99,23 @@ def _leaf_points(graph: nx.MultiGraph, parent, tip, data: dict) -> np.ndarray:
 def _place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: ProjectionGuide,
                     match_distance: float = 3.0, direction_length: float = 3.0,
                     z_scale: float = 1.0) -> None:
-    """Moves the tips of the leaf branches of a 3D graph, in place (the method of
-    ``PlaceLeafTips``).
+    """Moves the tips of the leaf branches of a 3D graph, in place (the method of ``PlaceLeafTips``).
 
     For every leaf: (1) the points of its end that lie more than one leaf radius off the vessel's
-    axis along z (``_off_axis_tail``) are cut; (2) if a guide tip lies within ``match_distance``
-    leaf radii of the new tip within the plane, ahead of it and with its branch pointing the same
-    way, the tip is moved to that guide tip, at the depth of the new tip, provided the straight
-    segment between them lies in the label. Guide tips are matched nearest first, each to one leaf.
-    All distances are in units of the mean in-plane radius along the leaf.
+    axis along z (``_off_axis_tail``) are cut; (2) if a guide tip lies within ``match_distance`` leaf
+    radii of the new tip within the plane, ahead of it and with its branch pointing the same way,
+    the tip is moved to that guide tip, at the depth of the new tip, provided the straight segment
+    between them lies in the label. Guide tips are matched nearest first, each to one leaf. All
+    distances are in units of the mean in-plane radius along the leaf.
 
-    Args: graph: The graph, changed in place. radius_map: The vessel radius map of the label
-        (``label_geometry.vessel_radius_map``). guide: The projection guide of the label
-        (``projection_guide``). match_distance: The largest in-plane distance between a tip and its
-        guide tip, in leaf radii. direction_length: The length of the end of a branch used for its
-        direction, in leaf radii. z_scale: How many pixels a step along z counts in the distance of
-        a point to the axis: the slice spacing over the pixel size (``Context.z_step_pixels``).
+    Args:
+        graph: The graph, changed in place.
+        radius_map: The vessel radius map of the label (``label_geometry.vessel_radius_map``).
+        guide: The projection guide of the label (``projection_guide``).
+        match_distance: The largest in-plane distance between a tip and its guide tip, in leaf radii.
+        direction_length: The length of the end of a branch used for its direction, in leaf radii.
+        z_scale: How many pixels a step along z counts in the distance of a point to the axis: the
+            slice spacing over the pixel size (``Context.z_step_pixels``).
     """
     leaves = []         # (tip, parent, key, points cut at the z tail, radius, n points cut)
     for tip in [node for node in graph.nodes if graph.degree(node) == 1]:

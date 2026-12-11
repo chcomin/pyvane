@@ -125,12 +125,16 @@ class Refiner:
             callback: Callable[[str, nx.MultiGraph, list[Decision]], None] | None = None) -> RefineResult:
         """Refines a copy of ``graph``; the graph given is not changed.
 
-        Args: graph: The graph of a skeleton, as made by ``pyvane.graph.build``. label: The binary
-            label the skeleton was made from, an array or a Volume. spacing: The pixel or voxel size
-            in micrometres, for an array. contrast: The image contrast on the label's grid, for the
-            steps that read it (``CutDippedZBridges``). callback: A function called after each call
-            of a step as ``callback(step_name, graph, decisions)``, to follow the refinement. It
-            must not change the graph.
+        Args:
+            graph: The graph of a skeleton, as made by ``pyvane.graph.build``.
+            label: The binary label the skeleton was made from, an array or a Volume.
+            spacing: The pixel or voxel size in micrometres, for an array.
+            contrast: The local contrast of the image on the label's grid
+                (``segmentation.local_contrast``, sharpened with ``segmentation.sharpen_axially`` when
+                the label was), for the steps that read it (``CutDippedZBridges``).
+            callback: A function called after each call of a step as
+                ``callback(step_name, graph, decisions)``, to follow the refinement. It must not change
+                the graph.
 
         Returns:
             The refined graph, with ``graph.graph`` also recording the refiner (``"refinement"``, as

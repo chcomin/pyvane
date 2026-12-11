@@ -115,15 +115,19 @@ def _prune_leaves(graph: nx.MultiGraph, edt_bg: np.ndarray, radius_map: np.ndarr
     to it (``border.is_border_leaf``). A node always keeps at least two edges, the longest leaves
     being kept for that. Finally, nodes left with two edges are merged.
 
-    Args: graph: The graph, changed in place. edt_bg: The distance of each label voxel to the
-        background, for the removed paths. radius_map: The vessel radius map of the label
-        (``label_geometry.vessel_radius_map``). guide: The projection guide of the label
-        (``projection_guide``), in 3D; None for no matching, as in 2D. spur_reach: The reach, in
-        parent radii, below which an unmatched leaf is removed. match_distance: The largest in-plane
-        distance between a leaf tip and a guide tip, in parent radii. direction_length: The length
-        of the end of a branch used for its direction, in parent radii. keep_rings: Whether isolated
-        loops are kept when nodes of degree two are merged. report: If a list, ``(parent, tip, reach
-        / parent radius, spur_reach)`` is appended to it for every removed leaf.
+    Args:
+        graph: The graph, changed in place.
+        edt_bg: The distance of each label voxel to the background, for the removed paths.
+        radius_map: The vessel radius map of the label (``label_geometry.vessel_radius_map``).
+        guide: The projection guide of the label (``projection_guide``), in 3D; None for no
+            matching, as in 2D.
+        spur_reach: The reach, in parent radii, below which an unmatched leaf is removed.
+        match_distance: The largest in-plane distance between a leaf tip and a guide tip, in parent
+            radii.
+        direction_length: The length of the end of a branch used for its direction, in parent radii.
+        keep_rings: Whether isolated loops are kept when nodes of degree two are merged.
+        report: If a list, ``(parent, tip, reach / parent radius, spur_reach)`` is appended to it for
+            every removed leaf.
 
     Returns:
         Whether any branch was removed, and the paths of the removed branches outside the

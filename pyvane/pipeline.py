@@ -60,8 +60,9 @@ def extract(label, spacing=None, *, skeleton_method: str = "lee", refiner: Refin
         skeleton_method: The skeletonization method, one of ``pyvane.skeletonization.METHODS``.
         refiner: The refiner; None uses ``pyvane.refinement.default`` for the label's dimension.
         measure: Whether the edges are measured.
-        contrast: The image contrast on the label's grid, for the refinement steps that read it
-            (``CutDippedZBridges``).
+        contrast: The local contrast of the image on the label's grid
+            (``segmentation.local_contrast``, sharpened with ``segmentation.sharpen_axially`` when
+            the label was), for the refinement steps that read it (``CutDippedZBridges``).
     """
     label = as_volume(label, spacing)
     label = Volume(np.asarray(label.data, bool), label.spacing, label.meta)

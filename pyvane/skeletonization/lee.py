@@ -97,10 +97,11 @@ def skeletonize(image: np.ndarray, elongation: float = 1.0) -> np.ndarray:
     labels mostly to short branches at the cut faces of a section. The same erosion removes the
     one-voxel fins of the label's surface, which is why this method gives few spurs.
 
-    Args: image: The binary image, of any dtype; nonzero values belong to the object. elongation:
-        Only for 3D images: how many times taller than wide the label is along z. The label is
-        thinned as if its z coordinates were divided by this factor; 1 thins at the same speed from
-        every side.
+    Args:
+        image: The binary image, of any dtype; nonzero values belong to the object.
+        elongation: Only for 3D images: how many times taller than wide the label is along z. The
+            label is thinned as if its z coordinates were divided by this factor; 1 thins at the
+            same speed from every side.
 
     Returns:
         The boolean skeleton, with the shape of ``image``.
