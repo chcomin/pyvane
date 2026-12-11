@@ -1,7 +1,7 @@
 # %% [markdown]
 # # Vessels cut by the XY faces of the image
 #
-# `pyvane.graph.border`: the thinning treats the outside of the image as background, so the
+# `pyvane.refinement.border`: the thinning treats the outside of the image as background, so the
 # skeleton of a vessel cut by an image face stops up to about one radius before the face.
 #
 # - Leaf branches whose mask reaches an XY face (tip within 2 radii + 1 voxel of the face and
@@ -29,7 +29,7 @@ from labels import Sample, Scene, side_branch  # noqa: E402
 from pipeline import OFF  # noqa: E402
 from report import Report  # noqa: E402
 
-from pyvane import refine as ref  # noqa: E402
+from pyvane import refinement as ref  # noqa: E402
 
 report = Report("04_border")
 SPUR_VALUES = [OFF, 2.0, 2.5]

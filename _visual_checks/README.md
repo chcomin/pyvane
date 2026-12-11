@@ -1,12 +1,12 @@
 # Visual checks of the refinement steps
 
 Small synthetic labels, built to isolate one situation each, run through `pyvane.graph.build`
-and a `pyvane.refine.Refiner` to check by eye that each step does what it should and to spot
+and a `pyvane.refinement.Refiner` to check by eye that each step does what it should and to spot
 its side effects. These are development checks, not examples: the labels are not realistic
 vessels.
 
 Each figure sweeps one step's knob in the default refiner of the label's dimension
-(`refine.default(ndim)`): the step is replaced by one with that knob value, "off" leaves it
+(`refinement.default(ndim)`): the step is replaced by one with that knob value, "off" leaves it
 out, and a step the default lacks (the 2D options) is added at the end. The labels have unit
 spacing, so lengths are in voxels.
 

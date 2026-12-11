@@ -1,7 +1,7 @@
 # %% [markdown]
 # # PruneSpurs: leaf branches
 #
-# Rule (`PruneSpurs(reach)`, `guided.prune_leaves`): a leaf branch is removed if it reaches
+# Rule (`PruneSpurs(reach)`, `pyvane.refinement.spurs`): a leaf branch is removed if it reaches
 # less than `reach` parent radii out of its parent vessel in the image plane (the bulge length:
 # largest in-plane distance to the parent centerline, minus the parent radius, plus the tip
 # radius; the parent radius is the mean radius along the parent centerline). Exceptions:
@@ -12,7 +12,7 @@
 # - a leaf whose label reaches an XY face and whose end points to it is kept (`border.py`).
 #
 # Sweep: off (the step left out), 1.5, 2 (the 3D default), 2.5 (the 2D default), 4. The
-# other steps are those of the default refiner of the dimension (`refine.default(ndim)`).
+# other steps are those of the default refiner of the dimension (`refinement.default(ndim)`).
 #
 # Units: pyvane measures radii with the distance transform, about r + 1 for a tube drawn
 # with radius r (the distance from the axis to the nearest background voxel). The scenes below
@@ -34,7 +34,7 @@ from labels import Sample, Scene, side_branch  # noqa: E402
 from pipeline import OFF  # noqa: E402
 from report import Report  # noqa: E402
 
-from pyvane import refine as ref  # noqa: E402
+from pyvane import refinement as ref  # noqa: E402
 
 report = Report("01_spur_reach")
 SPUR_VALUES = [OFF, 1.5, 2.0, 2.5, 4]

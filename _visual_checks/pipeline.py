@@ -1,7 +1,7 @@
-"""Runs pyvane's refiner (``pyvane.refine``) on a label and summarizes the graph.
+"""Runs pyvane's refiner (``pyvane.refinement``) on a label and summarizes the graph.
 
 A graph is made by ``pyvane.graph.build`` on the label's Lee skeleton, then a ``Refiner``: by
-default ``refine.default(ndim)``, the default of the label's dimension. A knob is swept by
+default ``refinement.default(ndim)``, the default of the label's dimension. A knob is swept by
 replacing its step in that refiner (``with_knob``); "off" leaves the step out, and a step that
 the default does not have (the 2D options ``SplitCrossings`` and ``BridgeGaps``) is added at the
 end of ``then``. The labels have unit spacing, so lengths are in voxels.
@@ -12,8 +12,8 @@ from dataclasses import dataclass
 import networkx as nx
 import numpy as np
 
-from pyvane import refine as ref
-from pyvane.graph.creation import build
+from pyvane import refinement as ref
+from pyvane.graph import build
 from pyvane.graph.validate import check_graph
 from pyvane.skeletonization import skeletonize as pyvane_skeletonize
 
@@ -29,7 +29,7 @@ class GraphResult:
         skeleton: Its skeleton (``pyvane.skeletonization.skeletonize``, method "lee").
         graph: The refined graph.
         removed_paths: The paths removed by the refinement, outside the junction spheres.
-        decisions: The refiner's decisions (``refine.Decision``).
+        decisions: The refiner's decisions (``refinement.Decision``).
         counts: ``graph_counts`` of the graph.
         problems: ``check_graph`` of the graph and label (empty if the graph is valid).
         refiner: The refiner used.
@@ -93,14 +93,14 @@ def build_graph(label: np.ndarray, skeleton: np.ndarray | None = None,
     Args:
         label: Binary 2D or 3D label (unit spacing).
         skeleton: Its skeleton, if already computed.
-        refiner: The refiner (default: ``refine.default(label.ndim)``).
+        refiner: The refiner (default: ``refinement.default(label.ndim)``).
     """
     if skeleton is None:
         skeleton = skeletonize(label)
     if refiner is None:
         refiner = ref.default(label.ndim)
     result = refiner.run(build(skeleton), label)
-    return GraphResult(label, skeleton, result.graph, list(result.trash_paths), result.decisions,
+    return GraphResult(label, skeleton, result.graph, list(result.removed_paths), result.decisions,
                        graph_counts(result.graph, result.decisions),
                        check_graph(result.graph, with_bridges(label, result.decisions)), refiner)
 
@@ -118,7 +118,7 @@ def with_bridges(label: np.ndarray, decisions: list) -> np.ndarray:
 def knob_sweep(label: np.ndarray, step_class, knob: str | None, values,
                base: ref.Refiner | None = None) -> dict:
     """Refined graphs of one label for several values of one step's knob, the other steps as
-    in ``base`` (default: ``refine.default(label.ndim)``). Returns {value: GraphResult}."""
+    in ``base`` (default: ``refinement.default(label.ndim)``). Returns {value: GraphResult}."""
     base = ref.default(label.ndim) if base is None else base
     skeleton = skeletonize(label)
     return {value: build_graph(label, skeleton, with_knob(base, step_class, knob, value))
@@ -131,7 +131,7 @@ class LeafNote:
 
     Attributes:
         center: Tip center.
-        reach: In-plane reach out of the parent, in parent radii (``guided._xy_reach``).
+        reach: In-plane reach out of the parent, in parent radii (``refinement.spurs._xy_reach``).
         guided: Matched to a tip of the projection guide (3D).
         border: Exempt as a branch reaching an XY face and pointing to it.
     """
@@ -147,11 +147,11 @@ class LeafNote:
 
 
 def leaf_notes(result: GraphResult, guide_reach: float) -> tuple[list[LeafNote], np.ndarray]:
-    """The quantities the leaf rule (``guided.prune_leaves``) uses, for the leaves attached to
+    """The quantities the leaf rule (``PruneSpurs``) uses, for the leaves attached to
     a junction of a graph (normally made without ``PruneSpurs``, so that every leaf is there).
 
     The guide is the label's projection pruned with ``guide_reach`` (the reach of the default
-    ``PruneSpurs``). The guide matching is the first pass of ``prune_leaves`` (with its default
+    ``PruneSpurs``). The guide matching is the first pass of ``PruneSpurs`` (with its default
     distances), on the final graph, whose border tips were already moved to the face: the values
     can differ slightly from those seen during the refinement.
 
@@ -159,29 +159,24 @@ def leaf_notes(result: GraphResult, guide_reach: float) -> tuple[list[LeafNote],
         The notes and the (n, 2) YX positions of the projection guide tips (empty in 2D).
     """
     # private helpers of pyvane, used here to show what the rule measures
-    from pyvane.graph.border import is_border_leaf
-    from pyvane.graph.guided import (
-        _junction_leaves,
-        _match_tips,
-        _parent_radius,
-        _xy_reach,
-        projection_guide,
-    )
-    from pyvane.graph.label_geometry import vessel_radius_map
+    from pyvane.label_geometry import vessel_radius_map
+    from pyvane.refinement.border import is_border_leaf
+    from pyvane.refinement.projection import junction_leaves, match_tips, mean_parent_radius, projection_guide
+    from pyvane.refinement.spurs import _xy_reach
 
     graph, label = result.graph, result.label
     radius_map = vessel_radius_map(label)
     guided_tips: set = set()
     guide_tips = np.zeros((0, 2))
     if label.ndim == 3:
-        guide = projection_guide(label, prune_ratio_2d=guide_reach)
+        guide = projection_guide(label, reach=guide_reach)
         guide_tips = guide.tip_positions
-        _match_tips(graph, radius_map, guide, guided_tips, set(), match_distance=3.0,
+        match_tips(graph, radius_map, guide, guided_tips, set(), match_distance=3.0,
                     direction_length=3.0)
     notes = []
-    for tip, parent, data in _junction_leaves(graph):
+    for tip, parent, data in junction_leaves(graph):
         reach = (_xy_reach(graph, tip, parent, data, radius_map)
-                 / _parent_radius(graph, parent, radius_map))
+                 / mean_parent_radius(graph, parent, radius_map))
         notes.append(LeafNote(np.asarray(graph.nodes[tip]["center"]), reach,
                               tip in guided_tips,
                               is_border_leaf(graph, tip, parent, data, radius_map)))

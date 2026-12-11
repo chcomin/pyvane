@@ -24,7 +24,7 @@ from labels import Sample, Scene  # noqa: E402
 from pipeline import OFF  # noqa: E402
 from report import Report  # noqa: E402
 
-from pyvane import refine as ref  # noqa: E402
+from pyvane import refinement as ref  # noqa: E402
 
 report = Report("03_tunnel_width")
 TUNNEL_VALUES = [OFF, 1.5, 3, 6]

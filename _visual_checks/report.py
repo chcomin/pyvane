@@ -24,7 +24,7 @@ from pipeline import (
 )
 from plots import slice_viewer, sweep_figure
 
-from pyvane import refine as ref
+from pyvane import refinement as ref
 
 OUTPUT_DIR = Path(__file__).parent / "output"
 

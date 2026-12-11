@@ -23,7 +23,7 @@ from labels import Sample, Scene  # noqa: E402
 from pipeline import OFF  # noqa: E402
 from report import Report  # noqa: E402
 
-from pyvane import refine as ref  # noqa: E402
+from pyvane import refinement as ref  # noqa: E402
 
 report = Report("02_junction_reach")
 JUNCTION_VALUES = [OFF, 0.75, 1.5, 3]
