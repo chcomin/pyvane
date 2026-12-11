@@ -1,5 +1,13 @@
 # pyvane's interface: a design proposal
 
+> **Note (2026-12-11).** pyvane was reorganized after this design: one subpackage per stage
+> (`io`, `segmentation`, `skeletonization`, `graph`, `refinement`, `metrics`), one function per
+> job, and the segmentation separate from `extract`, which now starts from the label and
+> returns an `Extraction` (skeleton, graphs, decisions). The module and class names below
+> (`pyvane.refine`, `pyvane.segment`, `LocalThreshold`, `Network`, `Config`, ...) are those of
+> the code before it, kept at the git tag `pre-reorganization`. The decisions and their
+> evidence still hold.
+
 Draft 2 for review, 2026-12-08; the user's answers to section 9 are recorded there (same day).
 Implemented on the branch interface-v3 (not merged): migration steps 1-4 (section 7), except
 `CutDippedZBridges`.

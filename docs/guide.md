@@ -1,7 +1,7 @@
 # Choosing settings
 
-`pv.extract(vol)` runs pyvane's defaults for the data's dimension. This guide says how well they
-work, when to change them, and what each setting trades. It is based on vasynth, a generator of
+The segmentation (`pv.segmentation.local_threshold`) and the graph extraction (`pv.extract`) have
+defaults for the data's dimension. This guide says how well they work, when to change them, and what each setting trades. It is based on vasynth, a generator of
 synthetic stacks with a known vessel graph, built to match four real acquisitions of mouse
 cortex. Every number below comes from those stacks, unless it says "VessMAP" (real 2D images
 with manual labels).
@@ -35,8 +35,10 @@ or merged. The defaults' main errors:
 The defaults are one setting per dimension. Where an objective's evaluated setting differs, the
 defaults cost (vasynth E048): at 20x about 12 more missed ends per field; on confocal about 44
 more spurs; on dense 10x about 11 more missed junctions and 5 more split pieces; in 2D on dense
-10x about 13 more split pieces. With the settings below, `extract` reproduces the evaluated
-pipelines.
+10x about 13 more split pieces. With the settings below, the segmentation and `extract` reproduce
+the evaluated pipelines. In 3D the evaluated pipelines resample the stack along Z to cubic voxels
+(`pv.resample`) and sharpen the contrast along Z with the axial blur estimated from the stack as
+acquired (`axial_sigma_um`); without `axial_sigma_um` the label is not sharpened.
 
 ### 3D
 
@@ -49,17 +51,19 @@ pipelines.
 | confocal 10x | 2.36 | 1.0 | 200 | 547 |
 
 ```python
-from dataclasses import replace
 import pyvane as pv
 
 vol = pv.io.read_czi("stack.czi", channel="488")
-seg = pv.pipeline.default_config(vol).segmentation       # the defaults, with the axial blur estimated from vol
-net = pv.extract(vol, segmentation=replace(seg, k=4.5, min_component=103))     # 20x
+sigma = pv.segmentation.estimate_axial_sigma(vol)             # the axial blur, on the stack as acquired
+label = pv.segmentation.local_threshold(pv.resample(vol), k=4.5, min_component=103,
+                                        axial_sigma_um=sigma)  # 20x
+result = pv.extract(label)
+pv.metrics.summary(result.graph)
 
 # confocal: estimate the blur with the larger background window too
-sigma = pv.optics.estimate_axial_sigma(vol, background_radius_px=200)
-seg = replace(seg, k=2.36, background_radius_px=200, min_component=547,
-              sharpening=pv.segment.AxialSharpening(sigma))
+sigma = pv.segmentation.estimate_axial_sigma(vol, background_radius_px=200)
+label = pv.segmentation.local_threshold(pv.resample(vol), k=2.36, background_radius_px=200,
+                                        min_component=547, axial_sigma_um=sigma)
 ```
 
 ### 2D
@@ -75,12 +79,13 @@ These are the median thresholds of VessMAP's manual labels for each objective (E
 threshold alone recovers the evaluated pipeline, with gap bridging added (E044, E045). There is no confocal value.
 
 ```python
-net = pv.extract(image, segmentation=replace(pv.segment.default(2), k=0.33))
+label = pv.segmentation.local_threshold(image, k=0.33)
+result = pv.extract(label)
 ```
 
 ### Other objectives
 
-Start from the defaults and look at the label (`net.label`) over the image. The threshold `k` is
+Start from the defaults and look at the label over the image. The threshold `k` is
 in units of the image's noise (the robust standard deviation of the contrast), so it carries
 over between images of one objective, but not between objectives: what matters is how bright
 the thinnest vessels are against the noise. For an objective with smaller pixels, lower
@@ -91,7 +96,7 @@ the thinnest vessels are against the noise. For an objective with smaller pixels
 Every setting trades one kind of error for another; none has a value that is best for every
 class. Raising or lowering one moves the errors as below.
 
-### Segmentation (`pv.segment.LocalThreshold`)
+### Segmentation (`pv.segmentation.local_threshold`)
 
 - **`k`**, the threshold in noise units. Higher: fewer background fragments and spurs, more
   faint vessels missed and more vessels broken into pieces. The most important setting after
@@ -104,16 +109,16 @@ class. Raising or lowering one moves the errors as below.
   largest vessels lifts the background around them; confocal needs 200 pixels.
 - **`smoothing_um`**, the pre-smoothing. Less smoothing along Z (0.5 um) keeps vessels stacked
   in Z apart at 10x.
-- **`sharpening`** (3D), an unsharp mask along Z with the objective's axial blur, estimated
-  from the stack (`pv.optics.estimate_axial_sigma`). It removes most of the blur above and
-  below vessels and is the largest single gain in 3D (E027). If the stack has too few thin
-  bright vessels for the estimate, `extract` warns and leaves it out; it can then be given by
-  hand: `pv.segment.AxialSharpening(axial_sigma_um)`. The sharpened label is kept only where
+- **`axial_sigma_um`** (3D), the objective's axial blur, for an unsharp mask along Z. Estimate
+  it from the stack as acquired (`pv.segmentation.estimate_axial_sigma`). The sharpening removes
+  most of the blur above and below vessels and is the largest single gain in 3D (E027). If the
+  stack has too few thin bright vessels for the estimate, `estimate_axial_sigma` raises; the
+  blur can then be given by hand (in um). The sharpened label is kept only where
   the contrast before sharpening is above 1 noise level (`signal_floor`): where a stack's
   first or last slices leave the tissue, the sharpening alone would label background there
   (real stacks, E052).
 
-### Refinement (`pv.refine`)
+### Refinement (`pv.refinement`)
 
 Every step compares a length with the local vessel radius (the distance to the background
 within the vessel's slice), so its setting is in radii and works at any pixel size. In 3D, the
@@ -145,13 +150,15 @@ Z by how many times taller than wide the label is.
 - **`CutDippedZBridges(dip)`** (3D option, for dense stacks): an edge between two junctions
   that runs mostly along Z, along which the image contrast dips by at least `dip` (0.5) of the
   smaller peak beside the dip, is cut: the blur between two vessels stacked in Z. Add it with
-  `pv.refine.default(3).insert(pv.refine.CutDippedZBridges(), before="RemoveContacts")`;
-  `pv.extract` passes the contrast it needs. On vasynth's dense 10x and confocal stacks it
+  `pv.refinement.default(3).insert(pv.refinement.CutDippedZBridges(), before="RemoveContacts")`,
+  and pass `pv.extract(label, refiner=..., contrast=...)` the contrast the label was
+  thresholded on (`pv.segmentation.local_contrast` of the resampled stack, then
+  `pv.segmentation.sharpen_axially` if the label was sharpened). On vasynth's dense 10x and confocal stacks it
   removes about 20 false junctions and 10 false loops per field for about 1-3 more missed
   junctions or split pieces; on sparse 10x and 20x it changes little (E030, E051). On real
   stacks most of its confocal cuts were links between vessels at two depths, but on a dense
   10x stack several cuts split real vessels diving along Z whose brightness varies along
-  them: check its cuts (`net.decisions`, action "cut_z_bridge") on your data before relying
+  them: check its cuts (`result.decisions`, action "cut_z_bridge") on your data before relying
   on it. Lower `dip`: more cuts, more split vessels.
 - `RemoveContacts`, `MergeDegreeTwo`, `PlaceLeafTips` and `MarkBorder` have no setting: a thin
   short bridge between two vessels is removed, nodes with two edges are merged, vessel ends are
@@ -159,14 +166,14 @@ Z by how many times taller than wide the label is.
 
 ### The 2D option
 
-`pv.refine.default(2).insert(pv.refine.SplitCrossings(), before="BridgeGaps")` splits the crossings of the
+`pv.refinement.default(2).insert(pv.refinement.SplitCrossings(), before="BridgeGaps")` splits the crossings of the
 projection. It is off by default because it splits real junctions where the label is noisy
 (E042), and on real projections a crossing often cannot be told from a junction (of 12 splits
 checked, 7 were clear crossings and 5 could not be told; E052).
 
 ## Measures
 
-- **Lengths and radii** are measured on a smoothed centerline (`measure="smoothed"`), in um.
+- **Lengths and radii** are measured on a smoothed centerline (`pv.metrics.measure_edges`), in um.
   Length densities are within 2% of the true ones on the Apotome stacks and 7-12% high on
   confocal.
 - **Radii are too large**: the radius is the label's half-width, which is larger than the
@@ -180,7 +187,9 @@ checked, 7 were clear crossings and 5 could not be told; E052).
   distances of the measures only. Everything else works on the stack as the microscope
   sampled it, so the graph does not depend on the correction, and it can be left at 1 when it
   is unknown (E049). Only lengths along Z, volumes and densities per volume change with it.
-- **Densities** (`net.measures()`) are per mm3 in 3D and per mm2 in 2D.
+- **Densities** (`pv.metrics.summary`, `length_density`, `branch_point_density`) are per mm3 in
+  3D and per mm2 in 2D; every measure takes a region of interest (`roi=`), and
+  `pv.metrics.measure_rois` measures each region of an ROI image.
 
 ## Known limitations
 
