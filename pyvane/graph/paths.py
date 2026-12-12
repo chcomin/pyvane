@@ -164,42 +164,80 @@ def loop_erased(points: np.ndarray) -> np.ndarray:
 
 
 @njit
-def _arc_length_numba(path: np.ndarray, center_u: np.ndarray, center_v: np.ndarray,
-                      z_scale: float) -> float:
-    """The length of the line from ``center_u`` through the points of ``path`` to ``center_v``,
-    with steps along z (the first axis in 3D) multiplied by ``z_scale``; the method of
-    ``arc_length``.
+def _step_lengths_numba(points: np.ndarray, scale: np.ndarray) -> np.ndarray:
+    """The lengths of the steps between consecutive points, each axis multiplied by ``scale``; the
+    method of ``step_lengths``.
     """
-    n_dims = center_u.shape[0]
-    n_points = path.shape[0]
-    scale = np.ones(n_dims)
-    if n_dims == 3:
-        scale[0] = z_scale
-
-    def step(a, b):
+    n_dims = points.shape[1]
+    lengths = np.empty(max(points.shape[0] - 1, 0))
+    for i in range(1, points.shape[0]):
         dist_sq = 0.0
         for j in range(n_dims):
-            diff = (a[j] - b[j]) * scale[j]
+            diff = (points[i, j] - points[i - 1, j]) * scale[j]
             dist_sq += diff * diff
-        return np.sqrt(dist_sq)
+        lengths[i - 1] = np.sqrt(dist_sq)
+    return lengths
 
-    if n_points == 0:
-        return step(center_u, center_v)
-    length = step(center_u, path[0])
-    for i in range(1, n_points):
-        length += step(path[i], path[i - 1])
-    length += step(path[n_points - 1], center_v)
+
+@njit
+def _path_length_numba(points: np.ndarray, scale: np.ndarray) -> float:
+    """The sum of ``_step_lengths_numba``, the steps added in order; the method of
+    ``path_length``.
+    """
+    length = 0.0
+    for step in _step_lengths_numba(points, scale):
+        length += step
     return length
+
+
+def _as_points(points: np.ndarray, scale) -> tuple[np.ndarray, np.ndarray]:
+    """The points as a contiguous float array and the scale of each axis (1 when None)."""
+    points = np.ascontiguousarray(points, dtype=np.float64)
+    scale = np.ones(points.shape[1]) if scale is None else np.asarray(scale, np.float64)
+    return points, np.ascontiguousarray(scale)
+
+
+def step_lengths(points: np.ndarray, scale=None) -> np.ndarray:
+    """The lengths of the steps of a polyline: the distances between consecutive points, with the
+    coordinates along each axis multiplied by ``scale`` (for example the voxel size, for physical
+    lengths).
+
+    Args:
+        points: The points, an (n, ndim) array.
+        scale: One factor per axis; None for 1 along every axis.
+    """
+    return _step_lengths_numba(*_as_points(points, scale))
+
+
+def cumulative_lengths(points: np.ndarray, scale=None) -> np.ndarray:
+    """The position of each point of a polyline along it, from 0 at the first point: the running sum
+    of its ``step_lengths``.
+
+    Args:
+        points: The points, an (n, ndim) array.
+        scale: One factor per axis; None for 1 along every axis.
+    """
+    return np.concatenate(([0.0], np.cumsum(step_lengths(points, scale))))
+
+
+def path_length(points: np.ndarray, scale=None) -> float:
+    """The length of a polyline, the sum of its ``step_lengths`` added in order.
+
+    Args:
+        points: The points, an (n, ndim) array.
+        scale: One factor per axis; None for 1 along every axis.
+    """
+    return float(_path_length_numba(*_as_points(points, scale)))
 
 
 def arc_length(graph: nx.MultiGraph, path: np.ndarray, u, v, z_scale: float = 1.0) -> float:
     """The length of an edge: the line from the center of one node, through the voxels of its
-    skeleton path, to the center of the other, in voxels.
+    skeleton path, to the center of the other, in voxels (``path_length``).
 
     The path is stored from the node with the smaller id to the other, so the nodes are ordered
     here and the result does not depend on the order in which ``u`` and ``v`` are given.
 
-    In 3D, a step along z counts ``z_scale`` voxels. 
+    In 3D, a step along z counts ``z_scale`` voxels.
 
     Args:
         graph: The graph, whose nodes have a ``center``.
@@ -211,10 +249,15 @@ def arc_length(graph: nx.MultiGraph, path: np.ndarray, u, v, z_scale: float = 1.
     """
     if u > v:
         u, v = v, u
-    center_u = np.array(graph.nodes[u]["center"], dtype=np.int32)
-    center_v = np.array(graph.nodes[v]["center"], dtype=np.int32)
-    path = np.asarray(path).reshape(-1, len(center_u))
-    return _arc_length_numba(path, center_u, center_v, float(z_scale))
+    center_u = graph.nodes[u]["center"]
+    n_dims = len(center_u)
+    path = np.asarray(path).reshape(-1, n_dims)
+    chain = np.empty((len(path) + 2, n_dims))
+    chain[0], chain[1:-1], chain[-1] = center_u, path, graph.nodes[v]["center"]
+    scale = np.ones(n_dims)
+    if n_dims == 3:
+        scale[0] = z_scale
+    return float(_path_length_numba(chain, scale))
 
 
 def index_back_along(points: np.ndarray, length: float) -> int:
@@ -229,7 +272,7 @@ def index_back_along(points: np.ndarray, length: float) -> int:
     points = np.asarray(points, float)
     if length <= 0 or len(points) < 2:
         return len(points) - 1
-    from_end = np.cumsum(np.linalg.norm(np.diff(points[::-1], axis=0), axis=1))
+    from_end = cumulative_lengths(points[::-1])[1:]
     reached = np.flatnonzero(from_end >= length)
     return len(points) - 2 - int(reached[0]) if len(reached) else 0
 

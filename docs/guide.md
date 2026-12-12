@@ -116,6 +116,23 @@ are in micrometres: data in other units needs its own values.
 in the same form it is repeated from: `pv.presets.load(path)`, then `local_threshold` with its
 `segmentation` and `pv.refinement.from_dict` with its `refinement`.
 
+## Voxels and the Z axis
+
+The graph is made on cubic voxels: from the skeleton on, everything up to the measures works in
+voxels and assumes the same length along every axis. `pv.refinement.Refiner.run` (and so
+`pv.extract`) and `pv.metrics.measure_edges` raise an error for a label whose voxels are not
+cubes (squares in 2D), within 0.1%; `pv.resample_z` interpolates a stack along Z to the in-plane
+voxel size. Three things make the Z axis different, each handled in one place:
+
+- **Slices farther apart than the voxels are wide**: removed by `pv.resample_z`, before the
+  segmentation.
+- **The microscope's blur along Z**, which makes the label of a vessel taller than wide:
+  measured on the label as its elongation (the label's half-height over its in-plane radius).
+  The refinement's rules on whether a piece of skeleton lies inside a vessel divide lengths along
+  Z by it, and so do the junction regions of the measures.
+- **The refractive index and the tissue's shrinkage**, which make a step along Z in the sample
+  differ from the stage's step: `axial_correction`, applied to the measures only (see Measures).
+
 ## The settings and what they trade
 
 Every setting trades one kind of error for another; none has a value that is best for every
@@ -219,9 +236,10 @@ checked, 7 were clear crossings and 5 could not be told; E052).
   refractive index differs from the immersion's (an air objective into a medium of index about
   1.4), the focus moves farther than the stage; the tissue may also have shrunk.
   `axial_correction` (in `read_czi`, or `vol.with_axial_correction(1.4)`) multiplies the Z
-  distances of the measures only. Everything else works on the stack as the microscope
-  sampled it, so the graph does not depend on the correction, and it can be left at 1 when it
-  is unknown (E049). Only lengths along Z, volumes and densities per volume change with it.
+  distances of the measures only. Everything else works on the resampled stack in the units
+  the microscope records, so the graph does not depend on the correction, and it can be left at
+  1 when it is unknown (E049). Only lengths along Z, tortuosities, volumes and densities per
+  volume change with it.
 - **Densities** (`pv.metrics.summary`, `length_density`, `branch_point_density`) are per volume
   in 3D and per area in 2D, in the unit of the spacing, which `summary` reports as `unit`. For
   micrometres, multiply the length density by 10^6 for mm per mm3 (by 10^3 for mm per mm2 in 2D)

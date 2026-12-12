@@ -50,8 +50,7 @@ class PlaceLeafTips:
     def __call__(self, graph, context):
         guide = context.extras[("tips_guide", id(self))]
         def move_tips():
-            return _place_leaf_tips(graph, context.radius_map, guide,
-                                    z_scale=context.z_step_vox) or False
+            return _place_leaf_tips(graph, context.radius_map, guide) or False
         return _run_and_record(self.name, graph, move_tips, "remove_isolated_node", "remove_edge",
                                "move_leaf_tip")
 
@@ -78,18 +77,17 @@ def _column_center(mask_column: np.ndarray, z: int) -> float:
     return (bottom + top) / 2
 
 
-def _off_axis_tail(points: np.ndarray, radius_map: np.ndarray, radius: float,
-                   z_scale: float = 1.0) -> int:
+def _off_axis_tail(points: np.ndarray, radius_map: np.ndarray, radius: float) -> int:
     """The number of points at the end of a leaf branch that lie more than ``radius`` off the
     vessel's axis along z (the axis of a column is the middle of the label's run along z there). The
     points go from the parent's center to the tip; the parent's center and the first path point are
-    never counted. A step along z counts ``z_scale`` in-plane voxels.
+    never counted.
     """
     n_off = 0
     for point in points[:1:-1]:
         z, y, x = (int(round(value)) for value in point)
         column = radius_map[:, y, x] > 0
-        if not column[z] or abs(z - _column_center(column, z)) * z_scale <= radius:
+        if not column[z] or abs(z - _column_center(column, z)) <= radius:
             break
         n_off += 1
     return n_off
@@ -105,8 +103,7 @@ def _leaf_points(graph: nx.MultiGraph, parent, tip, data: dict) -> np.ndarray:
 
 
 def _place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: ProjectionGuide,
-                    match_distance: float = 3.0, direction_length: float = 3.0,
-                    z_scale: float = 1.0) -> None:
+                    match_distance: float = 3.0, direction_length: float = 3.0) -> None:
     """Moves the tips of the leaf branches of a 3D graph, in place (the method of ``PlaceLeafTips``).
 
     For every leaf: (1) the points of its end that lie more than one leaf radius off the vessel's
@@ -123,8 +120,6 @@ def _place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Projec
         match_distance: The largest in-plane distance between a tip and its guide tip, in leaf
             radii.
         direction_length: The length of the end of a branch used for its direction, in leaf radii.
-        z_scale: How many in-plane voxels a step along z counts in the distance of a point to the
-            axis: the slice spacing over the in-plane voxel size (``Context.z_step_vox``).
     """
     leaves = []         # (tip, parent, key, points cut at the z tail, radius, n points cut)
     for tip in [node for node in graph.nodes if graph.degree(node) == 1]:
@@ -132,7 +127,7 @@ def _place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Projec
         parent = v if u == tip else u
         points = _leaf_points(graph, parent, tip, data)
         radius = _leaf_radius(points, radius_map)
-        n_cut = _off_axis_tail(points, radius_map, radius, z_scale)
+        n_cut = _off_axis_tail(points, radius_map, radius)
         leaves.append((tip, parent, key, points[:len(points) - n_cut], radius, n_cut))
 
     candidates = []     # (distance, leaf index, guide index)

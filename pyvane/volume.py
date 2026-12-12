@@ -140,3 +140,22 @@ def resample_z(vol: Volume, z_spacing: float | None = None) -> Volume:
         w = np.float32(z - j)
         out[i] = (1 - w) * data[j] + w * data[j + 1]
     return Volume(out, (step, dy, dx), {**vol.metadata, "resampled_from": vol.spacing})
+
+
+# Relative difference allowed between the sides of a voxel that counts as a cube, for spacings
+# rounded in the file's metadata
+CUBIC_TOLERANCE = 1e-3
+
+
+def require_cubic_voxels(spacing) -> None:
+    """Raises a ValueError unless the voxels are cubes (squares in 2D), within ``CUBIC_TOLERANCE``.
+
+    The skeleton's graph, its refinement and the geometry of the edge measurement work in voxels and
+    assume the same length along every axis, as on a stack resampled along z (``resample_z``). The
+    physical measures can still use a different z scale (``Volume.with_axial_correction``).
+    """
+    spacing = np.asarray(spacing, float)
+    if not np.allclose(spacing, spacing[-1], rtol=CUBIC_TOLERANCE, atol=0.0):
+        raise ValueError(f"pyvane needs cubic voxels, but the spacing is "
+                         f"{tuple(spacing.tolist())}; resample a stack along z with "
+                         "pyvane.resample_z first")

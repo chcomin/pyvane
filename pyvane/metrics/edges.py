@@ -4,7 +4,7 @@ import networkx as nx
 import numpy as np
 from scipy import ndimage as ndi
 
-from pyvane.graph.paths import index_back_along
+from pyvane.graph.paths import index_back_along, path_length, step_lengths
 from pyvane.label_geometry import (
     MAX_RADIUS,
     inplane_distance_to_background,
@@ -14,7 +14,7 @@ from pyvane.label_geometry import (
     junction_trims,
     skeleton_elongation,
 )
-from pyvane.volume import Volume
+from pyvane.volume import Volume, require_cubic_voxels
 
 # Smallest radius assigned to a point inside the label
 MIN_RADIUS = 0.5
@@ -65,15 +65,19 @@ def measure_edges(graph: nx.MultiGraph, label) -> None:
 
     The voxel size is the label's ``corrected_spacing`` when the label is a Volume (the z spacing
     multiplied by the axial correction), and otherwise the one the graph records
-    (``corrected_spacing``).
+    (``corrected_spacing``). The voxels themselves must be cubes before the axial correction
+    (``pyvane.volume.require_cubic_voxels``): the smoothing, the junction regions and the extension
+    of the tips work in voxels.
 
     Args:
         graph: The refined graph (``pyvane.refinement``), changed in place.
         label: The binary label the graph was made from, a Volume or an array.
     """
     if isinstance(label, Volume):
+        require_cubic_voxels(label.spacing)
         spacing, label = label.corrected_spacing, label.data
     else:
+        require_cubic_voxels(graph.graph.get("spacing", (1.0,) * np.ndim(label)))
         spacing = corrected_spacing(graph)
     label = np.asarray(label, bool)
     if label.ndim != graph.graph.get("ndim", label.ndim):
@@ -130,12 +134,6 @@ def auto_sigma(elongation: float) -> float:
     elongation.
     """
     return max(1.0, 0.5 * elongation)
-
-
-def path_length(points: np.ndarray, spacing=(1.0, 1.0, 1.0)) -> float:
-    """The length of a polyline, in the units of ``spacing``."""
-    steps = np.diff(points, axis=0) * np.asarray(spacing, float)
-    return float(np.linalg.norm(steps, axis=1).sum())
 
 
 def point_radii(points: np.ndarray, label: np.ndarray, inplane_distance: np.ndarray) -> np.ndarray:
@@ -240,8 +238,8 @@ def _measure_edge(graph: nx.MultiGraph, u, v, key, points: np.ndarray, point_rad
                                    max_distance=2 * mean_radius)
 
     outside = outside_junctions(points)
-    steps = np.linalg.norm(np.diff(points, axis=0) * np.asarray(spacing, float), axis=1)
-    length = float(steps.sum())
+    steps = step_lengths(points, spacing)
+    length = path_length(points, spacing)
     end_to_end = path_length(points[[0, -1]], spacing)
     if is_loop or end_to_end <= 1e-9:
         tortuosity = float("nan")

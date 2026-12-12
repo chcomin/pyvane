@@ -8,7 +8,7 @@ import networkx as nx
 import numpy as np
 
 from pyvane.graph.edit import edge_flags
-from pyvane.graph.paths import arc_length, loop_erased, scalar
+from pyvane.graph.paths import arc_length, cumulative_lengths, loop_erased, scalar
 from pyvane.label_geometry import vessel_radius
 from pyvane.refinement.base import _pair, _run_and_record
 
@@ -59,7 +59,7 @@ def _halfway_index(chain: np.ndarray) -> int:
     """The index of the voxel of a chain of adjacent voxels that is nearest half the chain's length
     along it.
     """
-    along = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(chain, axis=0), axis=1))]
+    along = cumulative_lengths(chain)
     return int(np.argmin(np.abs(along - along[-1] / 2)))
 
 
@@ -105,7 +105,7 @@ def _collapse_junctions(
         radius_map: Vessel radius map (``label_geometry.vessel_radius_map``).
         collapse_length_ratio_threshold: An edge is collapsed if its length divided by
             the sum of the connected node radii is below this value.
-        z_scale: How many in-plane voxels a step along z counts in the bridge length (3D;
+        z_scale: How many voxels a step along z counts in the bridge length (3D;
             ``Context.z_scale``: one over the label's elongation).
         report: If a list, one ``(u, v, bridge length / (r_u + r_v),
             collapse_length_ratio_threshold)`` is appended per collapse (v is merged into u).

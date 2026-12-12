@@ -130,9 +130,10 @@ def test_smoothing_lowers_the_windowed_tortuosity_of_a_straight_diagonal_tube():
 
 def test_3d_spacing_comes_from_the_refined_graph():
     img = draw((17, 60, 80), T_SEGMENTS, 3)
-    label = pv.Volume(img, (2.0, 0.5, 0.5))
+    label = pv.Volume(img, (0.5, 0.5, 0.5)).with_axial_correction(4.0)   # measured as (2, 0.5, 0.5)
     graph = pv.refinement.default(3).without(pv.refinement.BridgeGaps).run(build(skeletonize(img)), label).graph
-    assert graph.graph["spacing"] == (2.0, 0.5, 0.5) and graph.graph["image_shape"] == img.shape
+    assert graph.graph["spacing"] == (0.5, 0.5, 0.5) and graph.graph["axial_correction"] == 4.0
+    assert graph.graph["image_shape"] == img.shape
     metrics.measure_edges(graph, img)               # a plain array: the graph's spacing
     from_graph = [d["length"] for *_, d in graph.edges(data=True)]
     metrics.measure_edges(graph, label)

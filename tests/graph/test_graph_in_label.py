@@ -3,11 +3,20 @@ taken from the skeleton or the label, not drawn as straight lines."""
 
 import networkx as nx
 import numpy as np
+import pytest
 from conftest import draw_tubes as draw
 
 from pyvane.graph.build import _graph_from_skeleton, _remove_clusters
 from pyvane.graph.edit import set_edge_lengths
-from pyvane.graph.paths import index_back_along, loop_erased, shortest_voxel_path
+from pyvane.graph.paths import (
+    arc_length,
+    cumulative_lengths,
+    index_back_along,
+    loop_erased,
+    path_length,
+    shortest_voxel_path,
+    step_lengths,
+)
 from pyvane.graph.validate import find_inconsistent_edges, find_repeated_voxels
 from pyvane.refinement.junctions import _collapse_junctions
 from pyvane.skeletonization import skeletonize
@@ -89,3 +98,16 @@ def test_index_back_along_measures_the_arc_length():
     assert index_back_along(diagonal, 4) == 6       # two diagonal steps are 2.83, three 4.24
     assert index_back_along(diagonal, 100) == 0
     assert index_back_along(straight, 0) == 9
+
+
+def test_one_polyline_length_for_voxels_and_points():
+    points = np.array([(0, 0, 0), (0, 1, 1), (2, 1, 1)])
+    assert np.allclose(step_lengths(points), [2 ** 0.5, 2.0])
+    assert path_length(points, (0.5, 1.0, 1.0)) == pytest.approx(2 ** 0.5 + 1.0)
+    assert path_length(points) == path_length(points.astype(float))
+    assert np.allclose(cumulative_lengths(points), [0.0, 2 ** 0.5, 2 ** 0.5 + 2.0])
+    assert cumulative_lengths(points)[-1] == path_length(points)
+    graph = nx.MultiGraph()
+    graph.add_node(0, center=points[0])
+    graph.add_node(1, center=np.array([2.0, 1.0, 1.5]))      # a center between voxels is kept as is
+    assert arc_length(graph, points[1:2], 1, 0) == pytest.approx(2 ** 0.5 + 4.25 ** 0.5)

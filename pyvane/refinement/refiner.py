@@ -23,7 +23,7 @@ from pyvane.refinement.junctions import CollapseJunctions
 from pyvane.refinement.spurs import PruneSpurs
 from pyvane.refinement.tips import PlaceLeafTips
 from pyvane.refinement.zbridges import CutDippedZBridges
-from pyvane.volume import as_volume
+from pyvane.volume import as_volume, require_cubic_voxels
 
 
 @dataclass
@@ -69,7 +69,7 @@ class Refiner:
             (3D only; ``Context.z_scale``). With "elongation", the length along z is divided by how
             many times taller than wide the label is, since the microscope's blur makes each
             vessel's label taller than the vessel (vasynth log E049). With "none", a step along z
-            counts the slice spacing in in-plane voxels, as in pyvane 2.
+            counts one voxel.
     """
 
     repeated_steps: tuple = ()
@@ -133,15 +133,16 @@ class Refiner:
 
     def run(self, graph: nx.MultiGraph, label, spacing=None, contrast: np.ndarray | None = None,
             callback: Callable[[str, nx.MultiGraph, list[Decision]], None] | None = None) -> RefineResult:
-        """Refines a copy of ``graph``; the graph given is not changed.
+        """Refines a copy of ``graph``; the graph given is not changed. The label's voxels must be
+        cubes (``pyvane.volume.require_cubic_voxels``).
 
         Args:
             graph: The graph of a skeleton, as made by ``pyvane.graph.build``.
             label: The binary label the skeleton was made from, an array or a Volume.
             spacing: The voxel size, for an array.
             contrast: The local contrast of the image on the label's grid
-                (``segmentation.local_contrast``, sharpened with ``segmentation.sharpen_axially``
-                when the label was), for the steps that read it (``CutDippedZBridges``).
+                (``segmentation.local_contrast``), for the steps that read it 
+                (``CutDippedZBridges``).
             callback: A function called after each call of a step as ``callback(step_name, graph,
                 decisions)``, to follow the refinement. It must not change the graph.
 
@@ -151,6 +152,7 @@ class Refiner:
         """
         vol = as_volume(label, spacing)
         self.check(vol.ndim)
+        require_cubic_voxels(vol.spacing)
         context = Context(vol.data, vol.spacing, contrast, self.keep_rings, self.z_length_scaling)
         spurs = [s for s in self.repeated_steps if isinstance(s, PruneSpurs)]
         if spurs:

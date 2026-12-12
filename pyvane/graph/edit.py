@@ -118,9 +118,9 @@ def to_simple_graph(graph: nx.MultiGraph) -> None:
 def add_path_edge(graph: nx.MultiGraph, u, v, points_from_u: np.ndarray, **attrs) -> None:
     """Adds the edge (u, v) along a path given from ``u``, following pyvane's conventions: the path
     is stored from the node of smaller index to the other, and ``skeleton_length_vox`` is the length
-    in voxels of the line from one center along the path to the other center. Steps that add edges
-    must use it, because other functions, such as the merging of nodes of degree two, rely on the
-    path's orientation.
+    in voxels of the line from one center along the path to the other center (``arc_length``). Steps
+    that add edges must use it, because other functions, such as the merging of nodes of degree
+    two, rely on the path's orientation.
 
     Args:
         graph: The graph, changed in place.
@@ -131,11 +131,9 @@ def add_path_edge(graph: nx.MultiGraph, u, v, points_from_u: np.ndarray, **attrs
     """
     ndim = len(graph.nodes[u]["center"])
     path = np.asarray(points_from_u).reshape(-1, ndim).astype(int)
-    chain = np.vstack([np.asarray(graph.nodes[u]["center"], float), path,
-                       np.asarray(graph.nodes[v]["center"], float)])
-    attrs["skeleton_length_vox"] = float(np.linalg.norm(np.diff(chain, axis=0), axis=1).sum())
     if v < u:
         path = path[::-1]
+    attrs["skeleton_length_vox"] = arc_length(graph, path, u, v)
     graph.add_edge(u, v, skeleton_path=path, **attrs)
 
 

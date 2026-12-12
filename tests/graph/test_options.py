@@ -56,7 +56,7 @@ def test_merged_edges_keep_the_flags():
 
 def test_bridge_gaps_joins_facing_tips_in_3d(draw):
     label = draw((20, 40, 120), [((10, 20, 4), (10, 20, 50)), ((10, 20, 64), (10, 20, 114))], 3)
-    result = refined(label, ref.default(3), spacing=(1.3, 0.9, 0.9))
+    result = refined(label, ref.default(3), spacing=(0.9, 0.9, 0.9))
     assert nx.number_connected_components(result.graph) == 1
 
 

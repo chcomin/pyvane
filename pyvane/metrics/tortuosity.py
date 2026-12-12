@@ -5,7 +5,8 @@ scale.
 import networkx as nx
 import numpy as np
 
-from pyvane.metrics.edges import corrected_spacing, path_length
+from pyvane.graph.paths import cumulative_lengths, path_length
+from pyvane.metrics.edges import corrected_spacing
 
 
 def windowed_tortuosity(graph: nx.MultiGraph, scale: float, exclude_ends: bool = True) -> float:
@@ -54,9 +55,8 @@ def _fit_line(path):
 
     path = np.array(path)
 
-    dpath = np.diff(path, axis=0)
-    dlength = np.sqrt(np.sum(dpath**2, axis=1))
-    s = np.array([0, *(np.cumsum(dlength)/sum(dlength)).tolist()])
+    along = cumulative_lengths(path)
+    s = along / along[-1]
 
     fitted_coord = []
     for coord in path.T:
@@ -296,12 +296,13 @@ def _resample_path(path, step=1.0):
     """Points along a polyline every ``step`` (in its own units), with both ends kept.
 
     The tortuosity at a scale assumes consecutive points about one voxel apart, as in skeleton
-    paths; smoothed paths (``pyvane.metrics.measure_edges``) can have longer steps.
+    paths; smoothed paths (``pyvane.metrics.measure_edges``) can have longer steps, and the axial
+    correction makes steps along z longer than steps within the plane.
     """
     path = np.asarray(path, float)
     if len(path) < 2:
         return path
-    arc = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+    arc = cumulative_lengths(path)
     positions = np.r_[np.arange(0.0, arc[-1], step), arc[-1]]
     return np.stack([np.interp(positions, arc, path[:, axis])
                      for axis in range(path.shape[1])], axis=1)
@@ -323,7 +324,8 @@ def _tortuosity(graph, scale, length_threshold, graph_reduction_func=None, path_
         spacing: The voxel size, one value per axis.
         exclude_ends: Whether the points near the ends of the paths are left out.
         path_attr: The edge attribute holding the path: "skeleton_path" for the voxel path, or
-            "smoothed_path" for the smoothed centerline, which is resampled one voxel apart first.
+            "smoothed_path" for the smoothed centerline, which is resampled one in-plane voxel apart
+            first, in physical units (the axial correction can make the voxels taller than wide).
     """
 
     if graph_reduction_func is None:
@@ -333,12 +335,12 @@ def _tortuosity(graph, scale, length_threshold, graph_reduction_func=None, path_
 
     spacing = np.array(spacing)
     tortuosities = []
-    paths = nx.get_edge_attributes(graph, path_attr).values()
+    paths = [np.asarray(path, float) * spacing
+             for path in nx.get_edge_attributes(graph, path_attr).values()]
     if path_attr != "skeleton_path":
-        paths = [_resample_path(path) for path in paths]
+        paths = [_resample_path(path, step=spacing[-1]) for path in paths]
     for path in paths:
-        if path_length(path, spacing) > length_threshold:
-            path = np.array(path)*spacing
+        if path_length(path) > length_threshold:
             tort_val = _path_tortuosity(
                 path, scale, reduction_function=path_reduction_func, exclude_ends=exclude_ends)
             if tort_val is not None:

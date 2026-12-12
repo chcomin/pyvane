@@ -8,6 +8,8 @@ import pytest
 from conftest import pyvane2_refiner
 from PIL import Image
 
+import pyvane as pv
+from pyvane import metrics
 from pyvane import refinement as ref
 from pyvane.graph import build
 from pyvane.skeletonization import skeletonize
@@ -52,15 +54,26 @@ def test_z_lengths(draw):
         assert ref.from_dict(refiner.to_dict()) == refiner
     with pytest.raises(ValueError, match="z_length_scaling"):
         ref.Refiner(z_length_scaling="um")
-    # a label three times taller than wide, on slices twice the voxel size apart
+    # a label several times taller than wide
     label = np.zeros((40, 30, 60), bool)
     label[5:35, 12:18, 5:55] = True
     graph = build(skeletonize(label, method="lee"))
-    context = ref.Context(label, (2.0, 1.0, 1.0))
+    context = ref.Context(label, (1.0, 1.0, 1.0))
     context.measure_elongation(graph)
-    assert context.z_step_vox == 2.0
-    assert context.z_scale == pytest.approx(2.0 / (context.elongation * 2.0))
-    assert ref.Context(label, (2.0, 1.0, 1.0), z_length_scaling="none").z_scale == 2.0
+    assert context.elongation > 1
+    assert context.z_scale == pytest.approx(1.0 / context.elongation)
+    assert ref.Context(label, (1.0, 1.0, 1.0), z_length_scaling="none").z_scale == 1.0
+
+
+def test_refinement_and_measures_need_cubic_voxels(draw):
+    label = draw((20, 40, 60), [((10, 20, 4), (10, 20, 56))], 3)
+    graph = build(skeletonize(label, method="lee"))
+    with pytest.raises(ValueError, match="cubic voxels"):
+        ref.default(3).run(graph, pv.Volume(label, (2.0, 1.0, 1.0)))
+    refined = ref.default(3).run(graph, pv.Volume(label, (1.0005, 1.0, 1.0))).graph   # rounding
+    with pytest.raises(ValueError, match="cubic voxels"):
+        metrics.measure_edges(refined, pv.Volume(label, (1.0, 1.0, 2.0)))
+    metrics.measure_edges(refined, pv.Volume(label, (1.0, 1.0, 1.0)).with_axial_correction(1.4))
 
 
 def test_arc_length_with_scaled_z_steps():

@@ -10,7 +10,7 @@ import numpy as np
 from skimage.draw import line
 
 from pyvane.graph.edit import add_path_edge
-from pyvane.graph.paths import loop_erased, oriented_points, shortest_voxel_path
+from pyvane.graph.paths import arc_length, loop_erased, oriented_points, shortest_voxel_path
 from pyvane.refinement.base import Decision
 
 CANDIDATE_REACH = 1.0     # sums of the two radii
@@ -48,7 +48,7 @@ def candidates(graph: nx.MultiGraph, edt: np.ndarray) -> list[set]:
     joined.add_nodes_from(n for n in graph.nodes if graph.degree(n) >= 3)
     for u, v, k in graph.edges(keys=True):
         if u != v and graph.degree(u) >= 3 and graph.degree(v) >= 3:
-            length = np.linalg.norm(np.diff(oriented_points(graph, u, v, k, u), axis=0), axis=1).sum()
+            length = arc_length(graph, graph[u][v][k]["skeleton_path"], u, v)
             if length <= CANDIDATE_REACH * (radius[u] + radius[v]):
                 joined.add_edge(u, v)
     return [set(c) for c in nx.connected_components(joined)]

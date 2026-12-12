@@ -73,7 +73,7 @@ def _remove_contacts(
             bridge minimum radius is considered thin.
         length_ratio_threshold: Largest exposed length of a removed bridge, in units of the
             smaller junction radius.
-        z_scale: How many in-plane voxels a step along z counts in the bridge length (3D;
+        z_scale: How many voxels a step along z counts in the bridge length (3D;
             ``Context.z_scale``: one over the label's elongation).
         elongation: The label's elongation, for the junction regions.
         report: If a list, one ``(u, v, bridge min radius / smaller junction radius,

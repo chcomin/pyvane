@@ -10,6 +10,7 @@ import networkx as nx
 import numpy as np
 from scipy import ndimage as ndi
 
+from pyvane.graph.paths import step_lengths
 from pyvane.metrics.edges import corrected_spacing
 
 __all__ = [
@@ -217,7 +218,7 @@ def _edge_lengths(graph: nx.MultiGraph, roi) -> np.ndarray:
     spacing = np.asarray(corrected_spacing(graph))
     lengths = []
     for path in paths:
-        steps = np.linalg.norm(np.diff(path, axis=0) * spacing, axis=1)
+        steps = step_lengths(path, spacing)
         lengths.append(steps[_inside(roi, path)[1:]].sum())
     return np.array(lengths, float)
 

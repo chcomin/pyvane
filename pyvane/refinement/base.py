@@ -90,29 +90,18 @@ class Context:
 
     @property
     def z_scale(self) -> float:
-        """How many in-plane voxels a step along z counts in the lengths with which
-        ``RemoveContacts`` and ``CollapseJunctions`` decide whether a piece of the skeleton lies
-        inside a vessel's body.
+        """How many voxels a step along z counts in the lengths with which ``RemoveContacts`` and
+        ``CollapseJunctions`` decide whether a piece of the skeleton lies inside a vessel's body.
 
         The microscope's blur makes the label of a vessel taller than wide. With
         ``z_length_scaling`` set to "elongation", a length along z is therefore measured relative to
-        the label's height, as a length within the plane is measured relative to its width: the z
-        step in in-plane voxels is divided by the label's height over width, in the same units, but
-        never made larger than it is. With "none", a step along z counts the slice spacing in
-        in-plane voxels. In 2D the value is 1.
+        the label's height, as a length within the plane is measured relative to its width: a step
+        along z counts one over the label's elongation, but never more than one voxel. With "none",
+        it counts one voxel. In 2D the value is 1.
         """
-        if self.z_length_scaling == "none":
-            return self.z_step_vox
-        height_over_width = max(1.0, self.elongation * self.z_step_vox)
-        return self.z_step_vox / height_over_width
-
-    @property
-    def z_step_vox(self) -> float:
-        """The slice spacing divided by the in-plane voxel size, that is, how many in-plane voxels a
-        step along z covers (1 in 2D). Steps use it for positions, such as the distance of a point
-        to a vessel's axis.
-        """
-        return float(self.spacing[0] / self.spacing[-1]) if self.ndim == 3 else 1.0
+        if self.z_length_scaling == "none" or self.ndim != 3:
+            return 1.0
+        return 1.0 / max(1.0, self.elongation)
 
     @property
     def radius_map(self) -> np.ndarray:
