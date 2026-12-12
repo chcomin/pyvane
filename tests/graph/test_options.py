@@ -1,13 +1,17 @@
 """The two optional refinement steps: BridgeGaps (2D and 3D) and SplitCrossings (2D only)."""
 
+from pathlib import Path
+
 import networkx as nx
 import numpy as np
 import pytest
+from PIL import Image
 
 from pyvane import refinement as ref
 from pyvane.graph import build
 from pyvane.graph.edit import merge_degree_two_nodes
 from pyvane.graph.validate import check_graph
+from pyvane.refinement.crossings import _center_voxel, _join
 from pyvane.skeletonization import skeletonize
 
 
@@ -86,3 +90,26 @@ def test_split_crossings_raises_in_3d(draw):
     label = draw((20, 40, 40), [((10, 20, 4), (10, 20, 36))], 3)
     with pytest.raises(ValueError, match="SplitCrossings"):
         refined(label, ref.default(3).add_final(ref.SplitCrossings()))
+
+
+def test_crossing_joins_keep_to_the_label():
+    """A straight join that would cut the corner of an L goes around it through the label."""
+    label = np.zeros((12, 12), bool)
+    label[2:5, 2:10] = True
+    label[2:10, 7:10] = True
+    joined = _join(np.array([3, 2]), np.array([9, 8]), label).astype(int)
+    assert label[tuple(joined.T)].all()
+    assert tuple(joined[0]) == (3, 2) and tuple(joined[-1]) == (9, 8)
+    assert (np.abs(np.diff(joined, axis=0)).max(axis=1) == 1).all()
+    straight = _join(np.array([3, 2]), np.array([3, 9]), label)
+    assert (straight == [(3, x) for x in range(2, 10)]).all()
+    assert tuple(_center_voxel(np.array([6.0, 4.0]), label, 3.0)) == (4, 4)   # outside: nearest
+    assert tuple(_center_voxel(np.array([3.2, 4.4]), label, 3.0)) == (3, 4)   # inside: rounded
+
+
+def test_split_crossings_keeps_the_graph_in_the_label():
+    label = np.asarray(Image.open(Path(__file__).parent / "test_image_large_3.png"))
+    label = (label[..., 0] if label.ndim == 3 else label) > 0
+    result = refined(label, ref.default(2).insert(ref.SplitCrossings(), before="BridgeGaps"))
+    assert any(d.action == "split_crossing" for d in result.decisions)
+    assert not [p for p in check_graph(result.graph, label) if "degree" not in p[1]]

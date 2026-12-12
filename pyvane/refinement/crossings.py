@@ -10,7 +10,7 @@ import numpy as np
 from skimage.draw import line
 
 from pyvane.graph.edit import add_path_edge
-from pyvane.graph.paths import loop_erased, oriented_points
+from pyvane.graph.paths import loop_erased, oriented_points, shortest_voxel_path
 from pyvane.refinement.base import Decision
 
 CANDIDATE_REACH = 1.0     # sums of the two radii
@@ -127,17 +127,50 @@ def _segment(p: np.ndarray, q: np.ndarray) -> np.ndarray:
     return np.column_stack([rr, cc]).astype(float)
 
 
+def _join(start: np.ndarray, end: np.ndarray, label: np.ndarray) -> np.ndarray:
+    """The voxels from ``start`` to ``end``, both included: the straight segment between them when
+    it stays in the label, and otherwise the shortest path through the label, so that the graph
+    keeps to the label.
+    """
+    segment = _segment(start, end)
+    if label[tuple(segment.astype(int).T)].all():
+        return segment
+    goal = tuple(np.round(end).astype(int))
+    path = shortest_voxel_path(np.round(start).astype(int), lambda voxel: voxel == goal,
+                               lambda voxel: (all(0 <= c < n for c, n in zip(voxel, label.shape))
+                                              and bool(label[voxel])))
+    if path is None:
+        raise ValueError(f"the label does not join {tuple(start)} to {goal}")
+    return path.astype(float)
+
+
+def _center_voxel(center: np.ndarray, label: np.ndarray, radius: float) -> np.ndarray:
+    """The voxel of a candidate's center, or the label voxel nearest to it when the center falls
+    outside the label (the center is a mean of node centers).
+    """
+    voxel = np.round(center).astype(int)
+    if label[tuple(voxel)]:
+        return voxel
+    reach = int(np.ceil(radius)) + 1
+    low = np.maximum(voxel - reach, 0)
+    window = label[tuple(slice(a, b) for a, b in zip(low, voxel + reach + 1))]
+    candidates = np.argwhere(window) + low
+    return candidates[np.argmin(np.linalg.norm(candidates - center, axis=1))]
+
+
 def _outside(arm: Arm, center: np.ndarray, radius: float) -> np.ndarray:
     """The points of an arm from its first point farther than ``radius`` from ``center``."""
     far = np.flatnonzero(np.linalg.norm(arm.points - center, axis=1) > radius)
     return arm.points[far[0]:] if len(far) else arm.points[-1:]
 
 
-def _split_crossings(graph: nx.MultiGraph, edt: np.ndarray, max_bend: float) -> list[dict]:
+def _split_crossings(graph: nx.MultiGraph, label: np.ndarray, edt: np.ndarray,
+                     max_bend: float) -> list[dict]:
     """Splits the crossings of a 2D graph, in place (the method of ``SplitCrossings``).
 
     Args:
         graph: The refined 2D graph.
+        label: The binary label.
         edt: The distance transform of the label, in voxels.
         max_bend: The largest bend of a pair of arms, in degrees.
 
@@ -157,21 +190,23 @@ def _split_crossings(graph: nx.MultiGraph, edt: np.ndarray, max_bend: float) -> 
             continue
         paired = {id(a) for p in pairs for a in p}
         rest = [a for a in arms if id(a) not in paired]
+        center_voxel = _center_voxel(center, label, big)
         new_center = None
         if rest:
             new_center = max(graph.nodes) + 1
-            center_voxel = np.round(center).astype(int)
             graph.add_node(new_center, center=center_voxel, skeleton_voxels=center_voxel[None])
-        # each arm is cut where it leaves the candidate's disk and joined straight through the
-        # center, so the new paths do not run back over the arms' common voxels
+        # each arm is cut where it leaves the candidate's disk and joined through the center
+        # (``_join``), so the new paths do not run back over the arms' common voxels
         for a, b in pairs:
             pa, pb = _outside(a, center, big), _outside(b, center, big)
-            through = loop_erased(np.round(np.vstack([pa[::-1], _segment(pa[0], center)[1:],
-                                                      _segment(center, pb[0])[1:-1], pb])).astype(int))
+            through = loop_erased(np.round(np.vstack([
+                pa[::-1], _join(pa[0], center_voxel, label)[1:],
+                _join(center_voxel, pb[0], label)[1:-1], pb])).astype(int))
             add_path_edge(graph, a.outer, b.outer, through[1:-1], crossing=True)
         for a in rest:
             pa = _outside(a, center, big)
-            points = loop_erased(np.round(np.vstack([_segment(np.round(center), pa[0])[:-1], pa])).astype(int))
+            points = loop_erased(np.round(np.vstack([
+                _join(center_voxel, pa[0], label)[:-1], pa])).astype(int))
             add_path_edge(graph, new_center, a.outer, points[1:-1])
         graph.remove_nodes_from(group)
         found.append({"nodes": tuple(group), "center": center, "bends": [bend(a, b) for a, b in pairs]})
@@ -201,6 +236,9 @@ class SplitCrossings:
     median radii differ by at most ``MAX_WIDTH_DIFFERENCE`` times the larger one). A candidate with
     five or more arms gives up its straightest pair when that pair's bend is at most half of
     ``max_bend``, as for a vessel passing next to a junction; the other arms meet at a new node.
+    The arms are cut where they leave the disk of radius R around the center and joined through the
+    center, by straight segments where these stay in the label and by the shortest path through the
+    label elsewhere, so that the new edges keep to the label.
 
     The step is not in the default refiner because on noisy labels it also splits real junctions
     (vasynth log E042), and on real projections a crossing often cannot be told from a junction
@@ -215,6 +253,7 @@ class SplitCrossings:
         pass
 
     def __call__(self, graph, context):
-        found = _split_crossings(graph, context.distance_to_background, self.max_bend)
+        found = _split_crossings(graph, context.label, context.distance_to_background,
+                                 self.max_bend)
         return [Decision(self.name, "split_crossing", f["nodes"], np.atleast_2d(f["center"]),
                          value=max(f["bends"]), threshold=self.max_bend) for f in found]
