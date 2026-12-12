@@ -8,13 +8,25 @@ import numpy as np
 
 from pyvane.graph.paths import arc_length, loop_erased, scalar
 
+# Flags that refinement steps set on an edge to say what its path contains: a bridge over a gap in
+# the label (``bridge``, set by ``BridgeGaps``), or a crossing with another vessel passed without a
+# node (``crossing``, set by ``SplitCrossings`` and ``BridgeGaps``)
+EDGE_FLAGS = ("bridge", "crossing")
+
+
+def edge_flags(*edges_data: dict) -> dict:
+    """The flags (``EDGE_FLAGS``) set on any of the edges given, as attributes of an edge that
+    contains their paths, such as the edge two edges are merged into.
+    """
+    return {flag: True for flag in EDGE_FLAGS if any(data.get(flag) for data in edges_data)}
+
 
 def merge_degree_two_nodes(graph: nx.MultiGraph, keep_rings: bool = True) -> bool:
     """Merges every node of degree two into a single edge, in place, until none is left.
 
     The two paths of the node are joined through the node's center, keeping the stored orientation
     of paths, and the parts of the joined path that come back to a voxel already visited are dropped
-    (``loop_erased``).
+    (``loop_erased``). The merged edge keeps the flags of the two edges (``edge_flags``).
 
     Args:
         graph: The graph, changed in place.
@@ -76,7 +88,7 @@ def merge_degree_two_nodes(graph: nx.MultiGraph, keep_rings: bool = True) -> boo
             new_length = arc_length(graph, new_path, min(u, w), max(u, w))
             graph.add_edge(
                 scalar(u), scalar(w), skeleton_path=new_path.astype(np.int32),
-                skeleton_length_vox=scalar(new_length))
+                skeleton_length_vox=scalar(new_length), **edge_flags(d1, d2))
 
             graph.remove_node(n)
 

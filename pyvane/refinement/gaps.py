@@ -119,7 +119,9 @@ class BridgeGaps:
     not joined. Candidate bridges are taken in the order of their gap times one plus their larger
     angle in radians, and each tip is joined at most once. A bridge whose voxels cross another edge
     passes it without creating a node and is marked ``crossing=True``; every bridge is marked
-    ``bridge=True``. Nodes left with two edges are then merged.
+    ``bridge=True``. Nodes left with two edges are then merged, and the merged edges keep these
+    marks (``pyvane.graph.edit.edge_flags``): the edges with ``bridge=True`` are the ones whose path
+    can leave the label.
 
     On synthetic data, one rule at 6 tip radii worked for both 2D and 3D, and on real stacks and
     projections nearly every bridge checked joined a vessel visible across the break (vasynth logs

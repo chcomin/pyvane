@@ -6,6 +6,7 @@ import pytest
 
 from pyvane import refinement as ref
 from pyvane.graph import build
+from pyvane.graph.edit import merge_degree_two_nodes
 from pyvane.graph.validate import check_graph
 from pyvane.skeletonization import skeletonize
 
@@ -31,7 +32,22 @@ def test_bridge_gaps_joins_facing_tips_in_2d():
     assert nx.number_connected_components(result.graph) == 1
     joins = [d for d in result.decisions if d.action == "join_tips"]
     assert len(joins) == 1 and joins[0].value <= joins[0].threshold == 6.0
-    assert not no_path_errors(result.graph, np.ones_like(label))
+    # the bridge is merged with the two vessels into one edge, which keeps the mark
+    ((*_, data),) = result.graph.edges(data=True)
+    assert data["bridge"] and not label[tuple(data["skeleton_path"].T)].all()
+    assert not [p for p in check_graph(result.graph, label) if "degree" not in p[1]]
+
+
+def test_merged_edges_keep_the_flags():
+    graph = nx.MultiGraph()
+    for node, x in enumerate([0, 4, 8, 12]):
+        graph.add_node(node, center=np.array([0, x]))
+    graph.add_edge(0, 1, skeleton_path=np.array([(0, 1), (0, 2), (0, 3)]), bridge=True)
+    graph.add_edge(1, 2, skeleton_path=np.array([(0, 5), (0, 6), (0, 7)]))
+    graph.add_edge(2, 3, skeleton_path=np.array([(0, 9), (0, 10), (0, 11)]), crossing=True)
+    merge_degree_two_nodes(graph)
+    ((*_, data),) = graph.edges(data=True)
+    assert data["bridge"] and data["crossing"]
 
 
 def test_bridge_gaps_joins_facing_tips_in_3d(draw):

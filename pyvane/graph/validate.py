@@ -49,7 +49,9 @@ def check_graph(
     - no node of degree 0, and no node of degree 2 except the anchor of a pure ring (a node
       whose only edge is one self-loop), unless ``allow_degree_two``;
     - if ``label`` is given, every node center and at least ``min_fraction_inside`` (by default all)
-      of the voxels of each edge path are foreground: the graph lies in the label.
+      of the voxels of each edge path are foreground: the graph lies in the label. Edges that
+      contain a bridge over a gap in the label (``bridge=True``, see
+      ``pyvane.refinement.BridgeGaps``) are not checked.
 
     Args:
         graph: Graph with node ``center`` and edge ``path`` and ``length`` attributes.
@@ -84,7 +86,7 @@ def check_graph(
                 problems.append((n, "node center outside the mask"))
         for u, v, key, data in graph.edges(keys=True, data=True):
             path = np.asarray(data["skeleton_path"], int).reshape(-1, fg.ndim)
-            if len(path) == 0:
+            if len(path) == 0 or data.get("bridge"):
                 continue
             inside = fg[tuple(path.T)].mean()
             if inside < min_fraction_inside:

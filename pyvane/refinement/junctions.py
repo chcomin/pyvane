@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import networkx as nx
 import numpy as np
 
+from pyvane.graph.edit import edge_flags
 from pyvane.graph.paths import arc_length, loop_erased, scalar
 from pyvane.label_geometry import vessel_radius
 from pyvane.refinement.base import _pair, _run_and_record
@@ -180,6 +181,7 @@ def _collapse_junctions(
                             key=edge_key if ref_node == u else None,
                             skeleton_path=new_path.astype(np.int32),
                             skeleton_length_vox=scalar(new_length),
+                            **edge_flags(edge_data),
                         )
 
             graph.remove_node(v)
