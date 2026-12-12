@@ -121,16 +121,17 @@ def is_junction(graph: nx.MultiGraph, node) -> bool:
 
 def junction_radius(graph: nx.MultiGraph, node, radius_map: np.ndarray) -> float:
     """The radius of a node's junction region, in voxels: the vessel radius at the node's center
-    (``vessel_radius_map``). When the center lies outside the label, it is the largest radius along
-    the skeleton paths of the node's edges, or 1 if they have none.
+    (``vessel_radius_map``).
+
+    Raises:
+        ValueError: If the center lies outside the label, which happens only when the graph was not
+            made from this label.
     """
     center = tuple(np.asarray(graph.nodes[node]["center"], int))
-    if radius_map[center] > 0:
-        return min(float(radius_map[center]), MAX_RADIUS)
-    radii = [radius_map[tuple(np.asarray(d["skeleton_path"], int).reshape(-1, radius_map.ndim).T)]
-             for *_, d in graph.edges(node, data=True)]
-    radii = np.concatenate(radii) if radii else np.zeros(0)
-    return min(float(radii.max()), MAX_RADIUS) if radii.size and radii.max() > 0 else 1.0
+    if radius_map[center] <= 0:
+        raise ValueError(f"the center {center} of node {node} lies outside the label; was the "
+                         "graph made from this label?")
+    return min(float(radius_map[center]), MAX_RADIUS)
 
 
 def inside_junction(points: np.ndarray, center, radius: float,

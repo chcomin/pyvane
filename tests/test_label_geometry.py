@@ -1,9 +1,15 @@
 """Label measurements of pyvane.label_geometry."""
 
+import networkx as nx
 import numpy as np
 import pytest
 
-from pyvane.label_geometry import inplane_distance_to_background, label_elongation, vessel_radius_map
+from pyvane.label_geometry import (
+    inplane_distance_to_background,
+    junction_radius,
+    label_elongation,
+    vessel_radius_map,
+)
 
 
 def _tubes_along_x(elongation, radius=4, shape=(80, 40, 90)):
@@ -29,3 +35,15 @@ def test_vessel_radius_map_is_in_plane_in_3d():
     radius = vessel_radius_map(img)
     assert radius[25, 12, 40] == pytest.approx(4, abs=1)            # not the 16-voxel half-height
     assert radius[0, 0, 0] == 0
+
+
+def test_junction_radius_needs_the_center_in_the_label():
+    label = np.zeros((20, 20), bool)
+    label[8:13, 2:18] = True
+    graph = nx.MultiGraph()
+    graph.add_node(0, center=np.array([10, 10]))
+    graph.add_node(1, center=np.array([2, 10]))
+    radius_map = vessel_radius_map(label)
+    assert junction_radius(graph, 0, radius_map) == 3.0
+    with pytest.raises(ValueError, match="outside the label"):
+        junction_radius(graph, 1, radius_map)
