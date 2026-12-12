@@ -51,7 +51,8 @@ def check_graph(
     - if ``label`` is given, every node center and at least ``min_fraction_inside`` (by default all)
       of the voxels of each edge path are foreground: the graph lies in the label. Edges that
       contain a bridge over a gap in the label (``bridge=True``, see
-      ``pyvane.refinement.BridgeGaps``) are not checked.
+      ``pyvane.refinement.BridgeGaps``) are not checked since they usually do not lie inside
+      the label.
 
     Args:
         graph: Graph with node ``center`` and edge ``path`` and ``length`` attributes.

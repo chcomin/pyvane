@@ -39,7 +39,7 @@ def map_label_to_centerline(
     refinement joins two junctions, the voxel goes to the junction, or else to the first edge that
     reaches it. Path voxels outside the label, such as those of a bridge over a gap, are not
     seeded. Every id returned is therefore present in the image, and an edge none of whose path
-    voxels is free in the label has no id.
+    voxels is visible in the label has no id.
 
     Args:
         graph: The refined graph. The label's elongation, which sets the height of the junction
