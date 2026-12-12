@@ -34,15 +34,14 @@ def local_threshold(vol: Volume | np.ndarray, *, snr_threshold: float,
     its contrast before sharpening is also above ``signal_floor`` noise levels, so the sharpening
     can remove label but not add it (checked on real stacks, vasynth log E052).
 
-    The settings that depend on the acquisition have no default. The values evaluated for several
-    microscopes and objectives are kept as presets (``pyvane.presets``), and
-    ``local_threshold(vol, **preset["segmentation"])`` applies one.
+    The values evaluated for several microscopes and objectives are kept as presets 
+    (``pyvane.presets``), and ``local_threshold(vol, **preset["segmentation"])`` applies one.
 
     Args:
         vol: A 2D image or 3D stack, given as a Volume or as an array with ``spacing``.
         snr_threshold: The threshold, as a multiple of the noise level of the contrast.
         smoothing_sigma: The standard deviation of the Gaussian that smooths the image, in the unit
-            of the spacing, one value or one per axis (``local_contrast``).
+            of the spacing (e.g., in um), one value or one per axis (``local_contrast``).
         background_sigma: The standard deviation of the Gaussian that averages the local
             background, in the unit of the spacing (``local_contrast``).
         min_component_size: The volume (3D) or area (2D) of the smallest piece of label kept, in

@@ -16,8 +16,7 @@ class Volume:
     Every stage of pyvane reads the pixel or voxel size from the Volume it is given, or from the
     graph built from it. Physical settings and measures are in the unit of the spacing: lengths and
     radii in that unit, areas and volumes in its square and cube, and a physical setting means the
-    same on images of different resolution. pyvane fixes no unit; the readers of ``pyvane.io``
-    give the spacing in micrometres and record "um" as the unit (``unit``).
+    same on images of different resolution. 
 
     A Volume can also carry an axial correction, a factor by which the measures multiply distances
     along z (``with_axial_correction``).

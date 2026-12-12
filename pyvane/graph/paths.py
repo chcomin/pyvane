@@ -199,11 +199,7 @@ def arc_length(graph: nx.MultiGraph, path: np.ndarray, u, v, z_scale: float = 1.
     The path is stored from the node with the smaller id to the other, so the nodes are ordered
     here and the result does not depend on the order in which ``u`` and ``v`` are given.
 
-    In 3D, a step along z counts ``z_scale`` voxels. ``RemoveContacts`` and ``CollapseJunctions``
-    compare lengths with in-plane radii and give ``Context.z_scale``, which measures a length along
-    z relative to the label's height, as a length within the plane is measured relative to its
-    width. With 1, the default, every voxel step counts its size in voxels, which is the
-    ``skeleton_length_vox`` stored on each edge.
+    In 3D, a step along z counts ``z_scale`` voxels. 
 
     Args:
         graph: The graph, whose nodes have a ``center``.
