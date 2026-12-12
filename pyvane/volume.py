@@ -87,9 +87,9 @@ class Volume:
         than the stage: about 1.4 times farther for an air objective imaging into a medium of index
         1.4. The tissue may also have shrunk. These factors are often unknown, so they are applied
         to the measures only: the data and the spacing are unchanged, and the segmentation, skeleton
-        and graph are the same with or without the correction, while lengths, radii, volumes and
-        densities change. Applying several corrections multiplies them; their product is stored in
-        ``metadata["axial_correction"]``.
+        and graph are the same with or without the correction, while lengths along z, tortuosities,
+        volumes and densities change; radii, measured within a slice, do not. Applying several
+        corrections multiplies them; their product is stored in ``metadata["axial_correction"]``.
         """
         if self.ndim != 3:
             raise ValueError("an axial correction applies to 3D stacks")

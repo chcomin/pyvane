@@ -33,8 +33,7 @@ class PlaceLeafTips:
 
     Args:
         guide_min_reach: The ``PruneSpurs`` smallest reach used to prune the graph of the
-            projection. None uses the ``min_reach`` of the refiner's own ``PruneSpurs`` step, as
-            pyvane has done since version 2.
+            projection. None uses the ``min_reach`` of the refiner's own ``PruneSpurs`` step.
     """
 
     guide_min_reach: float | None = None

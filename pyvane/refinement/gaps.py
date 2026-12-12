@@ -114,14 +114,13 @@ class BridgeGaps:
     between them is at most ``max_gap`` radii of the larger tip and each tip points at the other
     within 45 degrees, the direction of a tip being taken over the last two tip radii of its edge.
     The radius of a tip is the median distance to the background along its edge. Positions,
-    directions and radii are measured in micrometres, so the rule means the same in 2D and on a 3D
-    grid whose voxels are not cubes. Tips marked as cut by a side of the image (``border=True``) are
-    not joined. Candidate bridges are taken in the order of their gap times one plus their larger
-    angle in radians, and each tip is joined at most once. A bridge whose voxels cross another edge
-    passes it without creating a node and is marked ``crossing=True``; every bridge is marked
-    ``bridge=True``. Nodes left with two edges are then merged, and the merged edges keep these
-    marks (``pyvane.graph.edit.edge_flags``): the edges with ``bridge=True`` are the ones whose path
-    can leave the label.
+    directions and radii are measured in the unit of the spacing. Tips marked as cut by a side of
+    the image (``border=True``) are not joined. Candidate bridges are taken in the order of their
+    gap times one plus their larger angle in radians, and each tip is joined at most once. A bridge
+    whose voxels cross another edge passes it without creating a node and is marked
+    ``crossing=True``; every bridge is marked ``bridge=True``. Nodes left with two edges are then
+    merged, and the merged edges keep these marks (``pyvane.graph.edit.edge_flags``): the edges
+    with ``bridge=True`` are the ones whose path can leave the label.
 
     On synthetic data, one rule at 6 tip radii worked for both 2D and 3D, and on real stacks and
     projections nearly every bridge checked joined a vessel visible across the break (vasynth logs

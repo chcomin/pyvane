@@ -5,8 +5,10 @@ segmentation's threshold and the widths of its Gaussians and size limits, which 
 lengths, areas and volumes. Every physical setting and measure is in the unit of the data's
 spacing; pyvane fixes no unit, so it works the same on capillaries in micrometres and on
 arteries in millimetres. The readers of `pv.io` give the spacing in micrometres and record "um"
-as the unit (`vol.unit`). The refinement's settings are in vessel radii, so they work at any
-scale and keep their defaults (`pv.refinement.default`).
+as the unit (`vol.unit`); when a file stores no voxel size, the spacing is 1 and the unit None.
+The refinement's settings are in vessel radii, so they work at any scale and keep their defaults
+(`pv.refinement.default`). How pyvane is organized, and why, is in
+[interface_design.md](interface_design.md).
 
 The settings evaluated for particular acquisitions are kept as presets, YAML files with one
 section per function (`pv.presets.names()` lists them, `pv.presets.load` reads one). This guide
@@ -197,7 +199,11 @@ Z by how many times taller than wide the label is.
   unclear; E052).
 - **`SplitCrossings(max_bend)`** (2D option): a junction where two vessels cross in the projection
   is split into the two vessels, when their arms continue straight within `max_bend` degrees (45).
-  On clean labels it is right about 85% of the time (E042).
+  Add it with `pv.refinement.default(2).insert(pv.refinement.SplitCrossings(),
+  before="BridgeGaps")`. It is off by default: on clean labels it is right about 85% of the time,
+  but it splits real junctions where the label is noisy (E042), and on real projections a
+  crossing often cannot be told from a junction (of 12 splits checked, 7 were clear crossings
+  and 5 could not be told; E052).
 - **`CutDippedZBridges(min_dip)`** (3D option, for dense stacks): an edge between two junctions
   that runs mostly along Z, along which the image contrast dips by at least `min_dip` (0.5) of
   the smaller peak beside the dip, is cut: the blur between two vessels stacked in Z. Add it
@@ -211,16 +217,10 @@ Z by how many times taller than wide the label is.
   depths, but on a dense 10x stack several cuts split real vessels diving along Z whose
   brightness varies along them: check its cuts (`result.decisions`, action "cut_z_bridge") on
   your data before relying on it. Lower `min_dip`: more cuts, more split vessels.
-- `RemoveContacts`, `MergeDegreeTwo`, `PlaceLeafTips` and `MarkBorder` have no setting: a thin
-  short bridge between two vessels is removed, nodes with two edges are merged, vessel ends are
-  moved to where the vessel ends, and ends on the image's edges are flagged (`border=True`).
-
-### The 2D option
-
-`pv.refinement.default(2).insert(pv.refinement.SplitCrossings(), before="BridgeGaps")` splits the crossings of the
-projection. It is off by default because it splits real junctions where the label is noisy
-(E042), and on real projections a crossing often cannot be told from a junction (of 12 splits
-checked, 7 were clear crossings and 5 could not be told; E052).
+- `RemoveContacts`, `MergeDegreeTwo`, `PlaceLeafTips` (3D) and `MarkBorder` have no setting of
+  their own: a thin short bridge between two vessels is removed, nodes with two edges are
+  merged, vessel ends are moved to where the vessel ends, and ends on the image's sides are
+  flagged (`border=True`).
 
 ## Measures
 
@@ -240,6 +240,11 @@ checked, 7 were clear crossings and 5 could not be told; E052).
   the microscope records, so the graph does not depend on the correction, and it can be left at
   1 when it is unknown (E049). Only lengths along Z, tortuosities, volumes and densities per
   volume change with it.
+- **Tortuosity.** Each edge's `tortuosity` is its length divided by the distance between its
+  ends, and `pv.metrics.mean_tortuosity` averages it weighted by length. It grows with how long
+  the edge is. `pv.metrics.line_fit_tortuosity(graph, scale)` measures bending at one scale
+  instead: the mean distance of the centerline to straight lines fitted within windows of size
+  `scale`, in the unit of the spacing; it is NaN when no edge is longer than `scale` / sqrt(2).
 - **Densities** (`pv.metrics.summary`, `length_density`, `branch_point_density`) are per volume
   in 3D and per area in 2D, in the unit of the spacing, which `summary` reports as `unit`. For
   micrometres, multiply the length density by 10^6 for mm per mm3 (by 10^3 for mm per mm2 in 2D)
