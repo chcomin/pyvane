@@ -44,7 +44,7 @@ def _as_points(paths, n_dims: int) -> np.ndarray:
 
 def graph_points(result: GraphResult) -> np.ndarray:
     """Voxels of the edge paths of a graph."""
-    return _as_points([path for *_, path in result.graph.edges(data="path")],
+    return _as_points([path for *_, path in result.graph.edges(data="skeleton_path")],
                       result.label.ndim)
 
 
@@ -127,7 +127,7 @@ def _draw_decisions(ax, result: GraphResult, view: str | None):
     """Draws the bridges (lime, their voxels) and the split crossings (white X)."""
     label = result.label
     for decision in result.decisions:
-        points = np.asarray(decision.where, float).reshape(-1, label.ndim)
+        points = np.asarray(decision.location, float).reshape(-1, label.ndim)
         if decision.action not in ("join_tips", "split_crossing") or len(points) == 0:
             continue
         if label.ndim == 3:
@@ -146,7 +146,7 @@ def _annotate_border_fraction(ax, result: GraphResult, view: str | None):
     label = result.label
     for _, _, data in result.graph.edges(data=True):
         fraction = data.get("border_fraction", 0.0)
-        path = np.asarray(data["path"], int).reshape(-1, label.ndim)
+        path = np.asarray(data["skeleton_path"], int).reshape(-1, label.ndim)
         if fraction <= 0 or len(path) == 0:
             continue
         middle = path[len(path) // 2]
@@ -193,7 +193,7 @@ def counts_title(result: GraphResult) -> str:
     text = (f"bp {counts['branch_points']}  leaves {counts['leaves']}"
             f" (border {counts['border_leaves']})\nmulti {counts['multi_pairs']}"
             f"  loops {counts['self_loops']}  pieces {counts['components']}"
-            f"\nbridges {counts['bridges']}  splits {counts['splits']}  len {counts['length']:.0f}")
+            f"\nbridges {counts['bridges']}  splits {counts['splits']}  len {counts['skeleton_length_vox']:.0f}")
     if result.problems:
         text += f"\n{len(result.problems)} check_graph problems"
     return text

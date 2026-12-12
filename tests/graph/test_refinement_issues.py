@@ -38,19 +38,19 @@ def test_remove_degree_two_nodes_length():
     """Issue 1: merging a degree-2 node whose neighbours u, w come with u > w.
 
     Nodes on a line: 2 at x=0, 1 at x=4, 0 at x=8. Removing node 1 gives an edge 0-2 of
-    length 8. pyvane calls compute_arc_length(new_path, u=2, w=0) with the path stored from 0
+    length 8. pyvane calls arc_length(new_path, u=2, w=0) with the path stored from 0
     to 2, so the gaps are measured to the wrong ends: 7 + 6 + 7 = 20.
     """
     g = nx.MultiGraph()
     g.add_node(2, center=np.array([0, 0, 0]))
     g.add_node(1, center=np.array([0, 0, 4]))
     g.add_node(0, center=np.array([0, 0, 8]))
-    g.add_edge(1, 2, path=line(3, 1), length=4.0)  # from 1 (x=4) to 2 (x=0)
-    g.add_edge(0, 1, path=line(7, 5), length=4.0)  # from 0 (x=8) to 1 (x=4)
+    g.add_edge(1, 2, skeleton_path=line(3, 1), skeleton_length_vox=4.0)  # from 1 (x=4) to 2 (x=0)
+    g.add_edge(0, 1, skeleton_path=line(7, 5), skeleton_length_vox=4.0)  # from 0 (x=8) to 1 (x=4)
     merge_degree_two_nodes(g)
     ((u, v, data),) = g.edges(data=True)
-    assert abs(data["length"] - true_length(g, u, v, data["path"])) < 1e-6, data["length"]
-    assert abs(data["length"] - 8.0) < 1e-6, data["length"]
+    assert abs(data["skeleton_length_vox"] - true_length(g, u, v, data["skeleton_path"])) < 1e-6, data["skeleton_length_vox"]
+    assert abs(data["skeleton_length_vox"] - 8.0) < 1e-6, data["skeleton_length_vox"]
 
 
 def bridge_graph(with_self_loop=False):
@@ -76,14 +76,14 @@ def bridge_graph(with_self_loop=False):
         path = np.array(
             [[0, y, x] for y in range(15 + step, y_leaf, step)], np.int32
         )  # parent -> leaf
-        g.add_edge(leaf, parent, path=path if parent < leaf else path[::-1])
-    g.add_edge(5, 6, path=np.array([[0, 15, 11]], np.int32))
+        g.add_edge(leaf, parent, skeleton_path=path if parent < leaf else path[::-1])
+    g.add_edge(5, 6, skeleton_path=np.array([[0, 15, 11]], np.int32))
     if with_self_loop:
         loop = np.array(
             [[0, 16, 9], [0, 17, 8], [0, 18, 8], [0, 19, 9], [0, 18, 10], [0, 17, 10], [0, 16, 10]],
             np.int32,
         )
-        g.add_edge(5, 5, path=loop)
+        g.add_edge(5, 5, skeleton_path=loop)
     set_edge_lengths(g)
     return g
 
@@ -93,16 +93,16 @@ EDT = np.full((1, 32, 32), 5.0)  # radius 5 everywhere: the bridge (length 2) is
 
 def test_collapse_internal_bridges_transferred_edge_length():
     """Issue 1 (second call site): the edges moved from v to u when a bridge is collapsed get
-    their length from compute_arc_length(new_path, u, neighbor) after the path was reversed to
+    their length from arc_length(new_path, u, neighbor) after the path was reversed to
     go from min(u, neighbor) to max(u, neighbor). With neighbor < u the ends are swapped.
     """
     g = bridge_graph()
     _collapse_junctions(g, EDT, collapse_length_ratio_threshold=1.0)
     assert 6 not in g, "the bridge was not collapsed"
     wrong = [
-        (u, v, round(d["length"], 3), round(true_length(g, u, v, d["path"]), 3))
+        (u, v, round(d["skeleton_length_vox"], 3), round(true_length(g, u, v, d["skeleton_path"]), 3))
         for u, v, d in g.edges(data=True)
-        if abs(d["length"] - true_length(g, u, v, d["path"])) > 1e-6
+        if abs(d["skeleton_length_vox"] - true_length(g, u, v, d["skeleton_path"])) > 1e-6
     ]
     assert not wrong, f"(u, v, stored length, true length): {wrong}"
 
@@ -118,9 +118,9 @@ def test_collapse_internal_bridges_self_loop_length():
     loops = [(u, d) for u, v, d in g.edges(data=True) if u == v]
     assert loops, "the self-loop was removed"
     for u, d in loops:
-        assert abs(d["length"] - true_length(g, u, u, d["path"])) < 1e-6, (
-            d["length"],
-            true_length(g, u, u, d["path"]),
+        assert abs(d["skeleton_length_vox"] - true_length(g, u, u, d["skeleton_path"])) < 1e-6, (
+            d["skeleton_length_vox"],
+            true_length(g, u, u, d["skeleton_path"]),
         )
 
 
@@ -149,13 +149,13 @@ def test_collapse_internal_bridges_does_not_raise():
     for n, c in centers.items():
         g.add_node(n, center=np.array(c))
     for u, v in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 2), (1, 3), (3, 4), (3, 5)]:
-        g.add_edge(u, v, path=np.zeros((0, 3), np.int32))
+        g.add_edge(u, v, skeleton_path=np.zeros((0, 3), np.int32))
     set_edge_lengths(g)
     _collapse_junctions(g, np.full((20, 20, 20), 3.0), collapse_length_ratio_threshold=1.0)
 
 
 def test_calculate_edge_lengths_node_order():
-    """Issue 4 (latent): calculate_edge_lengths calls compute_arc_length(path, u, v) in the order
+    """Issue 4 (latent): calculate_edge_lengths calls arc_length(path, u, v) in the order
     networkx yields the edge, which follows the insertion order of the nodes, not their index.
     Graphs made by graph_from_skeleton have nodes in increasing order, so this does not show up
     there, but any graph whose nodes were inserted in another order gets wrong lengths.
@@ -163,10 +163,10 @@ def test_calculate_edge_lengths_node_order():
     g = nx.MultiGraph()
     g.add_node(1, center=np.array([0, 0, 8]))  # inserted first
     g.add_node(0, center=np.array([0, 0, 0]))
-    g.add_edge(1, 0, path=line(1, 7))  # stored from 0 (x=0) to 1 (x=8)
+    g.add_edge(1, 0, skeleton_path=line(1, 7))  # stored from 0 (x=0) to 1 (x=8)
     set_edge_lengths(g)
     ((_, _, d),) = g.edges(data=True)
-    assert abs(d["length"] - 8.0) < 1e-6, d["length"]
+    assert abs(d["skeleton_length_vox"] - 8.0) < 1e-6, d["skeleton_length_vox"]
 
 
 if __name__ == "__main__":

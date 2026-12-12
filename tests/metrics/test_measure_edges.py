@@ -4,7 +4,7 @@ densities, ROI, the windowed tortuosity."""
 import numpy as np
 import pytest
 from conftest import draw_tubes as draw
-from conftest import knob_graph
+from conftest import pyvane2_graph
 
 import pyvane as pv
 from pyvane import metrics
@@ -12,13 +12,13 @@ from pyvane.graph import build
 from pyvane.metrics.edges import smooth_path
 from pyvane.skeletonization import skeletonize
 
-MEASURED_ATTRIBUTES = {"mean_radius", "min_radius", "max_radius", "radii", "points",
-                       "measured_length", "tortuosity"}
+MEASURED_ATTRIBUTES = {"mean_radius", "min_radius", "max_radius", "radii", "smoothed_path",
+                       "length", "length_outside_junctions", "junction_trim", "tortuosity"}
 T_SEGMENTS = [((8, 20, 5), (8, 20, 75)), ((8, 20, 40), (8, 55, 40))]
 
 
 def graph_of(img, spacing=(1.0, 1.0, 1.0)):
-    graph = knob_graph(skeletonize(img), img)
+    graph = pyvane2_graph(skeletonize(img), img)
     graph.graph["spacing"] = spacing
     return graph
 
@@ -40,8 +40,8 @@ def test_measure_edges_writes_its_attributes():
     metrics.measure_edges(graph, pv.Volume(img, (2.0, 2.0, 2.0)))
     for *_, data in graph.edges(data=True):
         assert MEASURED_ATTRIBUTES <= set(data)
-        assert len(data["radii"]) == len(data["path"])
-        assert np.asarray(data["points"]).shape[1] == 3
+        assert len(data["radii"]) == len(data["skeleton_path"])
+        assert np.asarray(data["smoothed_path"]).shape[1] == 3
 
 
 @pytest.mark.parametrize("seg", [((8, 20, 5), (8, 20, 75)),       # along x
@@ -54,7 +54,7 @@ def test_tube_length_radius_and_tortuosity(seg):
     (_, _, data), = list(graph.edges(data=True))
     true_length = np.linalg.norm(np.subtract(seg[1], seg[0]))
     # the label of a tube with round caps is 2 radii longer than its axis
-    assert data["measured_length"] == pytest.approx(true_length + 6, abs=2.0)
+    assert data["length"] == pytest.approx(true_length + 6, abs=2.0)
     # the distance to the nearest background voxel center is within a voxel of r
     assert 3.0 - 0.5 <= data["mean_radius"] <= 3.0 + 1.0
     assert data["min_radius"] <= data["mean_radius"] <= data["max_radius"]
@@ -70,7 +70,7 @@ def test_spacing_scales_lengths_and_radii():
         graph = graph_of(img)
         metrics.measure_edges(graph, pv.Volume(img, (size,) * 3))
         (_, _, data), = list(graph.edges(data=True))
-        values.append((data["measured_length"], data["mean_radius"]))
+        values.append((data["length"], data["mean_radius"]))
     np.testing.assert_allclose(values[1], 2 * np.asarray(values[0]), rtol=1e-6)
 
 
@@ -81,22 +81,22 @@ def test_network_measures_and_roi():
         metrics.total_length(graph)
     metrics.measure_edges(graph, img)
     total = metrics.total_length(graph)
-    assert total == pytest.approx(sum(d["measured_length"] for *_, d in graph.edges(data=True)))
-    assert metrics.image_volume(graph) == img.size
-    assert metrics.length_density(graph) == pytest.approx(total * 1e-3 / (img.size * 1e-9))
+    assert total == pytest.approx(sum(d["length"] for *_, d in graph.edges(data=True)))
+    assert metrics.image_size(graph) == img.size
+    assert metrics.length_density(graph) == pytest.approx(total / img.size)      # in the spacing's unit
     assert metrics.branch_points(graph) == 1
     roi = np.zeros(img.shape, bool)
     roi[:, :, :40] = True
-    assert metrics.image_volume(graph, roi) == roi.sum()
+    assert metrics.image_size(graph, roi) == roi.sum()
     assert 0 < metrics.total_length(graph, roi) < total
     # a 2D ROI applies to every slice
     assert metrics.total_length(graph, roi[0]) == pytest.approx(metrics.total_length(graph, roi))
-    assert metrics.image_volume(graph, roi[0]) == roi.sum()
+    assert metrics.image_size(graph, roi[0]) == roi.sum()
     with pytest.raises(ValueError, match="shape"):
         metrics.total_length(graph, roi[:, :10])
     summary = metrics.summary(graph)
-    assert set(summary) == {"image_volume", "total_length", "length_density", "branch_points",
-                            "branch_point_density", "mean_radius", "mean_tortuosity"}
+    assert set(summary) == {"image_size", "total_length", "length_density", "branch_points",
+                            "branch_point_density", "mean_radius", "mean_tortuosity", "unit"}
 
 
 def test_measure_rois_measures_each_region():
@@ -122,9 +122,9 @@ def test_smoothing_lowers_the_windowed_tortuosity_of_a_straight_diagonal_tube():
         metrics.windowed_tortuosity(graph, scale=5)
     metrics.measure_edges(graph, img)
     # the same measure on the voxel path (a staircase)
-    from pyvane.metrics.tortuosity import _tortuosity, avg_func
-    on_voxels = _tortuosity(graph, 5, 5 / 2**0.5, graph_reduction_func=avg_func, path_reduction_func=avg_func,
-                            pix_size=(1.0, 1.0, 1.0), path_attr="path")
+    from pyvane.metrics.tortuosity import _mean, _tortuosity
+    on_voxels = _tortuosity(graph, 5, 5 / 2**0.5, graph_reduction_func=_mean, path_reduction_func=_mean,
+                            spacing=(1.0, 1.0, 1.0), path_attr="skeleton_path")
     assert 0 <= metrics.windowed_tortuosity(graph, scale=5) < 0.5 * on_voxels
 
 
@@ -132,9 +132,36 @@ def test_3d_spacing_comes_from_the_refined_graph():
     img = draw((17, 60, 80), T_SEGMENTS, 3)
     label = pv.Volume(img, (2.0, 0.5, 0.5))
     graph = pv.refinement.default(3).without(pv.refinement.BridgeGaps).run(build(skeletonize(img)), label).graph
-    assert graph.graph["spacing"] == (2.0, 0.5, 0.5) and graph.graph["img_shape"] == img.shape
+    assert graph.graph["spacing"] == (2.0, 0.5, 0.5) and graph.graph["image_shape"] == img.shape
     metrics.measure_edges(graph, img)               # a plain array: the graph's spacing
-    from_graph = [d["measured_length"] for *_, d in graph.edges(data=True)]
+    from_graph = [d["length"] for *_, d in graph.edges(data=True)]
     metrics.measure_edges(graph, label)
-    assert [d["measured_length"] for *_, d in graph.edges(data=True)] == pytest.approx(from_graph)
-    assert metrics.image_volume(graph) == pytest.approx(np.prod(np.array(img.shape) * (2.0, 0.5, 0.5)))
+    assert [d["length"] for *_, d in graph.edges(data=True)] == pytest.approx(from_graph)
+    assert metrics.image_size(graph) == pytest.approx(np.prod(np.array(img.shape) * (2.0, 0.5, 0.5)))
+
+
+def test_junction_regions_are_measured_once():
+    """measure_edges defines the junction regions: the node radius, the trim of each skeleton path
+    and the length outside the junctions agree with each other, and the label map uses the trims."""
+    img = draw((17, 60, 80), T_SEGMENTS, 3)
+    graph = graph_of(img, (2.0, 2.0, 2.0))
+    metrics.measure_edges(graph, pv.Volume(img, (2.0, 2.0, 2.0)))
+    (junction,) = [n for n in graph.nodes if graph.degree(n) == 3]
+    assert 2 * 3 <= graph.nodes[junction]["radius"] <= 2 * 6     # tubes of 3 voxels of 2 um; wider where they meet
+    for u, v, data in graph.edges(data=True):
+        start_is_junction = min(u, v) == junction
+        trim_start, trim_end = data["junction_trim"]
+        assert (trim_start > 0) == start_is_junction and (trim_end > 0) == (not start_is_junction)
+        trimmed = trim_start + trim_end
+        assert 0 < trimmed < len(data["skeleton_path"])
+        assert 0 < data["length_outside_junctions"] < data["length"]
+    labeled, centerline_of_id, node_of_id = pv.graph.map_label_to_centerline(graph, img, junctions=True)
+    assert set(node_of_id.values()) == {junction}
+    for entry in centerline_of_id.values():
+        u, v, key = entry["edge"]
+        trim_start, trim_end = graph[u][v][key]["junction_trim"]
+        path_len = len(graph[u][v][key]["skeleton_path"])
+        assert trim_start <= entry["path_index"] < path_len - trim_end
+    unmeasured = graph_of(img)
+    with pytest.raises(ValueError, match="measure_edges"):
+        pv.graph.map_label_to_centerline(unmeasured, img, junctions=True)

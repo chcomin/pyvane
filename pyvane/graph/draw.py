@@ -4,50 +4,50 @@ import networkx as nx
 import numpy as np
 
 
-def graph_to_img(
+def draw_graph(
         graph: nx.Graph,
-        img_shape: tuple[int, ...] | None = None,
+        image_shape: tuple[int, ...] | None = None,
         node_color: tuple[int, int, int] = (255, 0, 0),
-        node_pixels_color: tuple[int, int, int] = (255, 255, 255),
+        node_voxels_color: tuple[int, int, int] = (255, 255, 255),
         edge_color: tuple[int, int, int] = (0, 0, 255),
-        out_img: np.ndarray | None = None,
+        out_image: np.ndarray | None = None,
         ) -> np.ndarray:
     """Draws a NetworkX graph into an image array.
 
-    Requires nodes to have 'pixels' attributes and edges to have 'path' attributes.
-    Optionally uses 'center' node attributes for the node center color.
+    Requires nodes to have 'skeleton_voxels' attributes and edges to have 'skeleton_path'
+    attributes. Optionally uses 'center' node attributes for the node center color.
 
     Args:
-        graph: Graph whose nodes contain 'pixels' and optionally 'center' attributes,
-            and whose edges contain a 'path' attribute.
-        img_shape: Shape of the output image. If None, uses `graph.graph['img_shape']`.
+        graph: Graph whose nodes contain 'skeleton_voxels' and optionally 'center' attributes,
+            and whose edges contain a 'skeleton_path' attribute.
+        image_shape: Shape of the output image. If None, uses `graph.graph['image_shape']`.
         node_color: RGB color for the center pixel of each node.
-        node_pixels_color: RGB color for all non-center pixels of each node.
+        node_voxels_color: RGB color for the skeleton voxels of each node other than its center.
         edge_color: RGB color for the edge path pixels.
-        out_img: If provided, the graph is drawn onto this array. Otherwise a new
+        out_image: If provided, the graph is drawn onto this array. Otherwise a new
             array is created.
 
     Returns:
         Image array with the graph drawn onto it.
     """
 
-    if img_shape is None:
-        img_shape = graph.graph["img_shape"]
+    if image_shape is None:
+        image_shape = graph.graph["image_shape"]
 
-    if out_img is None:
-        out_img = np.zeros((*img_shape, 3), dtype=np.uint8)
+    if out_image is None:
+        out_image = np.zeros((*image_shape, 3), dtype=np.uint8)
 
-    for _, pixels in graph.nodes(data="pixels"):
-        for pixel in pixels:
-            out_img[tuple(pixel)] = node_pixels_color
+    for _, voxels in graph.nodes(data="skeleton_voxels"):
+        for voxel in voxels:
+            out_image[tuple(voxel)] = node_voxels_color
 
     has_center = all("center" in graph.nodes[n] for n in graph.nodes)
     if has_center:
         for _, center in graph.nodes(data="center"):
-            out_img[tuple(center)] = node_color
+            out_image[tuple(center)] = node_color
 
-    for _, _, path in graph.edges(data="path"):
-        for pixel in path:
-            out_img[tuple(pixel)] = edge_color
+    for _, _, path in graph.edges(data="skeleton_path"):
+        for voxel in path:
+            out_image[tuple(voxel)] = edge_color
 
-    return out_img
+    return out_image

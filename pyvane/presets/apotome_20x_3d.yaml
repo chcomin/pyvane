@@ -1,0 +1,16 @@
+description: >-
+  Zeiss Apotome, 20x/0.8 objective, 0.454 um pixels, 1 um z step: superficial layers of mouse
+  cortex (vasynth logs E048, E053). The stack is resampled along z to cubic voxels
+  (pyvane.resample_z) before the segmentation; the axial blur is estimated on the stack as
+  acquired.
+unit: um
+ndim: 3
+segmentation:
+  snr_threshold: 4.5
+  smoothing_sigma: 1.0
+  background_sigma: 18.16
+  min_component_size: 103     # um3, 500 voxels of the 20x grid
+  max_hole_size: .inf
+axial_blur:
+  smoothing_sigma: 1.0
+  background_sigma: 18.16

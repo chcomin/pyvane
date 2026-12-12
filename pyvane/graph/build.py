@@ -21,22 +21,24 @@ def build(skeleton, spacing=None, keep_rings: bool = True) -> nx.MultiGraph:
 
     The graph is a networkx ``MultiGraph``, since two nodes can be joined by several edges and an
     edge can join a node to itself. Each node has a ``center``, the voxel that represents it, and
-    ``pixels``, the skeleton voxels it replaces. Each edge has a ``path``, the skeleton voxels
-    between the two node centers, excluding the centers and ordered from the node with the smaller
-    index to the other, and a ``length``, the length in voxels of the line from one center along
-    the path to the other center. The dictionary ``graph.graph`` records the number of dimensions
-    (``ndim``), the voxel size (``spacing``), the axial correction of the measures
-    (``axial_correction``) and the shape of the image (``img_shape``).
+    ``skeleton_voxels``, the skeleton voxels it replaces. Each edge has a ``skeleton_path``, the
+    skeleton voxels between the two node centers, excluding the centers and ordered from the node
+    with the smaller index to the other, and a ``skeleton_length_vox``, the length in voxels of the
+    line from one center along the path to the other center. The dictionary ``graph.graph`` records
+    the number of dimensions (``ndim``), the voxel size (``spacing``) and its unit (``unit``), the
+    axial correction of the measures (``axial_correction``) and the shape of the image
+    (``image_shape``).
 
     Args:
         skeleton: The skeleton, a binary array or a Volume, in 2D or 3D.
-        spacing: The pixel or voxel size in micrometres, for an array (default: 1 along every axis).
+        spacing: The pixel or voxel size, for an array (default: 1 along every axis).
         keep_rings: Whether isolated loops, skeleton components with no junction, are kept.
     """
     vol = as_volume(skeleton, spacing)
     graph = _remove_clusters(_graph_from_skeleton(vol.data, keep_rings=keep_rings), remove_degree_two=True,
                              keep_rings=keep_rings)
-    graph.graph.update({"ndim": vol.ndim, "spacing": vol.spacing, "axial_correction": vol.axial_correction})
+    graph.graph.update({"ndim": vol.ndim, "spacing": vol.spacing, "unit": vol.unit,
+                        "axial_correction": vol.axial_correction})
     return graph
 
 
@@ -212,7 +214,7 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
         attribute with ordered pixel coordinates.
     """
 
-    img_shape = skel_img.shape
+    image_shape = skel_img.shape
     is_2d = skel_img.ndim == 2
     if is_2d:
         skel_img = skel_img[np.newaxis, ...] # Promote to 3D
@@ -246,7 +248,7 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
     
     graph = nx.MultiGraph()
     graph.graph = {
-        "img_shape": img_shape,
+        "image_shape": image_shape,
     }
     
     node_coords_dict = group_coordinates_by_label(labels_V)
@@ -254,7 +256,7 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
         if is_2d:
             node_coords = node_coords[:, 1:] # Drop Z coordinate for 2D
         
-        graph.add_node(scalar(label_id), pixels=node_coords.astype(np.int32))
+        graph.add_node(scalar(label_id), skeleton_voxels=node_coords.astype(np.int32))
 
     label_shape: tuple[int, int, int] = labels_V.shape # type: ignore
         
@@ -323,7 +325,7 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
         if is_2d:
             ordered_path = ordered_path[:, 1:]
             
-        graph.add_edge(scalar(node_A), scalar(node_B), path=ordered_path.astype(np.int32))
+        graph.add_edge(scalar(node_A), scalar(node_B), skeleton_path=ordered_path.astype(np.int32))
 
     return graph
 
@@ -339,7 +341,8 @@ def _path_in_cluster(pixels: np.ndarray, center: np.ndarray, path_end: np.ndarra
     """Pixels from the center of a node cluster (excluded) to the cluster pixel next to
     ``path_end`` (included), along the shortest path through the cluster, avoiding the pixels
     in ``avoid`` if possible. Empty if the center is next to ``path_end``. If no cluster pixel
-    is next to ``path_end`` (a graph not made by ``_graph_from_skeleton``), the straight line."""
+    is next to ``path_end`` (a graph not made by ``_graph_from_skeleton``), the straight line.
+    """
     cluster = set(map(tuple, pixels.tolist()))
     end = tuple(int(c) for c in path_end)
 
@@ -378,20 +381,20 @@ def _remove_clusters(
     graph = full_graph.copy()
 
     for node, data in graph.nodes(data=True):
-        graph.nodes[node]["center"] = _cluster_center(np.asarray(data["pixels"]))
+        graph.nodes[node]["center"] = _cluster_center(np.asarray(data["skeleton_voxels"]))
 
     for u, v, key, data in graph.edges(keys=True, data=True):
-        path = np.asarray(data["path"], np.int32)
+        path = np.asarray(data["skeleton_path"], np.int32)
         center_u, center_v = graph.nodes[u]["center"], graph.nodes[v]["center"]
         if len(path) == 0:
             # not made by _graph_from_skeleton (two clusters are never adjacent there)
-            graph[u][v][key]["path"] = line_between(center_u, center_v)
+            graph[u][v][key]["skeleton_path"] = line_between(center_u, center_v)
             continue
         path = path.reshape(-1, len(center_u))
-        start = _path_in_cluster(graph.nodes[u]["pixels"], center_u, path[0])
+        start = _path_in_cluster(graph.nodes[u]["skeleton_voxels"], center_u, path[0])
         used = frozenset(map(tuple, start.tolist())) if u == v else frozenset()
-        end = _path_in_cluster(graph.nodes[v]["pixels"], center_v, path[-1], avoid=used)
-        graph[u][v][key]["path"] = np.vstack([start, path, end[::-1]]).astype(np.int32)
+        end = _path_in_cluster(graph.nodes[v]["skeleton_voxels"], center_v, path[-1], avoid=used)
+        graph[u][v][key]["skeleton_path"] = np.vstack([start, path, end[::-1]]).astype(np.int32)
 
     set_edge_lengths(graph)
 

@@ -1,0 +1,12 @@
+description: >-
+  Zeiss Apotome, 10x/0.45 objective, 0.908 um pixels: maximum projections of dense capillary
+  networks of mouse cortex. The threshold is the median of VessMAP's manual labels of the
+  objective (vasynth logs E037, E044).
+unit: um
+ndim: 2
+segmentation:
+  snr_threshold: 0.02
+  smoothing_sigma: 1.0
+  background_sigma: 18.16
+  min_component_size: 40.0
+  max_hole_size: 0.0

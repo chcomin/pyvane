@@ -22,25 +22,25 @@ def draw():
     return draw_tubes
 
 
-def knob_refiner(ndim, spur_reach=2.5, junction_reach=1.5, tunnel_width=3.0, keep_rings=True):
+def pyvane2_refiner(ndim, min_reach=2.5, max_bridge_length=1.5, max_separation=3.0, keep_rings=True):
     """pyvane 2's refinement, which many tests were written for: the five steps with its three
-    knobs (a knob of 0 leaves its step out), then (3D) PlaceLeafTips when leaves are pruned and
-    MarkBorder, with lengths along z in pixels."""
+    settings (a setting of 0 leaves its step out), then (3D) PlaceLeafTips when leaves are pruned
+    and MarkBorder, with lengths along z in pixels."""
     from pyvane import refinement as ref
     steps = [ref.MergeDegreeTwo(), ref.RemoveContacts()]
-    if spur_reach > 0:
-        steps.append(ref.PruneSpurs(reach=spur_reach))
-    if junction_reach > 0:
-        steps.append(ref.CollapseJunctions(reach=junction_reach))
-    if tunnel_width > 0:
-        steps.append(ref.MergeTunnels(width=tunnel_width))
-    tips = (ref.PlaceLeafTips(),) if spur_reach > 0 and ndim == 3 else ()
-    return ref.Refiner(steps=tuple(steps), then=(*tips, ref.MarkBorder()), keep_rings=keep_rings,
-                       z_lengths="pixels")
+    if min_reach > 0:
+        steps.append(ref.PruneSpurs(min_reach=min_reach))
+    if max_bridge_length > 0:
+        steps.append(ref.CollapseJunctions(max_bridge_length=max_bridge_length))
+    if max_separation > 0:
+        steps.append(ref.MergeHoleLoops(max_separation=max_separation))
+    tips = (ref.PlaceLeafTips(),) if min_reach > 0 and ndim == 3 else ()
+    return ref.Refiner(repeated_steps=tuple(steps), final_steps=(*tips, ref.MarkBorder()),
+                       keep_rings=keep_rings, z_length_scaling="none")
 
 
-def knob_graph(skeleton, label, **knobs):
-    """The graph of a skeleton refined by ``knob_refiner`` with ``knobs``."""
+def pyvane2_graph(skeleton, label, **settings):
+    """The graph of a skeleton refined by ``pyvane2_refiner`` with ``settings``."""
     from pyvane.graph import build
     label = np.asarray(label, bool)
-    return knob_refiner(label.ndim, **knobs).run(build(skeleton), label).graph
+    return pyvane2_refiner(label.ndim, **settings).run(build(skeleton), label).graph

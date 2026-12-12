@@ -2,7 +2,7 @@ from pathlib import Path
 
 import networkx as nx
 import numpy as np
-from conftest import knob_refiner
+from conftest import pyvane2_refiner
 from PIL import Image
 
 from pyvane import metrics
@@ -44,12 +44,12 @@ def test_graph():
     bin_img = np.array(Image.open(Path(__file__).parent / "12749_segmented.png"))
     skel_img = skeletonize(bin_img, method="skimage")
 
-    result = knob_refiner(2).run(build(skel_img, keep_rings=False), bin_img)
+    result = pyvane2_refiner(2).run(build(skel_img, keep_rings=False), bin_img)
     simple_graph = result.graph
     to_simple_graph(simple_graph)
 
-    labeled_volume, id_cl_map, _ = map_label_to_centerline(simple_graph, bin_img, result.removed_paths)
-    assert id_cl_map and (labeled_volume[bin_img > 0] > 0).mean() > 0.8
+    labeled_volume, centerline_of_id, _ = map_label_to_centerline(simple_graph, bin_img, result.removed_paths)
+    assert centerline_of_id and (labeled_volume[bin_img > 0] > 0).mean() > 0.8
     metrics.measure_edges(simple_graph, bin_img > 0)
 
     stats = check_graph_artifacts(simple_graph, return_ids=False)
@@ -65,8 +65,8 @@ def test_graph():
         assert simple_graph.nodes[node]["radius"] > 0.0, f"Node {node} has non-positive radius"
 
     for u, v, key, data in simple_graph.edges(keys=True, data=True):
-        assert len(data["path"]) > 0, f"Edge ({u}, {v}, {key}) has empty path"
-        assert data["length"] > 0.0, f"Edge ({u}, {v}, {key}) has non-positive length"
+        assert len(data["skeleton_path"]) > 0, f"Edge ({u}, {v}, {key}) has empty path"
+        assert data["skeleton_length_vox"] > 0.0, f"Edge ({u}, {v}, {key}) has non-positive length"
         assert min(data["radii"]) > 0.0, f"Edge ({u}, {v}, {key}) has non-positive radius"
 
 if __name__ == "__main__":

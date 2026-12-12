@@ -9,51 +9,51 @@ from scipy import ndimage as ndi
 
 from pyvane.volume import Volume, as_volume
 
-__all__ = ["BACKGROUND_SIGMA_UM", "local_contrast", "noise_level"]
-
-# The default standard deviation, in micrometres, of the Gaussian that averages the local background
-BACKGROUND_SIGMA_UM = 18.16
+__all__ = ["local_contrast", "noise_level"]
 
 
-def local_contrast(vol: Volume | np.ndarray, smoothing_sigma_um: float | tuple = 1.0,
-                   background_sigma_um: float = BACKGROUND_SIGMA_UM, spacing=None) -> np.ndarray:
+def local_contrast(vol: Volume | np.ndarray, *, smoothing_sigma: float | tuple,
+                   background_sigma: float, spacing=None) -> np.ndarray:
     """The local contrast of an image: the image smoothed by a Gaussian, minus its local background.
 
     Fluorescence images are rarely evenly lit: the background is brighter in some regions than in
     others, so a vessel is recognized by being brighter than its surroundings rather than by its
-    absolute brightness. The image is first smoothed by a Gaussian whose width is given in
-    micrometres, to reduce the noise of single pixels. The local background, the average of the
-    smoothed image over a large neighbourhood of each pixel (a Gaussian of standard deviation
-    ``background_sigma_um`` along y and x), is then subtracted. The neighbourhood must be much
-    wider than the largest vessels, or they raise their own background. In a 3D stack the
-    background is computed within each slice, because the brightness of a stack often changes
-    with depth. The contrast is near zero on the background, positive on vessels, and negative
-    next to bright vessels.
+    absolute brightness. The image is first smoothed by a Gaussian, to reduce the noise. The local
+    background, the average of the smoothed image over a large neighbourhood of each pixel (a
+    Gaussian of standard deviation ``background_sigma`` along y and x), is then subtracted. The
+    neighbourhood must be much wider than the largest vessels, or they raise their own background.
+    In a 3D stack the background is computed within each slice, because the brightness of a stack
+    often changes with depth. The contrast is near zero on the background, positive on vessels, and
+    negative next to bright vessels.
 
     Args:
         vol: A 2D image or 3D stack, given as a Volume or as an array with ``spacing``.
-        smoothing_sigma_um: The standard deviation, in micrometres, of the smoothing Gaussian: one
-            value for every axis or one value per axis. Zero along an axis means no smoothing
-            along it.
-        background_sigma_um: The standard deviation, in micrometres, of the Gaussian that averages
-            the local background, along y and x.
+        smoothing_sigma: The standard deviation of the smoothing Gaussian, in the unit of the
+            spacing: one value for every axis or one value per axis. Zero along an axis means no
+            smoothing along it.
+        background_sigma: The standard deviation of the Gaussian that averages the local
+            background along y and x, in the unit of the spacing.
+        spacing: The pixel or voxel size, for an array.
 
     Returns:
         The contrast, a float32 array with the shape of the image.
     """
     vol = as_volume(vol, spacing)
     spacing = np.asarray(vol.spacing, float)
-    sigma = np.broadcast_to(np.asarray(smoothing_sigma_um, float), (vol.ndim,)) / spacing
-    background_sigma = background_sigma_um / spacing[-2:]          # in pixels, along (y, x)
+    sigma_vox = np.broadcast_to(np.asarray(smoothing_sigma, float), (vol.ndim,)) / spacing
+    background_sigma_vox = background_sigma / spacing[-2:]          # along (y, x)
     data = vol.data.astype(np.float32)
     if vol.ndim == 2:
-        smooth = ndi.gaussian_filter(data, sigma) if sigma.any() else data
-        return smooth - ndi.gaussian_filter(smooth, background_sigma)
-    if sigma[0] > 0:
-        data = ndi.gaussian_filter1d(data, sigma[0], axis=0)
+        smooth = ndi.gaussian_filter(data, sigma_vox) if sigma_vox.any() else data
+        return smooth - ndi.gaussian_filter(smooth, background_sigma_vox)
+    if sigma_vox[0] > 0:
+        data = ndi.gaussian_filter1d(data, sigma_vox[0], axis=0)
     for i in range(data.shape[0]):
-        smooth = ndi.gaussian_filter(data[i], sigma[1:]) if sigma[1:].any() else data[i].copy()
-        data[i] = smooth - ndi.gaussian_filter(smooth, background_sigma)
+        if sigma_vox[1:].any():
+            smooth = ndi.gaussian_filter(data[i], sigma_vox[1:])
+        else:
+            smooth = data[i].copy()
+        data[i] = smooth - ndi.gaussian_filter(smooth, background_sigma_vox)
     return data
 
 

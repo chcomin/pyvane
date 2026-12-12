@@ -1,5 +1,5 @@
 """The ``Volume`` class, an image together with the physical size of its pixels or voxels, and the
-function ``resample``, which interpolates a 3D stack along z.
+function ``resample_z``, which interpolates a 3D stack along z.
 """
 
 from __future__ import annotations
@@ -14,23 +14,25 @@ class Volume:
     """An image or a stack together with the physical size of one pixel (2D) or voxel (3D).
 
     Every stage of pyvane reads the pixel or voxel size from the Volume it is given, or from the
-    graph built from it, so lengths, radii and densities come out in micrometres, and a setting in
-    physical units means the same on images of different resolution.
+    graph built from it. Physical settings and measures are in the unit of the spacing: lengths and
+    radii in that unit, areas and volumes in its square and cube, and a physical setting means the
+    same on images of different resolution. pyvane fixes no unit; the readers of ``pyvane.io``
+    give the spacing in micrometres and record "um" as the unit (``unit``).
 
     A Volume can also carry an axial correction, a factor by which the measures multiply distances
     along z (``with_axial_correction``).
 
     Args:
         data: The array, indexed (y, x) for a 2D image and (z, y, x) for a 3D stack.
-        spacing: The size of a pixel or voxel along each axis in micrometres, (dy, dx) or
-            (dz, dy, dx). ``None`` means a size of 1 along every axis.
-        meta: Information read with the data, such as the file's path or the optics of the
-            microscope, and the axial correction.
+        spacing: The size of a pixel or voxel along each axis, (dy, dx) or (dz, dy, dx). ``None``
+            means a size of 1 along every axis.
+        metadata: Information read with the data, such as the file's path, the optics of the
+            microscope, the unit of the spacing (``"unit"``) and the axial correction.
     """
 
     data: np.ndarray
     spacing: tuple[float, ...] | None = None
-    meta: dict = field(default_factory=dict)
+    metadata: dict = field(default_factory=dict)
 
     def __post_init__(self):
         self.data = np.asarray(self.data)
@@ -53,15 +55,25 @@ class Volume:
         return self.data.shape
 
     @property
-    def axial_correction(self) -> float:
-        """The factor by which the measures multiply distances along z (module docstring),
-        stored in ``meta["axial_correction"]``; 1 when no correction was set."""
-        return float(self.meta.get("axial_correction", 1.0))
+    def unit(self) -> str | None:
+        """The unit of the spacing, such as "um", stored in ``metadata["unit"]``; None when it is
+        not known. pyvane records it with the results and does not convert it.
+        """
+        return self.metadata.get("unit")
 
     @property
-    def measure_spacing(self) -> tuple[float, ...]:
+    def axial_correction(self) -> float:
+        """The factor by which the measures multiply distances along z
+        (``with_axial_correction``), stored in ``metadata["axial_correction"]``; 1 when no
+        correction was set.
+        """
+        return float(self.metadata.get("axial_correction", 1.0))
+
+    @property
+    def corrected_spacing(self) -> tuple[float, ...]:
         """The voxel size used by the measures: ``spacing`` with its z component multiplied by
-        the axial correction. For a 2D image it is ``spacing``."""
+        the axial correction. For a 2D image it is ``spacing``.
+        """
         if self.ndim == 2:
             return self.spacing
         return (self.spacing[0] * self.axial_correction,) + self.spacing[1:]
@@ -77,19 +89,21 @@ class Volume:
         to the measures only: the data and the spacing are unchanged, and the segmentation, skeleton
         and graph are the same with or without the correction, while lengths, radii, volumes and
         densities change. Applying several corrections multiplies them; their product is stored in
-        ``meta["axial_correction"]``.
+        ``metadata["axial_correction"]``.
         """
         if self.ndim != 3:
             raise ValueError("an axial correction applies to 3D stacks")
         if factor <= 0:
             raise ValueError(f"the factor must be positive, got {factor}")
-        return Volume(self.data, self.spacing, {**self.meta, "axial_correction": self.axial_correction * factor})
+        return Volume(self.data, self.spacing,
+                      {**self.metadata, "axial_correction": self.axial_correction * factor})
 
 
 def as_volume(data, spacing=None) -> Volume:
     """``data`` itself if it is already a Volume, and otherwise a new Volume of the array
     ``data`` with ``spacing``. Functions that accept either a Volume or an array with its spacing
-    use it. Giving a ``spacing`` different from that of a Volume raises an error."""
+    use it. Giving a ``spacing`` different from that of a Volume raises an error.
+    """
     if isinstance(data, Volume):
         if spacing is not None and tuple(float(s) for s in spacing) != data.spacing:
             raise ValueError(f"spacing {spacing} given for a Volume with spacing {data.spacing}")
@@ -97,7 +111,7 @@ def as_volume(data, spacing=None) -> Volume:
     return Volume(data, spacing)
 
 
-def resample(vol: Volume, z_spacing: float | None = None) -> Volume:
+def resample_z(vol: Volume, z_spacing: float | None = None) -> Volume:
     """The stack interpolated linearly along z to slices ``z_spacing`` apart.
 
     Microscope stacks are usually sampled more coarsely along z, the optical axis, than within a
@@ -112,10 +126,10 @@ def resample(vol: Volume, z_spacing: float | None = None) -> Volume:
         z_spacing: The distance between the new slices, in the units of ``vol.spacing``.
 
     Returns:
-        A float32 Volume whose ``meta["resampled_from"]`` holds the original spacing.
+        A float32 Volume whose ``metadata["resampled_from"]`` holds the original spacing.
     """
     if vol.ndim != 3:
-        raise ValueError("resample works on 3D stacks; a 2D image needs none")
+        raise ValueError("resample_z works on 3D stacks; a 2D image needs none")
     dz, dy, dx = vol.spacing
     step = dx if z_spacing is None else float(z_spacing)
     data = vol.data.astype(np.float32)
@@ -125,4 +139,4 @@ def resample(vol: Volume, z_spacing: float | None = None) -> Volume:
         j = min(int(z), data.shape[0] - 2)
         w = np.float32(z - j)
         out[i] = (1 - w) * data[j] + w * data[j + 1]
-    return Volume(out, (step, dy, dx), {**vol.meta, "resampled_from": vol.spacing})
+    return Volume(out, (step, dy, dx), {**vol.metadata, "resampled_from": vol.spacing})

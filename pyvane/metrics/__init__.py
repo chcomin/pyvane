@@ -1,10 +1,10 @@
 """Measures of the vessel graph."""
 
-from pyvane.metrics.edges import measure_edges, measure_spacing
+from pyvane.metrics.edges import corrected_spacing, measure_edges
 from pyvane.metrics.network import (
     branch_point_density,
     branch_points,
-    image_volume,
+    image_size,
     length_density,
     mean_radius,
     mean_tortuosity,
@@ -14,6 +14,17 @@ from pyvane.metrics.network import (
 )
 from pyvane.metrics.tortuosity import windowed_tortuosity
 
-__all__ = ["branch_point_density", "branch_points", "image_volume", "length_density", "mean_radius",
-           "mean_tortuosity", "measure_edges", "measure_rois", "measure_spacing", "summary", "total_length",
-           "windowed_tortuosity"]
+__all__ = [
+    "branch_point_density",
+    "branch_points",
+    "corrected_spacing",
+    "image_size",
+    "length_density",
+    "mean_radius",
+    "mean_tortuosity",
+    "measure_edges",
+    "measure_rois",
+    "summary",
+    "total_length",
+    "windowed_tortuosity",
+]

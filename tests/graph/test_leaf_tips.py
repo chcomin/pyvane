@@ -3,7 +3,7 @@
 import networkx as nx
 import numpy as np
 import pytest
-from conftest import knob_graph
+from conftest import pyvane2_graph
 
 from pyvane.graph.edit import set_edge_lengths
 from pyvane.refinement.projection import ProjectionGuide
@@ -31,7 +31,7 @@ def _tall_tube(bump_gap):
 @pytest.mark.parametrize("bump_gap", [None, 2, 6])
 def test_tips_are_on_the_axis_at_the_vessel_ends(bump_gap):
     img = _tall_tube(bump_gap)
-    graph = knob_graph(skeletonize(img), img)
+    graph = pyvane2_graph(skeletonize(img), img)
     tips = sorted((graph.nodes[n]["center"] for n in graph.nodes if graph.degree(n) == 1),
                   key=lambda center: center[2])
     assert len(tips) == 2
@@ -51,14 +51,14 @@ def test_cut_leaf_whose_path_starts_at_the_parent_center_keeps_a_length():
     graph.add_node(1, center=np.array([18, 10, 8]))
     for n in (2, 3, 4):                           # parent of degree 4
         graph.add_node(n, center=np.array([11, 10 + n - 3, 3]))
-        graph.add_edge(0, n, path=np.zeros((0, 3), np.int32))
+        graph.add_edge(0, n, skeleton_path=np.zeros((0, 3), np.int32))
     path = np.array([[11, 10, 4], [15, 10, 5], [16, 10, 6], [17, 10, 7]], np.int32)
-    graph.add_edge(0, 1, path=path)
+    graph.add_edge(0, 1, skeleton_path=path)
     set_edge_lengths(graph)
     no_tips = ProjectionGuide(np.zeros((0, 2)), np.zeros((0, 2)))
 
     _place_leaf_tips(graph, radius_map, no_tips)
 
-    assert graph[0][1][0]["length"] > 0
+    assert graph[0][1][0]["skeleton_length_vox"] > 0
     assert not np.array_equal(graph.nodes[1]["center"], graph.nodes[0]["center"])
-    assert len(graph[0][1][0]["path"]) == 0       # cut back to the first point after the parent
+    assert len(graph[0][1][0]["skeleton_path"]) == 0       # cut back to the first point after the parent

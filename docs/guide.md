@@ -1,10 +1,19 @@
 # Choosing settings
 
-The segmentation (`pv.segmentation.local_threshold`) and the graph extraction (`pv.extract`) have
-defaults for the data's dimension. This guide says how well they work, when to change them, and what each setting trades. It is based on vasynth, a generator of
-synthetic stacks with a known vessel graph, built to match four real acquisitions of mouse
-cortex. Every number below comes from those stacks, unless it says "VessMAP" (real 2D images
-with manual labels).
+pyvane's functions have no defaults for the settings that depend on the acquisition: the
+segmentation's threshold and the widths of its Gaussians and size limits, which are physical
+lengths, areas and volumes. Every physical setting and measure is in the unit of the data's
+spacing; pyvane fixes no unit, so it works the same on capillaries in micrometres and on
+arteries in millimetres. The readers of `pv.io` give the spacing in micrometres and record "um"
+as the unit (`vol.unit`). The refinement's settings are in vessel radii, so they work at any
+scale and keep their defaults (`pv.refinement.default`).
+
+The settings evaluated for particular acquisitions are kept as presets, YAML files with one
+section per function (`pv.presets.names()` lists them, `pv.presets.load` reads one). This guide
+says how well they work, when to change them, and what each setting trades. It is based on
+vasynth, a generator of synthetic stacks with a known vessel graph, built to match four real
+acquisitions of mouse cortex. Every number below comes from those stacks, unless it says
+"VessMAP" (real 2D images with manual labels).
 
 | objective | pixel size | Z step | images |
 |---|---|---|---|
@@ -22,79 +31,90 @@ Apotome projections). Counts are per 400 x 400 um field. The evaluation logs are
 The errors are counted by class: a **junction** missed or added, a vessel **end** missed or
 added (an added end is usually a **spur**, a short branch that is an artifact of the
 skeleton), a **loop** missed or added, and a **piece** (a connected part of the network) split
-or merged. The defaults' main errors:
+or merged. The main errors with the generic presets and the default refinement:
 
-- **3D, dense 10x networks** are the hardest: about 100 of 240 junctions missed per field, mostly where vessels touch in the image or where the label is broken.
+- **3D, dense 10x networks** are the hardest: about 100 of 240 junctions missed per field,
+  mostly where vessels touch in the image or where the label is broken.
 - **Spurs** are the most common extra: the blur along Z makes each vessel's label taller than
   wide, and its skeleton grows branches up and down.
 - **Two vessels in contact** (touching in the image, at different depths or side by side)
   often become a false junction or a false loop.
 
-## Per-objective settings
+## Presets
 
-The defaults are one setting per dimension. Where an objective's evaluated setting differs, the
-defaults cost (vasynth E048): at 20x about 12 more missed ends per field; on confocal about 44
-more spurs; on dense 10x about 11 more missed junctions and 5 more split pieces; in 2D on dense
-10x about 13 more split pieces. With the settings below, the segmentation and `extract` reproduce
-the evaluated pipelines. In 3D the evaluated pipelines resample the stack along Z to cubic voxels
-(`pv.resample`) and sharpen the contrast along Z with the axial blur estimated from the stack as
-acquired (`axial_sigma_um`); without `axial_sigma_um` the label is not sharpened.
+Each objective has a preset; `generic_3d` and `generic_2d` hold the single setting that worked
+best across all of them, a starting point for other microscopes imaging capillaries. With an
+objective's own preset, the segmentation and `extract` reproduce the evaluated pipelines; the
+generic presets cost, where an objective's setting differs (vasynth E048): at 20x about 12 more
+missed ends per field; on confocal about 44 more spurs; on dense 10x about 11 more missed
+junctions and 5 more split pieces; in 2D on dense 10x about 13 more split pieces. In 3D the
+evaluated pipelines resample the stack along Z to cubic voxels (`pv.resample_z`) and sharpen
+the contrast along Z with the axial blur estimated from the stack as acquired (`axial_sigma`);
+without `axial_sigma` the label is not sharpened.
 
 ### 3D
 
-| objective | `k` | `smoothing_sigma_um` (Z, Y, X) | `background_sigma_um` | `min_component` (um3) |
+| preset | `snr_threshold` | `smoothing_sigma` (Z, Y, X) | `background_sigma` | `min_component_size` (um3) |
 |---|---|---|---|---|
-| default | 2.5 | 1.0 | 18.16 | 412 |
-| Apotome 10x, dense | 2.34 | (0.5, 0.908, 0.908) | 18.16 | 412 |
-| Apotome 10x, sparse | 3.72 | (0.5, 0.908, 0.908) | 18.16 | 412 |
-| Apotome 20x | 4.5 | 1.0 | 18.16 | 103 |
-| confocal 10x | 2.36 | 1.0 | 33.08 | 547 |
+| `generic_3d` | 2.5 | 1.0 | 18.16 | 412 |
+| `apotome_10x_dense_3d` | 2.34 | (0.5, 0.908, 0.908) | 18.16 | 412 |
+| `apotome_10x_sparse_3d` | 3.72 | (0.5, 0.908, 0.908) | 18.16 | 412 |
+| `apotome_20x_3d` | 4.5 | 1.0 | 18.16 | 103 |
+| `confocal_10x_3d` | 2.36 | 1.0 | 33.08 | 547 |
 
-The evaluated 20x pipeline averaged the background over half the width used here (a standard
-deviation of 9.08 um); the wider background of the default removed about 11 spurs and 2 missed
-pieces per field in 3D and 15 spurs and 13 missed pieces in 2D, with the junctions and loops
-unchanged (E053).
+Every 3D preset fills every enclosed hole (`max_hole_size` infinite) and has an `axial_blur`
+section, the settings of `estimate_axial_sigma` (the same background as the segmentation). The
+evaluated 20x pipeline averaged the background over half the width used here (a standard
+deviation of 9.08 um); the wider background removed about 11 spurs and 2 missed pieces per field
+in 3D and 15 spurs and 13 missed pieces in 2D, with the junctions and loops unchanged (E053).
 
 ```python
 import pyvane as pv
 
 vol = pv.io.read_czi("stack.czi", channel="488")
-sigma = pv.segmentation.estimate_axial_sigma(vol)             # the axial blur, on the stack as acquired
-label = pv.segmentation.local_threshold(pv.resample(vol), k=4.5, min_component=103,
-                                        axial_sigma_um=sigma)  # 20x
+preset = pv.presets.load("apotome_20x_3d", unit=vol.unit)       # checks the unit of the spacing
+sigma = pv.segmentation.estimate_axial_sigma(vol, **preset["axial_blur"])   # stack as acquired
+label = pv.segmentation.local_threshold(pv.resample_z(vol), **preset["segmentation"],
+                                        axial_sigma=sigma)
 result = pv.extract(label)
 pv.metrics.summary(result.graph)
-
-# confocal: estimate the blur with the wider background too
-sigma = pv.segmentation.estimate_axial_sigma(vol, background_sigma_um=33.08)
-label = pv.segmentation.local_threshold(pv.resample(vol), k=2.36, background_sigma_um=33.08,
-                                        min_component=547, axial_sigma_um=sigma)
 ```
 
 ### 2D
 
-| objective | `k` |
+| preset | `snr_threshold` |
 |---|---|
-| default | 0.2 |
-| Apotome 10x, dense | 0.02 |
-| Apotome 10x, other | 0.60 |
-| Apotome 20x | 0.33 |
+| `generic_2d` | 0.2 |
+| `apotome_10x_dense_2d` | 0.02 |
+| `apotome_10x_sparse_2d` | 0.60 |
+| `apotome_20x_2d` | 0.33 |
 
-These are the median thresholds of VessMAP's manual labels for each objective (E037). In 2D the
-threshold alone recovers the evaluated pipeline, with gap bridging added (E044, E045). There is no confocal value.
+Every 2D preset smooths by 1 um, averages the background with a standard deviation of 18.16 um,
+removes components under 40 um2 and fills no hole. The thresholds are the median thresholds of
+VessMAP's manual labels for each objective (E037). In 2D the threshold alone recovers the
+evaluated pipeline, with gap bridging added (E044, E045). There is no confocal 2D preset.
 
 ```python
-label = pv.segmentation.local_threshold(image, k=0.33)
+preset = pv.presets.load("apotome_20x_2d", unit=image.unit)
+label = pv.segmentation.local_threshold(image, **preset["segmentation"])
 result = pv.extract(label)
 ```
 
-### Other objectives
+### Other objectives and records of a run
 
-Start from the defaults and look at the label over the image. The threshold `k` is
-in units of the image's noise (the robust standard deviation of the contrast), so it carries
-over between images of one objective, but not between objectives: what matters is how bright
-the thinnest vessels are against the noise. For an objective with smaller pixels, lower
-`min_component` with the pixel's area, as for 20x.
+Start from `generic_3d` or `generic_2d` and look at the label over the image. A preset is a
+dictionary, so a setting is changed by overriding its key:
+`local_threshold(vol, **{**preset["segmentation"], "snr_threshold": 3.0})`. The threshold is in
+units of the image's noise (the robust standard deviation of the contrast), so it carries over
+between images of one objective, but not between objectives: what matters is how bright the
+thinnest vessels are against the noise. For an objective with smaller pixels, lower
+`min_component_size` with the pixel's area, as for 20x. The physical settings of the presets
+are in micrometres: data in other units needs its own values.
+
+`pv.presets.save(path, label, result.graph, description=...)` writes the settings a run used
+(the label records its segmentation, the graph its refiner) as a preset, so a run is recorded
+in the same form it is repeated from: `pv.presets.load(path)`, then `local_threshold` with its
+`segmentation` and `pv.refinement.from_dict` with its `refinement`.
 
 ## The settings and what they trade
 
@@ -103,27 +123,31 @@ class. Raising or lowering one moves the errors as below.
 
 ### Segmentation (`pv.segmentation.local_threshold`)
 
-- **`k`**, the threshold in noise units. Higher: fewer background fragments and spurs, more
-  faint vessels missed and more vessels broken into pieces. The most important setting after
-  the leaf rule below.
-- **`min_component`**, the smallest piece of label kept. Lower: more real small pieces found,
+- **`snr_threshold`**, the threshold in noise units. Higher: fewer background fragments and
+  spurs, more faint vessels missed and more vessels broken into pieces. The most important
+  setting after the leaf rule below.
+- **`min_component_size`**, the smallest piece of label kept. Lower: more real small pieces found,
   many more background fragments kept. At 10x, 103 um3 instead of 412 finds about 3-14 fewer
   missed ends per field but adds 60-100 spurs and 30-45 false pieces; at 20x and on confocal
   206 um3 is a mild trade (E050).
-- **`background_sigma_um`**, the standard deviation of the Gaussian that averages the local
-  background, in um. Too small a background lifts the background around the larger vessels:
-  their edges fall below the threshold and break into fragments and spurs. Below the default
-  (18.16 um) every objective gains many spurs and pieces: at 6.6 um, about 25-60 more spurs per
+- **`background_sigma`**, the standard deviation of the Gaussian that averages the local
+  background. Too small a background lifts the background around the larger vessels:
+  their edges fall below the threshold and break into fragments and spurs. Below 18.16 um, the
+  presets' value, every objective gains many spurs and pieces: at 6.6 um, about 25-60 more spurs per
   3D field and up to 120 more in 2D. Larger values remove a few more spurs (on confocal, 33 um
-  removes about 10 more per 3D field than the default) but widen the label, so the radius bias
+  removes about 10 more per 3D field than 18.16 um) but widen the label, so the radius bias
   grows (E053).
-- **`smoothing_sigma_um`**, the standard deviation of the pre-smoothing, in um. Less smoothing
-  along Z (0.5 um) keeps vessels stacked in Z apart at 10x.
-- **`axial_sigma_um`** (3D), the objective's axial blur, for an unsharp mask along Z. Estimate
+- **`smoothing_sigma`**, the standard deviation of the pre-smoothing. It is a physical width,
+  not a number of pixels: 1 um is about 1 pixel at 10x, 2.2 at 20x and 3 on confocal, and
+  smoothing by 1 pixel instead adds spurs and false loops where the pixels are smaller (at 20x
+  about 35 more spurs per 3D field; on confocal about 1300 more spurs, 2000 false junctions and
+  1800 false loops per 3D field; E054). Less smoothing along Z (0.5 um) keeps vessels stacked in
+  Z apart at 10x.
+- **`axial_sigma`** (3D), the objective's axial blur, for an unsharp mask along Z. Estimate
   it from the stack as acquired (`pv.segmentation.estimate_axial_sigma`). The sharpening removes
   most of the blur above and below vessels and is the largest single gain in 3D (E027). If the
   stack has too few thin bright vessels for the estimate, `estimate_axial_sigma` raises; the
-  blur can then be given by hand (in um). The sharpened label is kept only where
+  blur can then be given by hand. The sharpened label is kept only where
   the contrast before sharpening is above 1 noise level (`signal_floor`): where a stack's
   first or last slices leave the tissue, the sharpening alone would label background there
   (real stacks, E052).
@@ -135,41 +159,41 @@ within the vessel's slice), so its setting is in radii and works at any pixel si
 steps that judge whether a piece of the skeleton stays inside a vessel divide its length along
 Z by how many times taller than wide the label is.
 
-- **`PruneSpurs(reach)`**: a side branch is removed if it reaches less than `reach` radii out of
-  its parent vessel, in the image plane (3D 2.0, 2D 2.5). The critical setting: a step of 0.5
-  moves the spurs by 22-58% (E033). Lower: more short real branches and junctions kept, many
-  more spurs (dense 10x in 3D: from 2.5 to 1.0, about 280 more spurs per field). In 2D, 3
-  removes more spurs for a few more missed junctions and ends (E044). In 3D a branch whose end
-  matches an end of the graph of the label's projection along Z is kept.
-- **`CollapseJunctions(reach)`**: two junctions closer than `reach` times the sum of their
-  radii become one (3D 1.0, 2D 1.5). Higher: fewer junctions split in two, more close real
-  junctions merged (3D, from 1.0 to 1.5: about 4 more missed and 7 fewer extra junctions per
-  dense 10x field; E049). In 2D it moves little.
-- **`MergeTunnels(width)`**: two paths between the same junctions that stay within `width`
-  label widths of each other are merged, as the two sides of a hole in the label (3.0). Above
-  3 it changes little; lower adds false loops. It also merges real tight loops (see the
-  limitations).
+- **`PruneSpurs(min_reach)`**: a side branch is removed if it reaches less than `min_reach`
+  radii out of its parent vessel, in the image plane (3D 2.0, 2D 2.5). The critical setting: a
+  step of 0.5 moves the spurs by 22-58% (E033). Lower: more short real branches and junctions
+  kept, many more spurs (dense 10x in 3D: from 2.5 to 1.0, about 280 more spurs per field). In
+  2D, 3 removes more spurs for a few more missed junctions and ends (E044). In 3D a branch whose
+  end matches an end of the graph of the label's projection along Z is kept.
+- **`CollapseJunctions(max_bridge_length)`**: two junctions closer than `max_bridge_length`
+  times the sum of their radii become one (3D 1.0, 2D 1.5). Higher: fewer junctions split in
+  two, more close real junctions merged (3D, from 1.0 to 1.5: about 4 more missed and 7 fewer
+  extra junctions per dense 10x field; E049). In 2D it moves little.
+- **`MergeHoleLoops(max_separation)`**: two paths between the same junctions that stay within
+  `max_separation` label widths of each other are merged, as the two sides of a hole in the
+  label (3.0). Above 3 it changes little; lower adds false loops. It also merges real tight
+  loops (see the limitations).
 - **`BridgeGaps(max_gap)`**: two vessel ends that face each other across a gap of at most
   `max_gap` radii of the larger end, each pointing at the other within 45 degrees, are joined
   (6, in 3D and 2D). Higher: more breaks closed, more false joins. On real stacks and
   projections, every bridge checked joined a vessel visible across the break (23 of 24, one
   unclear; E052).
-- **`SplitCrossings(bend)`** (2D option): a junction where two vessels cross in the projection
-  is split into the two vessels, when their arms continue straight within `bend` degrees (45).
+- **`SplitCrossings(max_bend)`** (2D option): a junction where two vessels cross in the projection
+  is split into the two vessels, when their arms continue straight within `max_bend` degrees (45).
   On clean labels it is right about 85% of the time (E042).
-- **`CutDippedZBridges(dip)`** (3D option, for dense stacks): an edge between two junctions
-  that runs mostly along Z, along which the image contrast dips by at least `dip` (0.5) of the
-  smaller peak beside the dip, is cut: the blur between two vessels stacked in Z. Add it with
-  `pv.refinement.default(3).insert(pv.refinement.CutDippedZBridges(), before="RemoveContacts")`,
-  and pass `pv.extract(label, refiner=..., contrast=...)` the contrast the label was
-  thresholded on (`pv.segmentation.local_contrast` of the resampled stack, then
-  `pv.segmentation.sharpen_axially` if the label was sharpened). On vasynth's dense 10x and confocal stacks it
-  removes about 20 false junctions and 10 false loops per field for about 1-3 more missed
-  junctions or split pieces; on sparse 10x and 20x it changes little (E030, E051). On real
-  stacks most of its confocal cuts were links between vessels at two depths, but on a dense
-  10x stack several cuts split real vessels diving along Z whose brightness varies along
-  them: check its cuts (`result.decisions`, action "cut_z_bridge") on your data before relying
-  on it. Lower `dip`: more cuts, more split vessels.
+- **`CutDippedZBridges(min_dip)`** (3D option, for dense stacks): an edge between two junctions
+  that runs mostly along Z, along which the image contrast dips by at least `min_dip` (0.5) of
+  the smaller peak beside the dip, is cut: the blur between two vessels stacked in Z. Add it
+  with `pv.refinement.default(3).insert(pv.refinement.CutDippedZBridges(),
+  before="RemoveContacts")`, and pass `pv.extract(label, refiner=..., contrast=...)` the
+  contrast the label was thresholded on (`pv.segmentation.local_contrast` of the resampled
+  stack, then `pv.segmentation.sharpen_axially` if the label was sharpened). On vasynth's dense
+  10x and confocal stacks it removes about 20 false junctions and 10 false loops per field for
+  about 1-3 more missed junctions or split pieces; on sparse 10x and 20x it changes little
+  (E030, E051). On real stacks most of its confocal cuts were links between vessels at two
+  depths, but on a dense 10x stack several cuts split real vessels diving along Z whose
+  brightness varies along them: check its cuts (`result.decisions`, action "cut_z_bridge") on
+  your data before relying on it. Lower `min_dip`: more cuts, more split vessels.
 - `RemoveContacts`, `MergeDegreeTwo`, `PlaceLeafTips` and `MarkBorder` have no setting: a thin
   short bridge between two vessels is removed, nodes with two edges are merged, vessel ends are
   moved to where the vessel ends, and ends on the image's edges are flagged (`border=True`).
@@ -183,7 +207,8 @@ checked, 7 were clear crossings and 5 could not be told; E052).
 
 ## Measures
 
-- **Lengths and radii** are measured on a smoothed centerline (`pv.metrics.measure_edges`), in um.
+- **Lengths and radii** are measured on a smoothed centerline (`pv.metrics.measure_edges`), in
+  the unit of the spacing.
   Length densities are within 2% of the true ones on the Apotome stacks and 7-12% high on
   confocal.
 - **Radii are too large**: the radius is the label's half-width, which is larger than the
@@ -197,9 +222,19 @@ checked, 7 were clear crossings and 5 could not be told; E052).
   distances of the measures only. Everything else works on the stack as the microscope
   sampled it, so the graph does not depend on the correction, and it can be left at 1 when it
   is unknown (E049). Only lengths along Z, volumes and densities per volume change with it.
-- **Densities** (`pv.metrics.summary`, `length_density`, `branch_point_density`) are per mm3 in
-  3D and per mm2 in 2D; every measure takes a region of interest (`roi=`), and
-  `pv.metrics.measure_rois` measures each region of an ROI image.
+- **Densities** (`pv.metrics.summary`, `length_density`, `branch_point_density`) are per volume
+  in 3D and per area in 2D, in the unit of the spacing, which `summary` reports as `unit`. For
+  micrometres, multiply the length density by 10^6 for mm per mm3 (by 10^3 for mm per mm2 in 2D)
+  and the branch-point density by 10^9 for branch points per mm3 (by 10^6 per mm2). Every measure
+  takes a region of interest (`roi=`), and `pv.metrics.measure_rois` measures each region of an
+  ROI image.
+- **Junctions.** `measure_edges` defines the region of each junction (the points closer to its
+  center than its radius, with Z distances divided by the label's elongation) and records it on
+  the graph: the junction's `radius`, and on each edge the skeleton voxels inside the junctions
+  (`junction_trim`) and the length outside them (`length_outside_junctions`). The radius
+  statistics of the edges leave the junction regions out, and
+  `pv.graph.map_label_to_centerline(..., junctions=True)` assigns the label around them to the
+  junctions.
 
 ## Known limitations
 
@@ -210,9 +245,9 @@ checked, 7 were clear crossings and 5 could not be told; E052).
   bottom face whose reach in the image plane is short is removed: its skeleton stops before
   the face, and it cannot be told from the spurs that the blur along Z grows on vessels lying
   near the face.
-- **Tight real loops.** `MergeTunnels` at width 3 merges two thin vessels that join the same
-  junctions up to 3 label widths apart (18 pixels for vessels of radius 2), as if they were the
-  two sides of a hole.
+- **Tight real loops.** `MergeHoleLoops` at a separation of 3 merges two thin vessels that join
+  the same junctions up to 3 label widths apart (18 pixels for vessels of radius 2), as if they
+  were the two sides of a hole.
 - **Edges of the image.** A vessel leaving the image at a steep angle may not be flagged as a
   border end, and a vessel running along an edge may have one end flagged.
 - **Gaps in tall labels.** In labels much taller than wide (confocal), vessel ends are left a

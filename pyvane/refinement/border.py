@@ -7,14 +7,14 @@ from dataclasses import dataclass, field
 import networkx as nx
 import numpy as np
 
-from pyvane.graph.paths import bresenham_3d, compute_arc_length
+from pyvane.graph.paths import arc_length, bresenham_3d
 from pyvane.label_geometry import vessel_radius
 
-# A leaf points to the border if its last END_RADII tip radii make an angle of at most
+# A leaf points to the border if its last END_LENGTH_RADII tip radii make an angle of at most
 # BORDER_ANGLE degrees with the outward normal of the nearest XY face (chosen on synthetic
 # stacks with ground truth: 75 degrees kept too many spurs, 45 degrees fewer real cut vessels)
 BORDER_ANGLE = 60.0
-END_RADII = 3.0
+END_LENGTH_RADII = 3.0
 # The border flag (_mark_border) only needs the end not to point away from the face: with
 # BORDER_ANGLE, half of the vessels cut by the face were not flagged on synthetic stacks
 # (oblique vessels, ends bent by the thinning) for no gain in precision
@@ -74,7 +74,7 @@ def _leaf_points(graph: nx.MultiGraph, tip, parent, data: dict) -> np.ndarray:
     stored path when needed (paths are stored from the node of smaller index).
     """
     n_dims = len(graph.nodes[tip]["center"])
-    path = np.asarray(data["path"], float).reshape(-1, n_dims)
+    path = np.asarray(data["skeleton_path"], float).reshape(-1, n_dims)
     if tip < parent:
         path = path[::-1]
     return np.vstack([graph.nodes[parent]["center"], path, graph.nodes[tip]["center"]])
@@ -83,14 +83,14 @@ def _leaf_points(graph: nx.MultiGraph, tip, parent, data: dict) -> np.ndarray:
 def points_to_border(graph: nx.MultiGraph, tip, parent, data: dict,
                      radius_map: np.ndarray, max_angle: float = BORDER_ANGLE) -> bool:
     """Whether the end of a leaf branch points to the nearest side of the image: the vector over its
-    last ``END_RADII`` tip radii makes an angle of at most ``max_angle`` degrees with the outward
-    normal of that side. The spurs that the skeleton grows along z inside blurred vessels point
-    along z, at about 90 degrees from the normal.
+    last ``END_LENGTH_RADII`` tip radii makes an angle of at most ``max_angle`` degrees with the
+    outward normal of that side. The spurs that the skeleton grows along z inside blurred vessels
+    point along z, at about 90 degrees from the normal.
     """
     tip_voxel = graph.nodes[tip]["center"]
     _, _, normal = nearest_xy_face(tip_voxel, radius_map.shape)
     points = _leaf_points(graph, tip, parent, data)
-    back = max(len(points) - 1 - round(END_RADII * vessel_radius(radius_map, tip_voxel)), 0)
+    back = max(len(points) - 1 - round(END_LENGTH_RADII * vessel_radius(radius_map, tip_voxel)), 0)
     end_vector = points[-1] - points[back]
     norm = np.linalg.norm(end_vector)
     if norm == 0:
@@ -121,7 +121,7 @@ def _extend_to_face(graph: nx.MultiGraph, tip, radius_map: np.ndarray) -> None:
     if np.array_equal(face_voxel, old_center):
         return
     n_dims = len(old_center)
-    path = np.asarray(data["path"], np.int32).reshape(-1, n_dims)
+    path = np.asarray(data["skeleton_path"], np.int32).reshape(-1, n_dims)
     if tip < parent:
         path = path[::-1]                                   # parent -> tip
     # the old center and the segment to the face, without the new center
@@ -130,8 +130,8 @@ def _extend_to_face(graph: nx.MultiGraph, tip, radius_map: np.ndarray) -> None:
     if tip < parent:
         path = path[::-1]
     graph.nodes[tip]["center"] = face_voxel
-    data["path"] = np.ascontiguousarray(path)
-    data["length"] = float(compute_arc_length(data["path"], u, v, graph))
+    data["skeleton_path"] = np.ascontiguousarray(path)
+    data["skeleton_length_vox"] = float(arc_length(graph, data["skeleton_path"], u, v))
 
 
 def _mark_border(graph: nx.MultiGraph, radius_map: np.ndarray) -> None:
@@ -164,7 +164,7 @@ def _mark_border(graph: nx.MultiGraph, radius_map: np.ndarray) -> None:
             _extend_to_face(graph, node, radius_map)
     height, width = radius_map.shape[-2:]
     for *_, data in graph.edges(data=True):
-        path = np.asarray(data["path"], np.int32).reshape(-1, radius_map.ndim)
+        path = np.asarray(data["skeleton_path"], np.int32).reshape(-1, radius_map.ndim)
         if len(path) == 0:
             data["border_fraction"] = 0.0
             continue
@@ -183,20 +183,20 @@ class MarkBorder:
 
     Thinning treats the outside of the image as background, so the skeleton of a vessel cut by a
     side stops before it, and the graph shows a vessel end where the vessel actually leaves the
-    image. This step marks such tips with ``border=True`` and moves them to the side; every edge gets
-    ``border_fraction``, the fraction of its path whose label reaches a side (``_mark_border``).
-    Measures that count vessel ends can then leave the marked ones out. Only the four sides of the
-    image are considered, not its top and bottom faces: in blurred 3D stacks the vessels near those
-    faces mostly run along them, so their labels touch the face without being cut by it. The step
-    has no setting.
+    image. This step marks such tips with ``border=True`` and moves them to the side; every edge
+    gets ``border_fraction``, the fraction of its path whose label reaches a side
+    (``_mark_border``). Measures that count vessel ends can then leave the marked ones out. Only the
+    four sides of the image are considered, not its top and bottom faces: in blurred 3D stacks the
+    vessels near those faces mostly run along them, so their labels touch the face without being cut
+    by it. The step has no setting.
     """
 
     name: str = field(default="MarkBorder", init=False, repr=False)
-    ndims: tuple = field(default=(2, 3), init=False, repr=False)
+    supported_ndims: tuple = field(default=(2, 3), init=False, repr=False)
 
-    def prepare(self, graph, ctx):
+    def prepare(self, graph, context):
         pass
 
-    def __call__(self, graph, ctx):
-        _mark_border(graph, ctx.radius_map)
+    def __call__(self, graph, context):
+        _mark_border(graph, context.radius_map)
         return []

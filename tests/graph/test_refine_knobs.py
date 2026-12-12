@@ -1,11 +1,11 @@
 """Tests of the refinement knobs (leaves, split junctions, tunnels; pyvane 2's refinement,
-``conftest.knob_refiner``) and of to_simple_graph."""
+``conftest.pyvane2_refiner``) and of to_simple_graph."""
 
 import networkx as nx
 import numpy as np
 import pytest
 from conftest import draw_tubes as draw
-from conftest import knob_refiner
+from conftest import pyvane2_refiner
 
 from pyvane.graph import build, to_simple_graph
 from pyvane.graph.validate import check_graph
@@ -13,7 +13,7 @@ from pyvane.skeletonization import skeletonize
 
 
 def _refine(img, callback=None, **knobs):
-    return knob_refiner(img.ndim, **knobs).run(build(skeletonize(img)), img, callback=callback).graph
+    return pyvane2_refiner(img.ndim, **knobs).run(build(skeletonize(img)), img, callback=callback).graph
 
 
 def _counts(graph):
@@ -37,7 +37,7 @@ def test_tunnel_around_a_hole_is_merged(hole_width, two_d):
     img = _tube_with_hole(hole_width)
     if two_d:
         img = img[8]
-    assert _counts(_refine(img, tunnel_width=0.0))["multi_pairs"] == 1
+    assert _counts(_refine(img, max_separation=0.0))["multi_pairs"] == 1
     merged = _refine(img)
     assert _counts(merged) == {"branch_points": 0, "leaves": 2, "multi_pairs": 0}
     assert check_graph(merged, img) == []
@@ -50,7 +50,7 @@ def test_real_loop_is_kept_and_merged_only_with_a_wide_tunnel_width():
                 ((8, 25, 25), (8, 35, 45)), ((8, 35, 45), (8, 25, 65))]
     img = draw((17, 50, 90), segments, 2)
     assert _counts(_refine(img))["multi_pairs"] == 1
-    assert _counts(_refine(img, tunnel_width=6.0))["multi_pairs"] == 0
+    assert _counts(_refine(img, max_separation=6.0))["multi_pairs"] == 0
 
 
 def test_self_loop_around_a_hole_becomes_a_leaf_to_its_far_point():
@@ -97,7 +97,7 @@ def _tall_t_with_bumps(scale=1):
 @pytest.mark.parametrize("scale", [1, 2])
 def test_z_spurs_are_removed_and_the_real_branch_is_kept(scale):
     img = _tall_t_with_bumps(scale)
-    assert _counts(_refine(img, spur_reach=0.0))["leaves"] > 3
+    assert _counts(_refine(img, min_reach=0.0))["leaves"] > 3
     pruned = _refine(img)
     assert _counts(pruned)["branch_points"] == 1 and _counts(pruned)["leaves"] == 3
     assert check_graph(pruned, img) == []
@@ -107,19 +107,19 @@ def test_callback_reports_the_steps_of_the_knobs():
     img = _tube_with_hole(3)
     steps = []
     _refine(img, callback=lambda step, *rest: steps.append(step))
-    assert steps[:5] == ["MergeDegreeTwo", "RemoveContacts", "PruneSpurs", "CollapseJunctions", "MergeTunnels"]
+    assert steps[:5] == ["MergeDegreeTwo", "RemoveContacts", "PruneSpurs", "CollapseJunctions", "MergeHoleLoops"]
     steps.clear()
-    _refine(img, spur_reach=0.0, callback=lambda step, *rest: steps.append(step))
+    _refine(img, min_reach=0.0, callback=lambda step, *rest: steps.append(step))
     assert "PruneSpurs" not in steps
 
 
 def test_to_simple_graph_keeps_the_longest_of_parallel_edges_and_no_loops():
     img = _tube_with_hole(3)
-    graph = _refine(img, tunnel_width=0.0)
-    lengths = sorted(d["length"] for u, v, d in graph.edges(data=True) if u != v
+    graph = _refine(img, max_separation=0.0)
+    lengths = sorted(d["skeleton_length_vox"] for u, v, d in graph.edges(data=True) if u != v
                      and graph.number_of_edges(u, v) > 1)
     to_simple_graph(graph)
     assert not any(graph.number_of_edges(u, v) > 1 for u, v in graph.edges())
     assert nx.number_of_selfloops(graph) == 0
     # the longest parallel edge survives, merged with its neighbors into one edge
-    assert max(d["length"] for *_, d in graph.edges(data=True)) > lengths[-1]
+    assert max(d["skeleton_length_vox"] for *_, d in graph.edges(data=True)) > lengths[-1]

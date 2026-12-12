@@ -52,7 +52,7 @@ for x, offset in zip([24, 64, 106, 150, 196], [0, 4, 8, 14, 20], strict=True):
 offsets_sample = Sample(
     "branch_pairs", offsets_scene, "pairs of branches at offsets 0-20",
     expected={"all": {"branch_points": 7, "leaves": 12}})
-offsets_results = report.sweep(offsets_sample, ref.CollapseJunctions, "reach", JUNCTION_VALUES)
+offsets_results = report.sweep(offsets_sample, ref.CollapseJunctions, "max_bridge_length", JUNCTION_VALUES)
 
 # %%
 report.viewer(offsets_sample, "3D elongated")
@@ -76,7 +76,7 @@ for sign in (1, -1):
     dy, dx = sign * half_length * np.sin(half_angle), half_length * np.cos(half_angle)
     crossings.tube((MID, 48 - dy, 140 - dx), (MID, 48 + dy, 140 + dx), 3)
 crossings_sample = Sample("crossings", crossings, "crossings at 90 and 30 degrees")
-crossings_results = report.sweep(crossings_sample, ref.CollapseJunctions, "reach", JUNCTION_VALUES)
+crossings_results = report.sweep(crossings_sample, ref.CollapseJunctions, "max_bridge_length", JUNCTION_VALUES)
 
 # %% [markdown]
 # ## Thick vessel with thin branches
@@ -95,7 +95,7 @@ for x, offset in zip([24, 68, 112, 160], [0, 8, 16, 24], strict=True):
     thick.tube((12, 48, x), (12, 14, x), 2)
     thick.tube((12, 48, x + offset), (12, 82, x + offset), 2)
 thick_sample = Sample("thick_thin", thick, "thin branches on a thick vessel")
-thick_results = report.sweep(thick_sample, ref.CollapseJunctions, "reach", JUNCTION_VALUES)
+thick_results = report.sweep(thick_sample, ref.CollapseJunctions, "max_bridge_length", JUNCTION_VALUES)
 
 # %% [markdown]
 # ## Crossing at different depths (3D only)
@@ -114,7 +114,7 @@ depths.tube((8, 48, 8), (8, 48, 88), 3).tube((16, 8, 48), (16, 88, 48), 3)
 depths_sample = Sample("depth_crossing", depths, "vessels crossing 8 voxels apart in z",
                        expected={"3D round": {"branch_points": 0, "leaves": 4}},
                        only=("3D round", "3D elongated"))
-depths_results = report.sweep(depths_sample, ref.CollapseJunctions, "reach", JUNCTION_VALUES)
+depths_results = report.sweep(depths_sample, ref.CollapseJunctions, "max_bridge_length", JUNCTION_VALUES)
 
 # %%
 report.viewer(depths_sample, "3D elongated")

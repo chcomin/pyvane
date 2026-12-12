@@ -68,7 +68,7 @@ faces.tubes += [crossing_tube((40, 50), (0, -1), 0, 70, 3),       # x = 0 face
                 crossing_tube((108, 16), (1, 0), 80, 100, 3)]     # y = 127 face, grazing
 faces_sample = Sample("face_angles", faces, "vessels leaving at 0-80 degrees",
                       expected={"all": {"branch_points": 0, "leaves": 8, "border_leaves": 4}})
-faces_results = report.sweep(faces_sample, ref.PruneSpurs, "reach", SPUR_VALUES, annotate_border=True)
+faces_results = report.sweep(faces_sample, ref.PruneSpurs, "min_reach", SPUR_VALUES, annotate_border=True)
 
 # %%
 report.viewer(faces_sample, "3D elongated")
@@ -94,7 +94,7 @@ along.tubes.append(side_branch((MID, 2, 64), (0, 1, 0), 50, 3, 2))
 along_sample = Sample(
     "along_face", along, "vessel touching the y = 0 face",
     expected={"all": {"branch_points": 1, "leaves": 3, "border_leaves": 0}})
-along_results = report.sweep(along_sample, ref.PruneSpurs, "reach", SPUR_VALUES, annotate_border=True,
+along_results = report.sweep(along_sample, ref.PruneSpurs, "min_reach", SPUR_VALUES, annotate_border=True,
                              annotate_leaves=True)
 
 # %%

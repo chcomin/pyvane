@@ -17,7 +17,7 @@ def _graph_voxels(graph):
     """Node centers and path voxels of a graph."""
     n_dims = len(next(iter(graph.nodes(data="center")))[1])
     parts = [np.atleast_2d(c) for _, c in graph.nodes(data="center")]
-    parts += [np.asarray(d["path"]).reshape(-1, n_dims) for *_, d in graph.edges(data=True)]
+    parts += [np.asarray(d["skeleton_path"]).reshape(-1, n_dims) for *_, d in graph.edges(data=True)]
     return np.vstack(parts).astype(int)
 
 
@@ -62,13 +62,13 @@ def test_collapse_merges_at_the_middle_of_a_bent_bridge():
     graph.graph["is_2d"] = False
     for n, c in centers.items():
         graph.add_node(n, center=np.array(c, np.int32))
-    graph.add_edge(0, 1, path=np.array(bridge, np.int32))
+    graph.add_edge(0, 1, skeleton_path=np.array(bridge, np.int32))
     for u, v in [(0, 2), (0, 3), (1, 4), (1, 5)]:
         a, b = np.array(centers[u]), np.array(centers[v])
         steps = np.abs(b - a).max()
         line = [a + (b - a) * t // steps for t in range(1, steps)]
         path = np.array(line if u < v else line[::-1], np.int32)
-        graph.add_edge(u, v, path=path)
+        graph.add_edge(u, v, skeleton_path=path)
     set_edge_lengths(graph)
     label = np.zeros((10, 32, 32), bool)
     label[tuple(_graph_voxels(graph).T)] = True

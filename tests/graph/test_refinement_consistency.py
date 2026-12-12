@@ -8,7 +8,7 @@ raising and leave a graph that `find_inconsistent_edges` accepts.
 import networkx as nx
 import numpy as np
 import pytest
-from conftest import knob_refiner
+from conftest import pyvane2_refiner
 
 from pyvane.graph.edit import merge_degree_two_nodes, set_edge_lengths, to_simple_graph
 from pyvane.graph.paths import bresenham_3d
@@ -16,7 +16,7 @@ from pyvane.graph.validate import find_inconsistent_edges
 from pyvane.refinement.contacts import _remove_contacts
 from pyvane.refinement.junctions import _collapse_junctions
 from pyvane.refinement.spurs import _prune_leaves
-from pyvane.refinement.tunnels import _merge_tunnels
+from pyvane.refinement.hole_loops import _merge_hole_loops
 
 
 def _line(c0, c1):
@@ -64,7 +64,7 @@ def random_graph(seed, n_nodes=12, n_edges=18, size=24):
                 path = _line(centers[a], centers[b])
             else:
                 path = _detour_path(centers[a], centers[b], rng, size)
-        g.add_edge(u, v, path=path.reshape(-1, 3).astype(np.int32))
+        g.add_edge(u, v, skeleton_path=path.reshape(-1, 3).astype(np.int32))
     set_edge_lengths(g)
     return g, np.full((size, size, size), float(rng.uniform(1, 6)))
 
@@ -94,7 +94,7 @@ def test_other_heuristics_random(seed):
     # the distance transform also serves as the radius map here
     _remove_contacts(g, edt, edt)
     _prune_leaves(g, edt, edt)
-    _merge_tunnels(g, edt, edt, elongation=1.0)
+    _merge_hole_loops(g, edt, edt, elongation=1.0)
     assert not find_inconsistent_edges(g)
     to_simple_graph(g)
     assert not find_inconsistent_edges(g)
@@ -104,7 +104,7 @@ def test_other_heuristics_random(seed):
 def test_refiner_random(seed):
     g, edt = random_graph(seed)
     mask = edt > 0  # only used for the distance transform
-    refined = knob_refiner(3).run(g, mask).graph
+    refined = pyvane2_refiner(3).run(g, mask).graph
     assert not find_inconsistent_edges(refined)
 
 
@@ -116,10 +116,10 @@ def test_collapse_transfers_parallel_edges_of_v():
     for n, c in centers.items():
         g.add_node(n, center=np.array(c, np.int32))
     for u, v in [(0, 1), (0, 2), (0, 3)]:
-        g.add_edge(u, v, path=_line(centers[u], centers[v]).reshape(-1, 3))
+        g.add_edge(u, v, skeleton_path=_line(centers[u], centers[v]).reshape(-1, 3))
     rng = np.random.default_rng(0)
-    g.add_edge(1, 4, path=_line(centers[1], centers[4]).reshape(-1, 3))
-    g.add_edge(1, 4, path=_detour_path(centers[1], centers[4], rng, 30))
+    g.add_edge(1, 4, skeleton_path=_line(centers[1], centers[4]).reshape(-1, 3))
+    g.add_edge(1, 4, skeleton_path=_detour_path(centers[1], centers[4], rng, 30))
     set_edge_lengths(g)
     _collapse_junctions(g, np.full((10, 30, 30), 5.0), collapse_length_ratio_threshold=1.0)
     assert 1 not in g
@@ -141,8 +141,8 @@ def test_a_short_leaf_ending_on_the_top_face_is_pruned():
     centers = {0: (7, 15, 3), 1: (7, 15, 30), 2: (7, 15, 57), 3: (11, 15, 30)}     # 3: on the last slice
     graph = nx.MultiGraph()
     for node, center in centers.items():
-        graph.add_node(node, center=np.array(center), pixels=np.array([center]))
+        graph.add_node(node, center=np.array(center), skeleton_voxels=np.array([center]))
     for u, v in ((0, 1), (1, 2), (1, 3)):
         add_path_edge(graph, u, v, straight_voxels(np.array(centers[u]), np.array(centers[v])))
-    changed, _ = _prune_leaves(graph, distance_transform_edt(label), vessel_radius_map(label), None, spur_reach=2.0)
+    changed, _ = _prune_leaves(graph, distance_transform_edt(label), vessel_radius_map(label), None, min_reach=2.0)
     assert changed and 3 not in graph and sorted(graph.nodes) == [0, 2]

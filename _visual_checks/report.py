@@ -93,7 +93,7 @@ class Report:
             first = next(iter(columns))
             notes = None
             if annotate_leaves:
-                reach = step_of(ref.default(label.ndim), ref.PruneSpurs).reach
+                reach = step_of(ref.default(label.ndim), ref.PruneSpurs).min_reach
                 notes = {first: leaf_notes(columns[first], reach)}
             self._figure(sample, variant, columns, f"{step_class.__name__} sweep",
                          annotate_border, notes)
@@ -189,7 +189,7 @@ class Report:
     def _show_counts(self, sample_name: str):
         table = pd.DataFrame([row for row in self.rows if row["sample"] == sample_name])
         columns = ["variant", "graph", "branch_points", "leaves", "border_leaves",
-                   "multi_pairs", "self_loops", "components", "bridges", "splits", "length",
+                   "multi_pairs", "self_loops", "components", "bridges", "splits", "skeleton_length_vox",
                    "problems", "expected", "expected_ok"]
         _show(table[columns].set_index(["variant", "graph"]))
         for variant_results in [self.results[key] for key in self.results

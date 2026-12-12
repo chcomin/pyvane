@@ -14,7 +14,7 @@ spacing, so lengths are in voxels.
 |---|---|
 | `01_spur_reach` | `PruneSpurs`: branch lengths, projection guide, branches near a face, branches along z; `PlaceLeafTips` at vessel ends |
 | `02_junction_reach` | `CollapseJunctions`: branch pairs, crossings, thick vessels, crossings at different depths |
-| `03_tunnel_width` | `MergeTunnels`: holes along z and y, real loops, rings |
+| `03_tunnel_width` | `MergeHoleLoops`: holes along z and y, real loops, rings |
 | `04_border` | `MarkBorder`: vessels cut by or touching the XY faces, `border`, `border_fraction` |
 | `05_fixed_steps` | `RemoveContacts` (thin bridges) and `keep_rings` |
 | `06_gap_bridging` | `BridgeGaps`: breaks of several lengths, tips that do not face each other, breaks across depths |

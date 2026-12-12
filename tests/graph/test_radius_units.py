@@ -4,7 +4,7 @@ gives the same graph with the same values."""
 import networkx as nx
 import numpy as np
 import pytest
-from conftest import draw_tubes, knob_graph
+from conftest import draw_tubes, pyvane2_graph
 
 from pyvane.label_geometry import vessel_radius, vessel_radius_map
 from pyvane.skeletonization import skeletonize
@@ -58,7 +58,7 @@ def _counts(graph):
 
 def _refine(img, **knobs):
     skeleton = skeletonize(img)
-    graph = knob_graph(skeleton, img, **knobs)
+    graph = pyvane2_graph(skeleton, img, **knobs)
     return _counts(graph)
 
 
@@ -70,11 +70,11 @@ def _expected(branch_points, leaves, multi_pairs, components):
 # (phantom, knobs, expected counts): each knob at its default and off, and the contact rule
 CASES = [
     (_t_with_stub_2d, {}, _expected(1, 3, 0, 1)),
-    (_t_with_stub_2d, {"spur_reach": 0.0}, _expected(2, 4, 0, 1)),
+    (_t_with_stub_2d, {"min_reach": 0.0}, _expected(2, 4, 0, 1)),
     (_tube_with_hole, {}, _expected(0, 2, 0, 1)),
-    (_tube_with_hole, {"tunnel_width": 0.0}, _expected(2, 2, 1, 1)),
+    (_tube_with_hole, {"max_separation": 0.0}, _expected(2, 2, 1, 1)),
     (_two_close_bifurcations, {}, _expected(1, 4, 0, 1)),
-    (_two_close_bifurcations, {"junction_reach": 0.0}, _expected(2, 4, 0, 1)),
+    (_two_close_bifurcations, {"max_bridge_length": 0.0}, _expected(2, 4, 0, 1)),
     (lambda scale: _h_bridge(scale, gap=2), {}, _expected(0, 4, 0, 2)),     # removed
     (lambda scale: _h_bridge(scale, gap=12), {}, _expected(2, 4, 0, 1)),    # too long: kept
 ]

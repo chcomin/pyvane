@@ -1,5 +1,5 @@
 """Measures of the whole vessel network from a measured graph, optionally restricted to regions of
-interest.
+interest, in the unit of the graph's spacing.
 """
 
 from __future__ import annotations
@@ -10,12 +10,12 @@ import networkx as nx
 import numpy as np
 from scipy import ndimage as ndi
 
-from pyvane.metrics.edges import measure_spacing
+from pyvane.metrics.edges import corrected_spacing
 
 __all__ = [
     "branch_point_density",
     "branch_points",
-    "image_volume",
+    "image_size",
     "length_density",
     "mean_radius",
     "mean_tortuosity",
@@ -24,13 +24,11 @@ __all__ = [
     "total_length",
 ]
 
-UM_PER_MM = 1e3
 
-
-def image_volume(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> float:
-    """The volume of the image in cubic micrometres, or for a 2D graph its area in square
-    micrometres; with ``roi``, the volume or area of the region. The image's shape and voxel size
-    are read from the graph, with z distances multiplied by the axial correction.
+def image_size(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> float:
+    """The volume of the image, or for a 2D graph its area, in the cube or square of the spacing's
+    unit; with ``roi``, the volume or area of the region. The image's shape and voxel size are read
+    from the graph, with z distances multiplied by the axial correction.
 
     Args:
         graph: A graph measured by ``measure_edges``.
@@ -38,7 +36,7 @@ def image_volume(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> float:
             applied to every slice (``measure_rois`` explains how it restricts the measure). None
             measures the whole image.
     """
-    spacing = np.asarray(measure_spacing(graph))
+    spacing = np.asarray(corrected_spacing(graph))
     shape = _image_shape(graph)
     if roi is None:
         return float(np.prod(np.asarray(shape) * spacing))
@@ -48,8 +46,8 @@ def image_volume(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> float:
 
 
 def total_length(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> float:
-    """The total length of the vessels, in micrometres: the sum of the lengths of the edges'
-    smoothed centerlines (``points``).
+    """The total length of the vessels: the sum of the lengths of the edges' smoothed paths
+    (``length``).
 
     Args:
         graph: A graph measured by ``measure_edges``.
@@ -61,8 +59,10 @@ def total_length(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> float:
 
 
 def length_density(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> float:
-    """The length density of the vessels: millimetres of vessel per cubic millimetre of the image
-    (or of the region), or per square millimetre for a 2D graph.
+    """The length density of the vessels: the length of vessel per volume of the image (or of the
+    region), or per area for a 2D graph. Its unit is the inverse square of the spacing's unit in 3D
+    and the inverse of it in 2D; for micrometres, multiply by 10^6 to get millimetres per cubic
+    millimetre (3D), or by 10^3 for millimetres per square millimetre (2D).
 
     Args:
         graph: A graph measured by ``measure_edges``.
@@ -70,7 +70,7 @@ def length_density(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> float
             applied to every slice (``measure_rois`` explains how it restricts the measure). None
             measures the whole image.
     """
-    return (total_length(graph, roi) / UM_PER_MM) / _volume_mm(graph, roi)
+    return total_length(graph, roi) / image_size(graph, roi)
 
 
 def branch_points(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> int:
@@ -90,8 +90,9 @@ def branch_points(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> int:
 
 
 def branch_point_density(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> float:
-    """The number of branch points per cubic millimetre of the image (or of the region), or per
-    square millimetre for a 2D graph.
+    """The number of branch points per volume of the image (or of the region), or per area for a 2D
+    graph, in the inverse cube or square of the spacing's unit; for micrometres, multiply by 10^9
+    to get branch points per cubic millimetre (3D), or by 10^6 per square millimetre (2D).
 
     Args:
         graph: A graph measured by ``measure_edges``.
@@ -99,11 +100,11 @@ def branch_point_density(graph: nx.MultiGraph, roi: np.ndarray | None = None) ->
             applied to every slice (``measure_rois`` explains how it restricts the measure). None
             measures the whole image.
     """
-    return branch_points(graph, roi) / _volume_mm(graph, roi)
+    return branch_points(graph, roi) / image_size(graph, roi)
 
 
 def mean_radius(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> float:
-    """The mean radius of the vessels, in micrometres: the mean of the edges' ``mean_radius``, each
+    """The mean radius of the vessels: the mean of the edges' ``mean_radius``, each
     weighted by the edge's length (inside the region, with ``roi``). NaN when no edge has a radius.
 
     Args:
@@ -130,7 +131,8 @@ def mean_tortuosity(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> floa
 
 
 def summary(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> dict:
-    """All the measures of this module, in a dictionary keyed by the names of their functions.
+    """All the measures of this module, in a dictionary keyed by the names of their functions, and
+    the spacing's unit (``"unit"``, None when the graph records none).
 
     Args:
         graph: A graph measured by ``measure_edges``.
@@ -138,16 +140,17 @@ def summary(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> dict:
             applied to every slice (``measure_rois`` explains how it restricts the measure). None
             measures the whole image.
     """
-    measures = (image_volume, total_length, length_density, branch_points, branch_point_density,
+    measures = (image_size, total_length, length_density, branch_points, branch_point_density,
                 mean_radius, mean_tortuosity)
-    return {measure.__name__: measure(graph, roi) for measure in measures}
+    values = {measure.__name__: measure(graph, roi) for measure in measures}
+    return {**values, "unit": graph.graph.get("unit")}
 
 
 def measure_rois(graph: nx.MultiGraph, rois: np.ndarray,
                  measure: Callable[[nx.MultiGraph, np.ndarray], object] = summary) -> dict:
     """A measure computed separately in each region of a region-of-interest image.
 
-    When a measure is restricted to a region of interest, a segment of an edge's smoothed centerline
+    When a measure is restricted to a region of interest, a segment of an edge's smoothed path
     counts when the voxel nearest to its end point lies in the region, a branch point counts when
     its center does, and densities are per volume (or area) of the region.
 
@@ -171,15 +174,10 @@ def measure_rois(graph: nx.MultiGraph, rois: np.ndarray,
 
 
 def _image_shape(graph: nx.MultiGraph) -> tuple[int, ...]:
-    shape = graph.graph.get("img_shape")
+    shape = graph.graph.get("image_shape")
     if shape is None:
         raise ValueError("the graph records no image shape; build it with pyvane.graph.build")
     return tuple(shape)
-
-
-def _volume_mm(graph: nx.MultiGraph, roi) -> float:
-    """``image_volume`` in cubic millimetres, or in square millimetres for a 2D graph."""
-    return image_volume(graph, roi) / UM_PER_MM ** len(_image_shape(graph))
 
 
 def _roi_mask(graph: nx.MultiGraph, roi: np.ndarray) -> np.ndarray:
@@ -201,26 +199,26 @@ def _inside(roi: np.ndarray, points: np.ndarray) -> np.ndarray:
     return roi[tuple(voxels.T)]
 
 
-def _edge_points(graph: nx.MultiGraph) -> list[np.ndarray]:
-    points = [d.get("points") for *_, d in graph.edges(data=True)]
-    if any(p is None for p in points):
+def _smoothed_paths(graph: nx.MultiGraph) -> list[np.ndarray]:
+    paths = [d.get("smoothed_path") for *_, d in graph.edges(data=True)]
+    if any(p is None for p in paths):
         raise ValueError("the graph's edges are not measured; run pyvane.metrics.measure_edges first")
-    return points
+    return paths
 
 
 def _edge_lengths(graph: nx.MultiGraph, roi) -> np.ndarray:
-    """The length of each edge in micrometres: its ``measured_length``, or with ``roi`` the length
-    of the segments of its smoothed centerline whose end point lies in the region.
+    """The length of each edge: its ``length``, or with ``roi`` the length of the segments of its
+    smoothed path whose end point lies in the region.
     """
-    points = _edge_points(graph)
+    paths = _smoothed_paths(graph)
     if roi is None:
-        return np.array([d["measured_length"] for *_, d in graph.edges(data=True)], float)
+        return np.array([d["length"] for *_, d in graph.edges(data=True)], float)
     roi = _roi_mask(graph, roi)
-    spacing = np.asarray(measure_spacing(graph))
+    spacing = np.asarray(corrected_spacing(graph))
     lengths = []
-    for p in points:
-        steps = np.linalg.norm(np.diff(p, axis=0) * spacing, axis=1)
-        lengths.append(steps[_inside(roi, p)[1:]].sum())
+    for path in paths:
+        steps = np.linalg.norm(np.diff(path, axis=0) * spacing, axis=1)
+        lengths.append(steps[_inside(roi, path)[1:]].sum())
     return np.array(lengths, float)
 
 

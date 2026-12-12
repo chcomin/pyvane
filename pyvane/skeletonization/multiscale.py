@@ -26,7 +26,7 @@ from pyvane.skeletonization._topology import (
 COVER_EPS = 1e-3    # relative margin before a scaled ball counts as covered
 
 
-def skeletonize(mask: np.ndarray, spacing=(1.0, 1.0, 1.0), scale: float = 2.0,
+def skeletonize(image: np.ndarray, spacing=(1.0, 1.0, 1.0), scale: float = 2.0,
                 elongation: float = 1.0) -> np.ndarray:
     """The skeleton of a 2D or 3D binary label that keeps only the branches salient at ``scale``.
 
@@ -45,7 +45,7 @@ def skeletonize(mask: np.ndarray, spacing=(1.0, 1.0, 1.0), scale: float = 2.0,
     it reaches beyond the scaled ball of its parent; a larger ``scale`` removes larger protrusions.
 
     Args:
-        mask: The 2D or 3D binary label.
+        image: The 2D or 3D binary label.
         spacing: The voxel size along (z, y, x), or along (y, x) for a 2D label; distances are
             measured with it.
         scale: The factor s, larger than 1, by which the balls are scaled. A branch survives when it
@@ -55,18 +55,18 @@ def skeletonize(mask: np.ndarray, spacing=(1.0, 1.0, 1.0), scale: float = 2.0,
             less tall, for labels stretched by the blur along z.
 
     Returns:
-        The boolean skeleton, with the shape of ``mask``.
+        The boolean skeleton, with the shape of ``image``.
     """
-    mask = np.asarray(mask) != 0
-    is_2d = mask.ndim == 2
+    image = np.asarray(image) != 0
+    is_2d = image.ndim == 2
     spacing = np.array(spacing, float)
     if is_2d:
-        mask = mask[None]
+        image = image[None]
         # one slice: the background planes padded above and below must not count as near
         spacing = np.concatenate([[1e6], spacing[-2:]])
         elongation = 1.0
     spacing[0] /= elongation
-    work = np.pad(mask, 1)
+    work = np.pad(image, 1)
     distance = distance_transform_edt(work, sampling=spacing)
     uncovered = uncovered_voxels(work, distance, spacing, scale)
     skeleton = _ordered_thinning(work.astype(np.uint8), distance, uncovered)

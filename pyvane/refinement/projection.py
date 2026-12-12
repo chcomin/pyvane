@@ -39,7 +39,7 @@ def points_from(graph: nx.MultiGraph, start, end, data: dict) -> np.ndarray:
     ``end`` is the smaller one.
     """
     n_dims = len(graph.nodes[start]["center"])
-    path = np.asarray(data["path"], float).reshape(-1, n_dims)
+    path = np.asarray(data["skeleton_path"], float).reshape(-1, n_dims)
     if end < start:
         path = path[::-1]
     return np.vstack([graph.nodes[start]["center"], path, graph.nodes[end]["center"]]).astype(float)
@@ -58,18 +58,18 @@ def _branch_end(graph: nx.MultiGraph, tip, parent, data: dict,
     return tip_position, (direction / norm if norm else direction)
 
 
-def projection_guide(bin_img: np.ndarray, reach: float = 1.0,
+def projection_guide(label: np.ndarray, min_reach: float = 1.0,
                      direction_length: float = 3.0) -> ProjectionGuide:
     """The projection guide of a 3D label (``ProjectionGuide``).
 
-    The projection is thinned with scikit-image's method and its graph refined with the 2D steps
-    and the settings pyvane used before it had settings per dimension: spurs pruned with ``reach``,
+    The projection is thinned with scikit-image's method and its graph refined with the 2D steps and
+    the settings pyvane used before it had settings per dimension: spurs pruned with ``min_reach``,
     junctions collapsed at 1.5, holes merged at a width of 3, and the image's sides marked. The
     guide holds the tips of that graph.
 
     Args:
-        bin_img: The 3D binary label, indexed (z, y, x).
-        reach: The ``PruneSpurs`` reach used on the projected graph, in parent radii.
+        label: The 3D binary label, indexed (z, y, x).
+        min_reach: The ``PruneSpurs`` smallest reach used on the projected graph, in parent radii.
         direction_length: The length of the end of a branch used for its direction, in radii of
             the projected label at the branch's junction.
     """
@@ -78,18 +78,20 @@ def projection_guide(bin_img: np.ndarray, reach: float = 1.0,
     from pyvane.refinement.border import MarkBorder
     from pyvane.refinement.contacts import RemoveContacts
     from pyvane.refinement.degree_two import MergeDegreeTwo
+    from pyvane.refinement.hole_loops import MergeHoleLoops
     from pyvane.refinement.junctions import CollapseJunctions
     from pyvane.refinement.refiner import Refiner
     from pyvane.refinement.spurs import PruneSpurs
-    from pyvane.refinement.tunnels import MergeTunnels
     from pyvane.skeletonization import skeletonize
 
-    projection = np.asarray(bin_img, bool).any(axis=0)
+    projection = np.asarray(label, bool).any(axis=0)
     skeleton_2d = skeletonize(projection, method="skimage")
     edt_2d = distance_transform_edt(projection)
-    refiner = Refiner(steps=(MergeDegreeTwo(), RemoveContacts(), PruneSpurs(reach=reach),
-                             CollapseJunctions(reach=1.5), MergeTunnels(width=3.0)),
-                      then=(MarkBorder(),), record=False)
+    refiner = Refiner(repeated_steps=(MergeDegreeTwo(), RemoveContacts(),
+                                      PruneSpurs(min_reach=min_reach),
+                                      CollapseJunctions(max_bridge_length=1.5),
+                                      MergeHoleLoops(max_separation=3.0)),
+                      final_steps=(MarkBorder(),), record_decisions=False)
     graph_2d = refiner.run(build(skeleton_2d), projection).graph
     positions, directions = [], []
     for node in graph_2d.nodes:
@@ -192,11 +194,11 @@ def match_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: ProjectionGu
             claimed_guide_tips.add(j)
 
 
-def guide_for(ctx: Context, reach: float):
-    """The projection guide of the context's label with the given ``reach``, computed once per reach
-    and kept in ``ctx.extras``.
+def cached_projection_guide(context: Context, min_reach: float):
+    """The projection guide of the context's label with the given ``min_reach``, computed once per
+    value and kept in ``context.extras``.
     """
-    key = ("guide", reach)
-    if key not in ctx.extras:
-        ctx.extras[key] = projection_guide(ctx.label, reach=reach)
-    return ctx.extras[key]
+    key = ("guide", min_reach)
+    if key not in context.extras:
+        context.extras[key] = projection_guide(context.label, min_reach=min_reach)
+    return context.extras[key]

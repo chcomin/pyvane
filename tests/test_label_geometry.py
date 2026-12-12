@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from pyvane.label_geometry import inplane_edt, label_elongation, vessel_radius_map
+from pyvane.label_geometry import inplane_distance_to_background, label_elongation, vessel_radius_map
 
 
 def _tubes_along_x(elongation, radius=4, shape=(80, 40, 90)):
@@ -21,7 +21,7 @@ def _tubes_along_x(elongation, radius=4, shape=(80, 40, 90)):
 @pytest.mark.parametrize("elongation", [1, 2, 4])
 def test_elongation_of_tubes_along_x(elongation):
     img, axes = _tubes_along_x(elongation)
-    assert label_elongation(img, inplane_edt(img), axes) == pytest.approx(elongation, rel=0.25)
+    assert label_elongation(img, inplane_distance_to_background(img), axes) == pytest.approx(elongation, rel=0.25)
 
 
 def test_vessel_radius_map_is_in_plane_in_3d():

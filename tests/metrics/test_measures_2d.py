@@ -54,8 +54,8 @@ def refined_graph(label: pv.Volume):
 
 def totals(graph):
     edges = [d for *_, d in graph.edges(data=True)]
-    length = sum(d["measured_length"] for d in edges)
-    radius = np.average([d["mean_radius"] for d in edges], weights=[d["measured_length"] for d in edges])
+    length = sum(d["length"] for d in edges)
+    radius = np.average([d["mean_radius"] for d in edges], weights=[d["length"] for d in edges])
     return length, radius
 
 
@@ -69,26 +69,26 @@ def test_smoothed_2d_on_drawn_shapes(name, label, true_length, true_radius, radi
     assert length == pytest.approx(true_length * PIXEL, rel=0.02)
     assert radius == pytest.approx(true_radius * PIXEL, rel=radius_tolerance)
     for *_, data in graph.edges(data=True):
-        assert data["points"].shape[1] == 2
-        assert len(data["radii"]) == len(data["path"])
+        assert data["smoothed_path"].shape[1] == 2
+        assert len(data["radii"]) == len(data["skeleton_path"])
 
 
 def test_spacing_and_shape_come_from_the_graph():
     label = pv.Volume(inclined_band(30, 120, 3), (PIXEL, PIXEL))
     graph = refined_graph(label)
     assert graph.graph["spacing"] == (PIXEL, PIXEL) and graph.graph["ndim"] == 2
-    assert graph.graph["img_shape"] == label.shape
+    assert graph.graph["image_shape"] == label.shape
     metrics.measure_edges(graph, label.data)        # a plain array: the graph's spacing
     from_graph = totals(graph)
     metrics.measure_edges(graph, label)
     assert totals(graph) == pytest.approx(from_graph)
     metrics.measure_edges(graph, pv.Volume(label.data, (1.0, 1.0)))
     assert totals(graph)[0] == pytest.approx(from_graph[0] / PIXEL)
-    # densities per mm2
+    # densities per area, in the spacing's unit
     metrics.measure_edges(graph, label)
     area = np.prod(np.array(label.shape) * PIXEL)
-    assert metrics.image_volume(graph) == pytest.approx(area)
-    assert metrics.length_density(graph) == pytest.approx((from_graph[0] / 1e3) / (area / 1e6))
+    assert metrics.image_size(graph) == pytest.approx(area)
+    assert metrics.length_density(graph) == pytest.approx(from_graph[0] / area)
     assert metrics.branch_point_density(graph) == 0
 
 

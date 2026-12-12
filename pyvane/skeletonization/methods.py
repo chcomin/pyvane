@@ -42,7 +42,8 @@ def skeletonize_multiscale(image: np.ndarray, spacing=(1.0, 1.0, 1.0), scale: fl
 
 def skeletonize_palagyi_kuba(image: np.ndarray) -> np.ndarray:
     """Palágyi and Kuba's parallel thinning, which removes voxels from the six directions in
-    turn (``pyvane.skeletonization.palagyi_kuba``)."""
+    turn (``pyvane.skeletonization.palagyi_kuba``).
+    """
     from pyvane.skeletonization.palagyi_kuba import skeletonize
     return skeletonize(image)
 

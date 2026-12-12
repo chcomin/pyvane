@@ -1,11 +1,11 @@
 # %% [markdown]
-# # MergeTunnels: paths around holes in the label
+# # MergeHoleLoops: paths around holes in the label
 #
-# Rule (`MergeTunnels(width)`, `refinement.merge_tunnels`): a hole through a vessel's label makes its skeleton split
+# Rule (`MergeHoleLoops(max_separation)`, `refinement.hole_loops`): a hole through a vessel's label makes its skeleton split
 # into two paths around the hole: two edges between the same nodes (a multi-edge pair), or a
 # self-loop. For each pair of nodes joined by several edges, the most central edge is kept and
-# every other edge that stays within `width` local label widths of it is removed. A
-# self-loop whose two halves stay within `width` label widths of each other is opened into a
+# every other edge that stays within `max_separation` local label widths of it is removed. A
+# self-loop whose two halves stay within `max_separation` label widths of each other is opened into a
 # leaf (the more central half is kept).
 # In 3D, the label width accounts for the label elongation along z.
 #
@@ -49,7 +49,7 @@ for x, width in [(30, 1), (70, 2), (110, 3)]:
 holed_sample = Sample(
     "holes_along_z", holed, "holes 1-3 voxels wide through the tube along z",
     expected={"all": {"branch_points": 0, "leaves": 2, "multi_pairs": 0, "self_loops": 0}})
-holed_results = report.sweep(holed_sample, ref.MergeTunnels, "width", TUNNEL_VALUES)
+holed_results = report.sweep(holed_sample, ref.MergeHoleLoops, "max_separation", TUNNEL_VALUES)
 
 # %%
 report.viewer(holed_sample, "3D round")
@@ -73,7 +73,7 @@ slits_sample = Sample(
     "holes_along_y", slits, "slits 1-3 slices thick through the tube along y",
     expected={"all": {"branch_points": 0, "leaves": 2, "multi_pairs": 0, "self_loops": 0}},
     only=("3D round", "3D elongated"))
-slits_results = report.sweep(slits_sample, ref.MergeTunnels, "width", TUNNEL_VALUES)
+slits_results = report.sweep(slits_sample, ref.MergeHoleLoops, "max_separation", TUNNEL_VALUES)
 
 # %% [markdown]
 # ## Real loops
@@ -103,7 +103,7 @@ for start, next_start, separation in zip(starts, [*starts[1:], 194], [6, 18, 24]
 loops_sample = Sample(
     "real_loops", loops, "loops 1.5, 4.5 and 6 label widths wide",
     expected={"all": {"branch_points": 4, "leaves": 2, "multi_pairs": 2}})
-loops_results = report.sweep(loops_sample, ref.MergeTunnels, "width", TUNNEL_VALUES)
+loops_results = report.sweep(loops_sample, ref.MergeHoleLoops, "max_separation", TUNNEL_VALUES)
 
 # %%
 report.viewer(loops_sample, "3D elongated")
@@ -129,7 +129,7 @@ for x, ring_radius in [(40, 4), (92, 12)]:
 rings_sample = Sample(
     "rings_on_stems", rings, "small and large ring on stems",
     expected={"all": {"branch_points": 3, "leaves": 3, "self_loops": 1}})
-rings_results = report.sweep(rings_sample, ref.MergeTunnels, "width", TUNNEL_VALUES)
+rings_results = report.sweep(rings_sample, ref.MergeHoleLoops, "max_separation", TUNNEL_VALUES)
 
 # %% [markdown]
 # ## Step trace

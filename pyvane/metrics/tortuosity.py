@@ -1,17 +1,18 @@
 """The windowed tortuosity of the vessels, a local measure of how much they bend at a given
-scale."""
+scale.
+"""
 
 import networkx as nx
 import numpy as np
 
-from pyvane.metrics.edges import measure_spacing
+from pyvane.metrics.edges import corrected_spacing
 
 
-def windowed_tortuosity(graph: nx.MultiGraph, scale: float, use_valid: bool = True) -> float:
-    """The mean windowed tortuosity of the vessels, in micrometres.
+def windowed_tortuosity(graph: nx.MultiGraph, scale: float, exclude_ends: bool = True) -> float:
+    """The mean windowed tortuosity of the vessels, in the unit of the spacing.
 
-    At each point of an edge's smoothed centerline (``points``), the points within ``scale`` / 2
-    micrometres of it are fitted with a straight line, and the mean distance of those points to the
+    At each point of an edge's smoothed path (``smoothed_path``), the points within ``scale`` / 2 of
+    it are fitted with a straight line, and the mean distance of those points to the
     line measures how much the vessel bends around that point: 0 for a straight vessel, larger for a
     vessel that curves within a window of the size of ``scale``. The values are averaged along each
     edge and then over the edges longer than ``scale`` / sqrt(2). Unlike the ``tortuosity``
@@ -20,24 +21,24 @@ def windowed_tortuosity(graph: nx.MultiGraph, scale: float, use_valid: bool = Tr
 
     Args:
         graph: A graph measured by ``measure_edges``.
-        scale: The size of the window, in micrometres. Smaller values capture fine local bends;
-            larger values only broad changes of direction.
-        use_valid: Whether the points near the ends of an edge, where the window would extend
+        scale: The size of the window, in the unit of the spacing. Smaller values capture fine local
+            bends; larger values only broad changes of direction.
+        exclude_ends: Whether the points near the ends of an edge, where the window would extend
             beyond the edge, are left out.
     """
-    if any("points" not in d for *_, d in graph.edges(data=True)):
+    if any("smoothed_path" not in d for *_, d in graph.edges(data=True)):
         raise ValueError("the graph's edges are not measured; run pyvane.metrics.measure_edges first")
-    return _tortuosity(graph, scale, scale / 2**0.5, graph_reduction_func=avg_func,
-                       path_reduction_func=avg_func, pix_size=measure_spacing(graph),
-                       use_valid=use_valid, path_attr="points")
+    return _tortuosity(graph, scale, scale / 2**0.5, graph_reduction_func=_mean,
+                       path_reduction_func=_mean, spacing=corrected_spacing(graph),
+                       exclude_ends=exclude_ends, path_attr="smoothed_path")
 
 
-def avg_func(x):
+def _mean(x):
     """The arithmetic mean of a sequence."""
 
     return sum(x)/len(x)
 
-def parametric_line_fit(path):
+def _fit_line(path):
     """Fits a straight line to the points in ``path`` using arc-length parameterisation.
 
     Returns equally-spaced (along the original path) points projected onto the
@@ -64,7 +65,7 @@ def parametric_line_fit(path):
 
     return fitted_coord
 
-def point_path_dist(point, path):
+def _point_to_path_distance(point, path):
     """Computes the Euclidean distance from a single point to every point in a path.
 
     Args:
@@ -77,7 +78,7 @@ def point_path_dist(point, path):
 
     return np.sqrt(np.sum((path-point)**2, axis=1))
 
-def vector_norm(vector):
+def _vector_norm(vector):
     """Computes the Euclidean norm of a vector.
 
     Args:
@@ -89,7 +90,7 @@ def vector_norm(vector):
 
     return np.sqrt(np.sum(vector**2))
 
-def points_line_dist(points, v1, v2):
+def _points_to_line_distance(points, v1, v2):
     """Computes the perpendicular distance from each point to a line defined by two points.
 
     Args:
@@ -108,7 +109,7 @@ def points_line_dist(points, v1, v2):
 
     # Line versor
     v12 = v2 - v1
-    n12 = v12/vector_norm(v12)
+    n12 = v12/_vector_norm(v12)
 
     # Vector from v1 to points
     v1p = v1 - points
@@ -125,7 +126,7 @@ def points_line_dist(points, v1, v2):
 
     return distances
 
-def find_path_segment(path, pixel_index, radius):
+def _window_around(path, pixel_index, radius):
     """Extracts the segment of ``path`` within ``radius`` of a reference pixel.
 
     Args:
@@ -140,15 +141,15 @@ def find_path_segment(path, pixel_index, radius):
     path = np.array(path)
     pixel = path[pixel_index]
 
-    dist = point_path_dist(pixel, path)
-    ind_left, _ = find_left_path_segment_idx(path, pixel_index, radius, dist)
-    ind_right, _ = find_right_path_segment_idx(path, pixel_index, radius, dist)
+    dist = _point_to_path_distance(pixel, path)
+    ind_left, _ = _window_start(path, pixel_index, radius, dist)
+    ind_right, _ = _window_end(path, pixel_index, radius, dist)
 
     edge_segment = path[ind_left:ind_right]
 
     return edge_segment
 
-def find_left_path_segment_idx(path, pixel_index, radius, dist=None):
+def _window_start(path, pixel_index, radius, dist=None):
     """Finds the starting index of the path segment centred on ``pixel_index``.
 
     Args:
@@ -164,7 +165,7 @@ def find_left_path_segment_idx(path, pixel_index, radius, dist=None):
 
     if dist is None:
         pixel = path[pixel_index]
-        dist = point_path_dist(pixel, path)
+        dist = _point_to_path_distance(pixel, path)
     ind_left = pixel_index
     while ind_left>=0 and dist[ind_left]<=radius:
     #while ind_left>0 and dist[ind_left]<radius:    # To agree with old algorithm
@@ -178,7 +179,7 @@ def find_left_path_segment_idx(path, pixel_index, radius, dist=None):
 
     return ind_left, is_left_border
 
-def find_right_path_segment_idx(path, pixel_index, radius, dist=None):
+def _window_end(path, pixel_index, radius, dist=None):
     """Finds the ending index of the path segment centred on ``pixel_index``.
 
     Args:
@@ -196,7 +197,7 @@ def find_right_path_segment_idx(path, pixel_index, radius, dist=None):
     num_pixels = len(path)
     if dist is None:
         pixel = path[pixel_index]
-        dist = point_path_dist(pixel, path)
+        dist = _point_to_path_distance(pixel, path)
     ind_right = pixel_index
     while ind_right<num_pixels and dist[ind_right]<=radius:
         ind_right += 1
@@ -209,7 +210,7 @@ def find_right_path_segment_idx(path, pixel_index, radius, dist=None):
 
     return ind_right+1, is_right_border
 
-def tortuosity_path_pixel(path, scale, return_valid=True):
+def _pointwise_tortuosity(path, scale, return_valid=True):
     """The windowed tortuosity at each point of a path: the mean distance of the points within
     ``scale`` / 2 of the point to the straight line fitted to them.
 
@@ -235,9 +236,9 @@ def tortuosity_path_pixel(path, scale, return_valid=True):
     right_border_index = 0
 
     radius = scale/2
-    idx_first_pixel, _ = find_right_path_segment_idx(path, 0, radius)
+    idx_first_pixel, _ = _window_end(path, 0, radius)
     idx_first_pixel -= 1
-    idx_last_pixel, _ = find_left_path_segment_idx(path, num_pixels-1, radius)
+    idx_last_pixel, _ = _window_start(path, num_pixels-1, radius)
     idx_last_pixel += 1
     left_border_index = idx_first_pixel
     right_border_index = idx_last_pixel
@@ -248,25 +249,25 @@ def tortuosity_path_pixel(path, scale, return_valid=True):
     path_tortuosity = []
     for pixel_index in range(idx_first_pixel, idx_last_pixel):
 
-        path_segment = find_path_segment(path, pixel_index, scale/2)
+        path_segment = _window_around(path, pixel_index, scale/2)
 
         if len(path_segment)<2:
             raise ValueError("Path segment must have at least two points for fitting.")
 
-        line_coords = parametric_line_fit(path_segment)
+        line_coords = _fit_line(path_segment)
         v1, v2 = [], []
         for coord in line_coords:
             v1.append(coord[0])
             v2.append(coord[-1])
 
-        distances = points_line_dist(path_segment, v1, v2)
+        distances = _points_to_line_distance(path_segment, v1, v2)
 
         tortuosity_pixel = np.mean(distances)
         path_tortuosity.append(tortuosity_pixel)
 
     return path_tortuosity, left_border_index, right_border_index
 
-def tortuosity_path(path, scale, reduction_function=None, use_valid=True):
+def _path_tortuosity(path, scale, reduction_function=None, exclude_ends=True):
     """Calculates the tortuosity of a path by aggregating pixel-level values.
 
     Args:
@@ -274,16 +275,16 @@ def tortuosity_path(path, scale, reduction_function=None, use_valid=True):
         scale: Scale at which tortuosity is evaluated.
         reduction_function: Function to reduce per-pixel tortuosity to a scalar (e.g.,
             mean). Defaults to the simple average.
-        use_valid: If True, excludes pixels near path endpoints from the calculation.
+        exclude_ends: If True, excludes pixels near path endpoints from the calculation.
 
     Returns:
         Scalar tortuosity value, or None if no valid pixels are available.
     """
 
     if reduction_function is None:
-        reduction_function = avg_func
+        reduction_function = _mean
 
-    pixelwise_tortuority, _, _ = tortuosity_path_pixel(path, scale, return_valid=use_valid)
+    pixelwise_tortuority, _, _ = _pointwise_tortuosity(path, scale, return_valid=exclude_ends)
     if len(pixelwise_tortuority)==0:
         path_tort = None
     else:
@@ -291,7 +292,7 @@ def tortuosity_path(path, scale, reduction_function=None, use_valid=True):
 
     return path_tort
 
-def resample_path(path, step=1.0):
+def _resample_path(path, step=1.0):
     """Points along a polyline every ``step`` (in its own units), with both ends kept.
 
     The tortuosity at a scale assumes consecutive points about one pixel apart, as in voxel
@@ -306,7 +307,7 @@ def resample_path(path, step=1.0):
                      for axis in range(path.shape[1])], axis=1)
 
 def _tortuosity(graph, scale, length_threshold, graph_reduction_func=None, path_reduction_func=None,
-               pix_size=(1., 1., 1.), use_valid=True, path_attr="path"):
+               spacing=(1., 1., 1.), exclude_ends=True, path_attr="skeleton_path"):
     """The windowed tortuosity of the edges of a graph, reduced to one value (the method of
     ``windowed_tortuosity``).
 
@@ -319,27 +320,27 @@ def _tortuosity(graph, scale, length_threshold, graph_reduction_func=None, path_
             mean).
         path_reduction_func: The function that combines the values along an edge (default: the
             mean).
-        pix_size: The voxel size, one value per axis.
-        use_valid: Whether the points near the ends of the paths are left out.
-        path_attr: The edge attribute holding the path: "path" for the voxel path, or "points" for
-            the smoothed centerline, which is resampled one voxel apart first.
+        spacing: The voxel size, one value per axis.
+        exclude_ends: Whether the points near the ends of the paths are left out.
+        path_attr: The edge attribute holding the path: "skeleton_path" for the voxel path, or
+            "smoothed_path" for the smoothed centerline, which is resampled one voxel apart first.
     """
 
     if graph_reduction_func is None:
-        graph_reduction_func = avg_func
+        graph_reduction_func = _mean
     if path_reduction_func is None:
-        path_reduction_func = avg_func
+        path_reduction_func = _mean
 
-    pix_size = np.array(pix_size)
+    spacing = np.array(spacing)
     tortuosities = []
     paths = nx.get_edge_attributes(graph, path_attr).values()
-    if path_attr != "path":
-        paths = [resample_path(path) for path in paths]
+    if path_attr != "skeleton_path":
+        paths = [_resample_path(path) for path in paths]
     for path in paths:
-        if len(path)>(length_threshold/avg_func(pix_size)):
-            path = np.array(path)*pix_size
-            tort_val = tortuosity_path(
-                path, scale, reduction_function=path_reduction_func, use_valid=use_valid)
+        if len(path)>(length_threshold/_mean(spacing)):
+            path = np.array(path)*spacing
+            tort_val = _path_tortuosity(
+                path, scale, reduction_function=path_reduction_func, exclude_ends=exclude_ends)
             if tort_val is not None:
                 tortuosities.append(tort_val)
 

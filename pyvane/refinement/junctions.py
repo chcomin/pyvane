@@ -7,11 +7,13 @@ from dataclasses import dataclass, field
 import networkx as nx
 import numpy as np
 
-from pyvane.graph.paths import compute_arc_length, edge_length_in_pixels, loop_erased, scalar
+from pyvane.graph.paths import arc_length, edge_length_in_pixels, loop_erased, scalar
 from pyvane.label_geometry import vessel_radius
-from pyvane.refinement.base import _pair, _recorded
+from pyvane.refinement.base import _pair, _run_and_record
 
-JUNCTION_REACH = 1.5
+# The longest bridge merged, in sums of the two junction radii: the 3D default refiner's
+# (refinement.default)
+MAX_BRIDGE_LENGTH = 1.0
 
 
 @dataclass(frozen=True)
@@ -21,33 +23,35 @@ class CollapseJunctions:
 
     Where three or more vessels meet, the label forms a blob, and thinning often splits it into two
     junctions joined by a short edge, so that a single branch point is counted twice. Two junctions
-    are merged when the edge between them is shorter than ``reach`` times the sum of their radii,
+    are merged when the edge between them is shorter than ``max_bridge_length`` times the sum of
+    their radii,
     that is, when their regions overlap. The merged node is placed halfway along the edge and is
     marked ``merged=True``; it may be one junction split by the thinning, two vessels crossing or
     touching, or two real junctions close together, which the merge cannot tell apart. Lengths along
-    z are counted as set by ``Refiner.z_lengths``. A higher ``reach`` leaves fewer junctions split
-    in two and merges more close real junctions.
+    z are counted as set by ``Refiner.z_length_scaling``. A higher ``max_bridge_length`` leaves
+    fewer junctions split in two and merges more close real junctions.
     """
 
-    reach: float = JUNCTION_REACH
+    max_bridge_length: float = MAX_BRIDGE_LENGTH
     name: str = field(default="CollapseJunctions", init=False, repr=False)
-    ndims: tuple = field(default=(2, 3), init=False, repr=False)
+    supported_ndims: tuple = field(default=(2, 3), init=False, repr=False)
 
-    def prepare(self, graph, ctx):
+    def prepare(self, graph, context):
         pass
 
-    def __call__(self, graph, ctx):
+    def __call__(self, graph, context):
         measured = {}
 
         def run():
             report = []
-            changed = _collapse_junctions(graph, ctx.radius_map, self.reach, z_scale=ctx.z_scale,
-                                                report=report)
+            changed = _collapse_junctions(graph, context.radius_map, self.max_bridge_length,
+                                          z_scale=context.z_scale, report=report)
             for kept, merged, value, threshold in report:
                 measured[(merged,)] = measured[_pair(kept, merged)] = (value, threshold)
             return changed
-        return _recorded(self.name, graph, run, "merge_junctions", "remove_edge", measured,
-                         unmeasured=("merge_junctions", "move_edge"))
+        return _run_and_record(self.name, graph, run, "merge_junctions", "remove_edge",
+                               "merge_junctions", measured,
+                               unmeasured=("merge_junctions", "move_edge"))
 
 
 def _halfway_index(chain: np.ndarray) -> int:
@@ -139,7 +143,8 @@ def _collapse_junctions(
             # The merged node: halfway along the bridge, or u itself if u has a self-loop (the
             # loop keeps its node)
             n_dims = len(graph.nodes[u]["center"])
-            bridge_path = np.asarray(next(iter(graph[u][v].values()))["path"]).reshape(-1, n_dims)
+            bridge = next(iter(graph[u][v].values()))
+            bridge_path = np.asarray(bridge["skeleton_path"]).reshape(-1, n_dims)
             chain = np.vstack([graph.nodes[u]["center"],
                                bridge_path if u < v else bridge_path[::-1],
                                graph.nodes[v]["center"]])
@@ -158,7 +163,7 @@ def _collapse_junctions(
                         continue
 
                     for edge_key, edge_data in list(graph[ref_node][neighbor].items()):
-                        path = np.asarray(edge_data["path"]).reshape(-1, n_dims)
+                        path = np.asarray(edge_data["skeleton_path"]).reshape(-1, n_dims)
                         ordered_path = path if ref_node < neighbor else path[::-1]
                         joined = loop_erased(np.vstack([
                             new_center, to_old_center[ref_node], ordered_path,
@@ -167,14 +172,14 @@ def _collapse_junctions(
                         if u > neighbor:
                             new_path = new_path[::-1]
 
-                        new_length = compute_arc_length(new_path, u, neighbor, graph)
+                        new_length = arc_length(graph, new_path, u, neighbor)
                         # Edges of u keep their key; edges of v get a new one.
                         graph.add_edge(
                             u,
                             neighbor,
                             key=edge_key if ref_node == u else None,
-                            path=new_path.astype(np.int32),
-                            length=scalar(new_length),
+                            skeleton_path=new_path.astype(np.int32),
+                            skeleton_length_vox=scalar(new_length),
                         )
 
             graph.remove_node(v)

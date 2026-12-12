@@ -7,7 +7,7 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from pyvane.graph.paths import oriented_points
-from pyvane.refinement.base import _pair, _recorded, removed_path
+from pyvane.refinement.base import _pair, _run_and_record, removed_path
 
 
 def dip_depth(profile: np.ndarray) -> tuple[float, float]:
@@ -36,7 +36,8 @@ def steep_interior_edges(graph: nx.MultiGraph, spacing) -> list[tuple]:
     spacing = np.asarray(spacing, float)
     edges = []
     for u, v, key, data in graph.edges(keys=True, data=True):
-        if u == v or graph.degree(u) < 3 or graph.degree(v) < 3 or not len(data.get("path", [])):
+        between_junctions = u != v and graph.degree(u) >= 3 and graph.degree(v) >= 3
+        if not between_junctions or not len(data.get("skeleton_path", [])):
             continue
         step = (np.asarray(graph.nodes[v]["center"], float) - graph.nodes[u]["center"]) * spacing
         if abs(step[0]) > np.linalg.norm(step[1:]):
@@ -45,16 +46,16 @@ def steep_interior_edges(graph: nx.MultiGraph, spacing) -> list[tuple]:
 
 
 def _dipped_z_bridges(graph: nx.MultiGraph, contrast: np.ndarray, spacing,
-                     dip: float) -> list[tuple]:
-    """The candidate edges whose relative dip is at least ``dip``, as (u, v, key, relative dip); the
-    method of ``CutDippedZBridges``.
+                     min_dip: float) -> list[tuple]:
+    """The candidate edges whose relative dip is at least ``min_dip``, as (u, v, key, relative
+    dip); the method of ``CutDippedZBridges``.
     """
     cut = []
     for u, v, key in steep_interior_edges(graph, spacing):
         points = oriented_points(graph, u, v, key, u)
         profile = ndi.map_coordinates(contrast, points.T, order=1, mode="nearest")
         relative_dip = dip_depth(profile)[1]
-        if relative_dip >= dip:
+        if relative_dip >= min_dip:
             cut.append((u, v, key, relative_dip))
     return cut
 
@@ -70,42 +71,43 @@ class CutDippedZBridges:
     whose centers are farther apart along z than within the plane, in micrometres. Its *relative
     dip* is the depth of the deepest valley of the contrast along the edge, from one center along
     the path to the other, divided by the smaller of the two maxima around the valley
-    (``dip_depth``). A candidate is cut when its relative dip is at least ``dip``. Being a ratio of
-    contrasts, the dip does not depend on the brightness of the image. The step runs once, on the
+    (``dip_depth``). A candidate is cut when its relative dip is at least ``min_dip``. Being a ratio
+    of contrasts, the dip does not depend on the brightness of the image. The step runs once, on the
     first pass, and needs the contrast the label was thresholded on, on the label's grid
     (``segmentation.local_contrast``, sharpened with ``segmentation.sharpen_axially`` when the label
     was), given to ``Refiner.run``.
 
     It is not in the default refiner. On synthetic dense stacks it removed many false junctions and
     loops (vasynth logs E030 and E051), but on a real dense stack some cuts split real vessels whose
-    brightness varies along them, so its cuts should be checked on the data. A lower ``dip`` cuts
-    more bridges and splits more vessels.
+    brightness varies along them, so its cuts should be checked on the data. A lower ``min_dip``
+    cuts more bridges and splits more vessels.
     """
 
-    dip: float = 0.5
+    min_dip: float = 0.5
     name: str = field(default="CutDippedZBridges", init=False, repr=False)
-    ndims: tuple = field(default=(3,), init=False, repr=False)
+    supported_ndims: tuple = field(default=(3,), init=False, repr=False)
 
-    def prepare(self, graph, ctx):
-        if ctx.contrast is None:
+    def prepare(self, graph, context):
+        if context.contrast is None:
             raise ValueError("CutDippedZBridges needs the image contrast (Refiner.run(..., contrast=...))")
-        if np.shape(ctx.contrast) != np.shape(ctx.label):
+        if np.shape(context.contrast) != np.shape(context.label):
             raise ValueError("the contrast must have the label's shape")
 
-    def __call__(self, graph, ctx):
+    def __call__(self, graph, context):
         done = ("zbridges_done", id(self))
-        if ctx.extras.get(done):
+        if context.extras.get(done):
             return []
-        ctx.extras[done] = True
+        context.extras[done] = True
         measured = {}
 
         def run():
-            cut = _dipped_z_bridges(graph, ctx.contrast, ctx.spacing, self.dip)
+            cut = _dipped_z_bridges(graph, context.contrast, context.spacing, self.min_dip)
             for u, v, key, relative_dip in cut:
-                removed = removed_path(graph, u, v, key, ctx.edt_bg)
+                removed = removed_path(graph, u, v, key, context.distance_to_background)
                 if len(removed):
-                    ctx.removed_paths.append(removed)
+                    context.removed_paths.append(removed)
                 graph.remove_edge(u, v, key)
-                measured[_pair(u, v)] = (relative_dip, self.dip)
+                measured[_pair(u, v)] = (relative_dip, self.min_dip)
             return bool(cut)
-        return _recorded(self.name, graph, run, "remove_node", "cut_z_bridge", measured)
+        return _run_and_record(self.name, graph, run, "remove_isolated_node", "cut_z_bridge",
+                               "cut_z_bridge", measured)

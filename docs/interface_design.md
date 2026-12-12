@@ -6,7 +6,11 @@
 > returns an `Extraction` (skeleton, graphs, decisions). The module and class names below
 > (`pyvane.refine`, `pyvane.segment`, `LocalThreshold`, `Network`, `Config`, ...) are those of
 > the code before it, kept at the git tag `pre-reorganization`. The decisions and their
-> evidence still hold.
+> evidence still hold, except that the segmentation's settings no longer have defaults: they
+> come from presets (`pyvane.presets`, 2026-12-12), and every physical quantity is in the unit of
+> the spacing. Many settings and attributes were also renamed then (for example `k` is
+> `snr_threshold`, `PruneSpurs(reach)` is `PruneSpurs(min_reach)`, the edge `points` are
+> `smoothed_path`).
 
 Draft 2 for review, 2026-12-08; the user's answers to section 9 are recorded there (same day).
 Implemented on the branch interface-v3 (not merged): migration steps 1-4 (section 7), except

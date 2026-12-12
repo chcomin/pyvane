@@ -22,7 +22,7 @@ def refined(label, refiner, spacing=None):
 
 
 def no_path_errors(graph, label):
-    return [p for p in check_graph(graph, label, min_inside=0.5) if "degree" not in p[1]]
+    return [p for p in check_graph(graph, label, min_fraction_inside=0.5) if "degree" not in p[1]]
 
 
 def test_bridge_gaps_joins_facing_tips_in_2d():
@@ -69,4 +69,4 @@ def test_split_crossings_leaves_a_t_junction():
 def test_split_crossings_raises_in_3d(draw):
     label = draw((20, 40, 40), [((10, 20, 4), (10, 20, 36))], 3)
     with pytest.raises(ValueError, match="SplitCrossings"):
-        refined(label, ref.default(3).append(ref.SplitCrossings()))
+        refined(label, ref.default(3).add_final(ref.SplitCrossings()))

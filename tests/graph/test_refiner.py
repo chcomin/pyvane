@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import knob_refiner
+from conftest import pyvane2_refiner
 from PIL import Image
 
 from pyvane import refinement as ref
@@ -36,31 +36,31 @@ def test_a_3d_only_step_raises_on_2d_data():
 
 
 def test_defaults_per_dimension():
-    spurs = lambda r: next(s for s in r.steps if isinstance(s, ref.PruneSpurs)).reach
+    spurs = lambda r: next(s for s in r.steps if isinstance(s, ref.PruneSpurs)).min_reach
     assert spurs(ref.default(3)) == 2.0 and spurs(ref.default(2)) == 2.5
-    assert [s.name for s in ref.default(3).then] == ["PlaceLeafTips", "MarkBorder", "BridgeGaps"]
-    assert [s.name for s in ref.default(2).then] == ["MarkBorder", "BridgeGaps"]
+    assert [s.name for s in ref.default(3).final_steps] == ["PlaceLeafTips", "MarkBorder", "BridgeGaps"]
+    assert [s.name for s in ref.default(2).final_steps] == ["MarkBorder", "BridgeGaps"]
 
 
 def test_z_lengths(draw):
     """The default refiner divides lengths along z by the label's elongation; pyvane 2's refiner
     counts them in pixels. Both round-trip through plain data."""
-    assert ref.default(3).z_lengths == "elongation" and knob_refiner(3).z_lengths == "pixels"
+    assert ref.default(3).z_length_scaling == "elongation" and pyvane2_refiner(3).z_length_scaling == "none"
     collapse = next(s for s in ref.default(3).steps if isinstance(s, ref.CollapseJunctions))
-    assert collapse.reach == 1.0
-    for refiner in (ref.default(3), knob_refiner(3)):
+    assert collapse.max_bridge_length == 1.0
+    for refiner in (ref.default(3), pyvane2_refiner(3)):
         assert ref.from_dict(refiner.to_dict()) == refiner
-    with pytest.raises(ValueError, match="z_lengths"):
-        ref.Refiner(z_lengths="um")
+    with pytest.raises(ValueError, match="z_length_scaling"):
+        ref.Refiner(z_length_scaling="um")
     # a label three times taller than wide, on slices twice the pixel size apart
     label = np.zeros((40, 30, 60), bool)
     label[5:35, 12:18, 5:55] = True
     graph = build(skeletonize(label, method="lee"))
-    ctx = ref.Context(label, (2.0, 1.0, 1.0))
-    ctx.measure_elongation(graph)
-    assert ctx.z_step_pixels == 2.0
-    assert ctx.z_scale == pytest.approx(2.0 / (ctx.elongation * 2.0))
-    assert ref.Context(label, (2.0, 1.0, 1.0), z_lengths="pixels").z_scale == 2.0
+    context = ref.Context(label, (2.0, 1.0, 1.0))
+    context.measure_elongation(graph)
+    assert context.z_step_pixels == 2.0
+    assert context.z_scale == pytest.approx(2.0 / (context.elongation * 2.0))
+    assert ref.Context(label, (2.0, 1.0, 1.0), z_length_scaling="none").z_scale == 2.0
 
 
 def test_edge_length_in_pixels():
@@ -70,7 +70,7 @@ def test_edge_length_in_pixels():
     graph = nx.MultiGraph()
     graph.add_node(0, center=np.array([0, 0, 0]))
     graph.add_node(1, center=np.array([3, 0, 4]))
-    key = graph.add_edge(0, 1, path=np.array([[1, 0, 1], [2, 0, 3]]), length=-1.0)
+    key = graph.add_edge(0, 1, skeleton_path=np.array([[1, 0, 1], [2, 0, 3]]), skeleton_length_vox=-1.0)
     assert edge_length_in_pixels(graph, 0, 1, key) == -1.0          # z_scale 1: the stored length
     expected = sum(np.hypot(2 * dz, dx) for dz, dx in ((1, 1), (1, 2), (1, 1)))
     assert edge_length_in_pixels(graph, 1, 0, key, z_scale=2.0) == pytest.approx(expected)
@@ -79,19 +79,19 @@ def test_edge_length_in_pixels():
 def test_variations_and_decisions(draw):
     label = next(labels_3d(draw))
     graph = build(skeletonize(label, method="lee"))
-    refiner = ref.default(3).replace(ref.PruneSpurs(reach=3.0)).without(ref.MergeTunnels)
-    assert [s.name for s in refiner.steps] == ["MergeDegreeTwo", "RemoveContacts", "PruneSpurs", "CollapseJunctions"]
+    refiner = ref.default(3).replace(ref.PruneSpurs(min_reach=3.0)).without(ref.MergeHoleLoops)
+    assert [s.name for s in refiner.repeated_steps] == ["MergeDegreeTwo", "RemoveContacts", "PruneSpurs", "CollapseJunctions"]
     result = refiner.run(graph, label, spacing=(1.0, 1.0, 1.0))
-    assert result.passes >= 1
-    assert all(isinstance(d, ref.Decision) and d.step in {s.name for s in refiner.steps + refiner.then}
+    assert result.n_passes >= 1
+    assert all(isinstance(d, ref.Decision) and d.step in {s.name for s in refiner.steps}
                for d in result.decisions)
     assert graph.number_of_nodes() >= result.graph.number_of_nodes()       # the input is not changed
-    assert result.graph.graph["refinement"]["steps"][2] == ["PruneSpurs", {"reach": 3.0}]
+    assert result.graph.graph["refinement"]["repeated_steps"][2] == ["PruneSpurs", {"min_reach": 3.0}]
 
 
 MEASURED = {("PruneSpurs", "remove_leaf"), ("PruneSpurs", "remove_edge"), ("RemoveContacts", "remove_contact"),
             ("CollapseJunctions", "merge_junctions"), ("CollapseJunctions", "remove_edge"),
-            ("MergeTunnels", "merge_tunnel"), ("BridgeGaps", "join_tips")}
+            ("MergeHoleLoops", "merge_hole_loop"), ("BridgeGaps", "join_tips")}
 
 
 @pytest.mark.parametrize("path", IMAGES_2D, ids=lambda p: p.name)
@@ -107,7 +107,7 @@ def test_decisions_carry_their_measured_value(path):
         if not np.isfinite(d.value):
             continue
         assert (d.step, d.action) in MEASURED
-        if d.step in ("MergeTunnels", "BridgeGaps"):          # at most the threshold
+        if d.step in ("MergeHoleLoops", "BridgeGaps"):          # at most the threshold
             assert d.value <= d.threshold
         else:
             assert d.value < d.threshold

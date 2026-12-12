@@ -214,7 +214,7 @@ def _compute_arc_length_numba(
     return length
 
 
-def compute_arc_length(path: np.ndarray, u: int, v: int, graph: nx.MultiGraph) -> float:
+def arc_length(graph: nx.MultiGraph, path: np.ndarray, u: int, v: int) -> float:
     """Computes the arc-length of an edge, bridging the gaps to node centers.
 
     Edge paths are stored from the node with the smaller index to the node with the larger
@@ -222,11 +222,11 @@ def compute_arc_length(path: np.ndarray, u: int, v: int, graph: nx.MultiGraph) -
     order in which ``u`` and ``v`` are given.
 
     Args:
+        graph: Graph containing node attributes; nodes must have a ``center`` attribute.
         path: Array of shape (N, D) of the edge's path pixel coordinates, oriented from
             ``min(u, v)`` to ``max(u, v)``.
         u: One endpoint of the edge.
         v: The other endpoint of the edge.
-        graph: Graph containing node attributes; nodes must have a ``center`` attribute.
 
     Returns:
         Total arc-length of the edge as a float.
@@ -247,17 +247,17 @@ def edge_length_in_pixels(graph: nx.MultiGraph, u: int, v: int, key, z_scale: fl
     """
     data = graph[u][v][key]
     if z_scale == 1.0:
-        return float(data["length"])
+        return float(data["skeleton_length_vox"])
     first, last = min(u, v), max(u, v)
     n_dims = len(graph.nodes[first]["center"])
-    points = np.vstack([graph.nodes[first]["center"], np.asarray(data["path"]).reshape(-1, n_dims),
-                        graph.nodes[last]["center"]]).astype(float)
+    path = np.asarray(data["skeleton_path"]).reshape(-1, n_dims)
+    points = np.vstack([graph.nodes[first]["center"], path, graph.nodes[last]["center"]]).astype(float)
     points[:, 0] *= z_scale
     return float(np.linalg.norm(np.diff(points, axis=0), axis=1).sum())
 
 
 @njit
-def get_euclidean_trim_indices(
+def euclidean_trim_indices(
         path: np.ndarray,
         center_u: np.ndarray,
         center_v: np.ndarray,
@@ -341,14 +341,14 @@ def get_euclidean_trim_indices(
     return trim_u, trim_v
 
 
-def get_outer_path_radii(
+def outer_path_radii(
         graph: nx.MultiGraph,
         u: int,
         v: int,
         key: int,
         r_u: float,
         r_v: float,
-        edt_bg: np.ndarray,
+        distance_to_background: np.ndarray,
         ) -> tuple[float, float]:
     """Samples mean and minimum radius statistics from the exposed outer path of an edge.
 
@@ -362,12 +362,12 @@ def get_outer_path_radii(
         key: Edge key in the multigraph.
         r_u: Radius of the source node.
         r_v: Radius of the target node.
-        edt_bg: Euclidean distance transform of the background.
+        distance_to_background: Euclidean distance transform of the background.
 
     Returns:
         A tuple (mean_radius, min_radius) sampled from the outer path.
     """
-    path = graph[u][v][key]["path"]
+    path = graph[u][v][key]["skeleton_path"]
     path_len = len(path)
     if path_len == 0:
         val = (r_u + r_v) / 2.0
@@ -379,17 +379,17 @@ def get_outer_path_radii(
     center_start = np.array(graph.nodes[node_start]["center"], dtype=np.int32)
     center_end = np.array(graph.nodes[node_end]["center"], dtype=np.int32)
     
-    trim_start, trim_end = get_euclidean_trim_indices(
+    trim_start, trim_end = euclidean_trim_indices(
         path, center_start, center_end, r_start, r_end)
     
     # If the path is entirely swallowed by the two junctions
     if trim_start + trim_end >= path_len:
         mid_idx = path_len // 2
-        val = edt_bg[tuple(path[mid_idx])]
+        val = distance_to_background[tuple(path[mid_idx])]
         return val, val
         
     outer_path = path[trim_start : path_len - trim_end]
-    edt_vals = edt_bg[tuple(outer_path.T)]
+    edt_vals = distance_to_background[tuple(outer_path.T)]
     
     return np.mean(edt_vals), np.min(edt_vals)
 
@@ -402,7 +402,7 @@ def oriented_points(graph: nx.MultiGraph, u, v, k, start) -> np.ndarray:
     other = v if start == u else u
     a = np.asarray(graph.nodes[start]["center"], float)
     b = np.asarray(graph.nodes[other]["center"], float)
-    path = np.asarray(data.get("path", np.zeros((0, len(a)))), float).reshape(-1, len(a))
+    path = np.asarray(data.get("skeleton_path", np.zeros((0, len(a)))), float).reshape(-1, len(a))
     if len(path) and np.linalg.norm(path[0] - a) > np.linalg.norm(path[-1] - a):
         path = path[::-1]
     return np.vstack([a, path, b])
@@ -410,7 +410,8 @@ def oriented_points(graph: nx.MultiGraph, u, v, k, start) -> np.ndarray:
 
 def scalar(val: Any) -> Any:
     """The Python scalar held by a 0-dimensional numpy array; any other value is returned
-    unchanged."""
+    unchanged.
+    """
 
     if hasattr(val, "item"):
         return val.item()

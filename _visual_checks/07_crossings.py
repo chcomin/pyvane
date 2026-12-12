@@ -62,7 +62,7 @@ crossing(crossings, (50, 165), 60, 50, 3)
 crossings_sample = Sample(
     "crossings_90_60", crossings, "crossings at 90 and 60 degrees",
     expected={"2D": {"splits": 2, "branch_points": 0, "leaves": 8, "components": 4}}, only=("2D",))
-crossings_results = report.sweep(crossings_sample, ref.SplitCrossings, "bend", BEND_VALUES,
+crossings_results = report.sweep(crossings_sample, ref.SplitCrossings, "max_bend", BEND_VALUES,
                                  expected_value=45.0)
 
 # %% [markdown]
@@ -78,7 +78,7 @@ crossings_results = report.sweep(crossings_sample, ref.SplitCrossings, "bend", B
 shallow = Scene((17, 80, 200))
 crossing(shallow, (40, 100), 30, 90, 3)
 shallow_sample = Sample("crossing_30", shallow, "a crossing at 30 degrees", only=("2D",))
-shallow_results = report.sweep(shallow_sample, ref.SplitCrossings, "bend", BEND_VALUES,
+shallow_results = report.sweep(shallow_sample, ref.SplitCrossings, "max_bend", BEND_VALUES,
                                expected_value=45.0)
 
 # %% [markdown]
@@ -101,7 +101,7 @@ arms(junctions, (50, 290), [180, -20, 20], 40, 3)
 junctions_sample = Sample(
     "real_junctions", junctions, "a T, a four-arm star and a Y",
     expected={"2D": {"splits": 0, "branch_points": 3, "leaves": 10}}, only=("2D",))
-junctions_results = report.sweep(junctions_sample, ref.SplitCrossings, "bend", BEND_VALUES,
+junctions_results = report.sweep(junctions_sample, ref.SplitCrossings, "max_bend", BEND_VALUES,
                                  expected_value=45.0)
 
 # %% [markdown]
@@ -118,7 +118,7 @@ thick = Scene((17, 100, 120))
 thick.tube((MID, 50, 6), (MID, 50, 114), 6).tube((MID, 6, 60), (MID, 94, 60), 2)
 thick_sample = Sample("thin_over_thick", thick, "a thin vessel crossing a thick one",
                       only=("2D",))
-thick_results = report.sweep(thick_sample, ref.SplitCrossings, "bend", BEND_VALUES,
+thick_results = report.sweep(thick_sample, ref.SplitCrossings, "max_bend", BEND_VALUES,
                              expected_value=45.0)
 
 # %%

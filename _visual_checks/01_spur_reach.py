@@ -69,7 +69,7 @@ for x, direction, protrusion in [(24, (0, -1, 0), 0.5), (46, (0, 1, 0), 2),
 comb_sample = Sample(
     "comb", comb, "branches of 0.5-6 drawn radii",
     expected={"all": {"branch_points": 2, "leaves": 4}})
-comb_results = report.sweep(comb_sample, ref.PruneSpurs, "reach", SPUR_VALUES,
+comb_results = report.sweep(comb_sample, ref.PruneSpurs, "min_reach", SPUR_VALUES,
                             annotate_leaves=True)
 
 # %%
@@ -100,7 +100,7 @@ near_face.tube((MID, 9, 66), (MID, -4, 79), BRANCH_RADIUS)
 near_face_sample = Sample(
     "near_face", near_face, "short branches cut by the y = 0 face",
     expected={"all": {"branch_points": 2, "leaves": 4, "border_leaves": 2}})
-near_face_results = report.sweep(near_face_sample, ref.PruneSpurs, "reach", SPUR_VALUES,
+near_face_results = report.sweep(near_face_sample, ref.PruneSpurs, "min_reach", SPUR_VALUES,
                                  annotate_leaves=True)
 
 # %%
@@ -135,7 +135,7 @@ z_branches.tube((DEEP_MID, 32, 72), (DEEP_MID + 10, 32 - 14, 72), BRANCH_RADIUS)
 z_branches_sample = Sample(
     "z_branches", z_branches, "branches leaving the vessel along z",
     expected={"all": {"branch_points": 2, "leaves": 4}}, only=("3D round", "3D elongated"))
-z_branches_results = report.sweep(z_branches_sample, ref.PruneSpurs, "reach", SPUR_VALUES,
+z_branches_results = report.sweep(z_branches_sample, ref.PruneSpurs, "min_reach", SPUR_VALUES,
                                   annotate_leaves=True)
 
 # %%
@@ -159,7 +159,7 @@ for y in (16, 48, 80):
 ends.bumps = [(16, 12 + 2), (48, 12 + 6), (80, 12 + 10)]
 ends_sample = Sample("vessel_ends", ends, "vessel ends with bumps 2-10 voxels away",
                      expected={"all": {"branch_points": 0, "leaves": 6}})
-ends_results = report.sweep(ends_sample, ref.PruneSpurs, "reach", SPUR_VALUES)
+ends_results = report.sweep(ends_sample, ref.PruneSpurs, "min_reach", SPUR_VALUES)
 
 # %% [markdown]
 # The same with and without `PlaceLeafTips` (3D only), at the default reach.

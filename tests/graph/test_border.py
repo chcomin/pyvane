@@ -4,7 +4,7 @@ import networkx as nx
 import numpy as np
 import pytest
 from conftest import draw_tubes as draw
-from conftest import knob_graph
+from conftest import pyvane2_graph
 
 from pyvane.graph.edit import set_edge_lengths
 from pyvane.graph.validate import find_repeated_voxels
@@ -13,7 +13,7 @@ from pyvane.skeletonization import skeletonize
 
 
 def _graph(img):
-    return knob_graph(skeletonize(img), img)
+    return pyvane2_graph(skeletonize(img), img)
 
 
 def _leaves(graph):
@@ -32,7 +32,7 @@ def test_vessel_crossing_the_border_ends_on_the_face_and_is_marked(two_d):
     assert graph.nodes[inner_tip]["center"][-1] > 50
     (edge,) = list(graph.edges(data=True))
     # the vessel spans x 0-63; the path now reaches the face
-    assert edge[2]["length"] == pytest.approx(60, abs=4)
+    assert edge[2]["skeleton_length_vox"] == pytest.approx(60, abs=4)
     assert 0 < edge[2]["border_fraction"] < 0.2
 
 
@@ -88,7 +88,7 @@ def test_a_leaf_pointing_away_from_the_face_is_not_marked():
     graph = nx.MultiGraph()
     graph.add_node(0, center=np.array([3, 20]))
     graph.add_node(1, center=np.array([6, 20]))
-    graph.add_edge(0, 1, path=np.array([[4, 20], [5, 20]]))
+    graph.add_edge(0, 1, skeleton_path=np.array([[4, 20], [5, 20]]))
     set_edge_lengths(graph)
     _mark_border(graph, radius_map)
     assert graph.nodes[0]["border"] and graph.nodes[0]["center"][0] == 0
