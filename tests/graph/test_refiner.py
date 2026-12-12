@@ -63,17 +63,18 @@ def test_z_lengths(draw):
     assert ref.Context(label, (2.0, 1.0, 1.0), z_length_scaling="none").z_scale == 2.0
 
 
-def test_edge_length_in_pixels():
+def test_arc_length_with_scaled_z_steps():
     import networkx as nx
 
-    from pyvane.graph.paths import edge_length_in_pixels
+    from pyvane.graph.paths import arc_length
     graph = nx.MultiGraph()
     graph.add_node(0, center=np.array([0, 0, 0]))
     graph.add_node(1, center=np.array([3, 0, 4]))
-    key = graph.add_edge(0, 1, skeleton_path=np.array([[1, 0, 1], [2, 0, 3]]), skeleton_length_vox=-1.0)
-    assert edge_length_in_pixels(graph, 0, 1, key) == -1.0          # z_scale 1: the stored length
-    expected = sum(np.hypot(2 * dz, dx) for dz, dx in ((1, 1), (1, 2), (1, 1)))
-    assert edge_length_in_pixels(graph, 1, 0, key, z_scale=2.0) == pytest.approx(expected)
+    path = np.array([[1, 0, 1], [2, 0, 3]])
+    steps = ((1, 1), (1, 2), (1, 1))                                 # (dz, dx) from 0's center to 1's
+    assert arc_length(graph, path, 0, 1) == pytest.approx(sum(np.hypot(dz, dx) for dz, dx in steps))
+    expected = sum(np.hypot(2 * dz, dx) for dz, dx in steps)
+    assert arc_length(graph, path, 1, 0, z_scale=2.0) == pytest.approx(expected)
 
 
 def test_variations_and_decisions(draw):

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import networkx as nx
 import numpy as np
 
-from pyvane.graph.paths import arc_length, edge_length_in_pixels, loop_erased, scalar
+from pyvane.graph.paths import arc_length, loop_erased, scalar
 from pyvane.label_geometry import vessel_radius
 from pyvane.refinement.base import _pair, _run_and_record
 
@@ -130,7 +130,8 @@ def _collapse_junctions(
             if not _is_collapsible_bridge(graph, u, v):
                 continue
 
-            bridge_length = edge_length_in_pixels(graph, u, v, next(iter(graph[u][v])), z_scale)
+            bridge = next(iter(graph[u][v].values()))
+            bridge_length = arc_length(graph, bridge["skeleton_path"], u, v, z_scale)
 
             r_u = vessel_radius(radius_map, graph.nodes[u]["center"])
             r_v = vessel_radius(radius_map, graph.nodes[v]["center"])
@@ -143,7 +144,6 @@ def _collapse_junctions(
             # The merged node: halfway along the bridge, or u itself if u has a self-loop (the
             # loop keeps its node)
             n_dims = len(graph.nodes[u]["center"])
-            bridge = next(iter(graph[u][v].values()))
             bridge_path = np.asarray(bridge["skeleton_path"]).reshape(-1, n_dims)
             chain = np.vstack([graph.nodes[u]["center"],
                                bridge_path if u < v else bridge_path[::-1],

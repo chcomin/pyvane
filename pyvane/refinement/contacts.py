@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import networkx as nx
 import numpy as np
 
-from pyvane.graph.paths import edge_length_in_pixels, outer_path_radii
+from pyvane.graph.paths import arc_length, outer_path_radii
 from pyvane.label_geometry import vessel_radius
 from pyvane.refinement.base import _pair, _run_and_record, removed_path
 
@@ -105,7 +105,7 @@ def _remove_contacts(
                 
             r_min = min(r_u, r_v)
             is_thin = min_radius < radius_ratio_threshold * r_min
-            length = edge_length_in_pixels(graph, u, v, key, z_scale)
+            length = arc_length(graph, graph[u][v][key]["skeleton_path"], u, v, z_scale)
             is_short = max(0.0, length - (r_u + r_v)) < length_ratio_threshold * r_min
             
             if is_thin and is_short:

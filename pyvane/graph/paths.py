@@ -164,96 +164,61 @@ def loop_erased(points: np.ndarray) -> np.ndarray:
 
 
 @njit
-def _compute_arc_length_numba(
-        path: np.ndarray, center_u: np.ndarray, center_v: np.ndarray) -> float:
-    """Computes the arc-length of a path including the gaps to bounding node centers.
-
-    Bridges the distance from ``center_u`` to the first path pixel and from the last
-    path pixel to ``center_v``. Zero-pixel paths (direct node-to-node edges) are
-    handled as a special case.
-
-    Args:
-        path: Array of shape (N, D) of path pixel coordinates.
-        center_u: Coordinate array of length D for the source node center.
-        center_v: Coordinate array of length D for the target node center.
-
-    Returns:
-        Total arc-length as a float.
+def _arc_length_numba(path: np.ndarray, center_u: np.ndarray, center_v: np.ndarray,
+                      z_scale: float) -> float:
+    """The length of the line from ``center_u`` through the points of ``path`` to ``center_v``,
+    with steps along z (the first axis in 3D) multiplied by ``z_scale``; the method of
+    ``arc_length``.
     """
-    D = center_u.shape[0]
+    n_dims = center_u.shape[0]
     n_points = path.shape[0]
-    
-    if n_points == 0:
+    scale = np.ones(n_dims)
+    if n_dims == 3:
+        scale[0] = z_scale
+
+    def step(a, b):
         dist_sq = 0.0
-        for j in range(D):
-            diff = center_u[j] - center_v[j]
+        for j in range(n_dims):
+            diff = (a[j] - b[j]) * scale[j]
             dist_sq += diff * diff
         return np.sqrt(dist_sq)
-        
-    length = 0.0
-    
-    dist_sq = 0.0
-    for j in range(D):
-        diff = center_u[j] - path[0, j]
-        dist_sq += diff * diff
-    length += np.sqrt(dist_sq)
-    
+
+    if n_points == 0:
+        return step(center_u, center_v)
+    length = step(center_u, path[0])
     for i in range(1, n_points):
-        dist_sq = 0.0
-        for j in range(D):
-            diff = path[i, j] - path[i-1, j]
-            dist_sq += diff * diff
-        length += np.sqrt(dist_sq)
-        
-    dist_sq = 0.0
-    for j in range(D):
-        diff = path[n_points-1, j] - center_v[j]
-        dist_sq += diff * diff
-    length += np.sqrt(dist_sq)
-        
+        length += step(path[i], path[i - 1])
+    length += step(path[n_points - 1], center_v)
     return length
 
 
-def arc_length(graph: nx.MultiGraph, path: np.ndarray, u: int, v: int) -> float:
-    """Computes the arc-length of an edge, bridging the gaps to node centers.
+def arc_length(graph: nx.MultiGraph, path: np.ndarray, u, v, z_scale: float = 1.0) -> float:
+    """The length of an edge: the line from the center of one node, through the voxels of its
+    skeleton path, to the center of the other, in voxels.
 
-    Edge paths are stored from the node with the smaller index to the node with the larger
-    index. The nodes are therefore ordered here, so that the result does not depend on the
-    order in which ``u`` and ``v`` are given.
+    The path is stored from the node with the smaller id to the other, so the nodes are ordered
+    here and the result does not depend on the order in which ``u`` and ``v`` are given.
+
+    In 3D, a step along z counts ``z_scale`` voxels. ``RemoveContacts`` and ``CollapseJunctions``
+    compare lengths with in-plane radii and give ``Context.z_scale``, which measures a length along
+    z relative to the label's height, as a length within the plane is measured relative to its
+    width. With 1, the default, every voxel step counts its size in voxels, which is the
+    ``skeleton_length_vox`` stored on each edge.
 
     Args:
-        graph: Graph containing node attributes; nodes must have a ``center`` attribute.
-        path: Array of shape (N, D) of the edge's path pixel coordinates, oriented from
-            ``min(u, v)`` to ``max(u, v)``.
-        u: One endpoint of the edge.
-        v: The other endpoint of the edge.
-
-    Returns:
-        Total arc-length of the edge as a float.
+        graph: The graph, whose nodes have a ``center``.
+        path: The voxels of the edge's path, an (n, ndim) array ordered from ``min(u, v)`` to
+            ``max(u, v)``.
+        u: One node of the edge.
+        v: The other node.
+        z_scale: The length of a step along z, in voxels (3D only).
     """
-
     if u > v:
         u, v = v, u
-
     center_u = np.array(graph.nodes[u]["center"], dtype=np.int32)
     center_v = np.array(graph.nodes[v]["center"], dtype=np.int32)
-
-    return _compute_arc_length_numba(path, center_u, center_v)
-
-
-def edge_length_in_pixels(graph: nx.MultiGraph, u: int, v: int, key, z_scale: float = 1.0) -> float:
-    """The length of an edge from one node center along its path to the other, in pixels, with a
-    step along z counted as ``z_scale`` pixels. With ``z_scale`` 1 it is the stored ``length``.
-    """
-    data = graph[u][v][key]
-    if z_scale == 1.0:
-        return float(data["skeleton_length_vox"])
-    first, last = min(u, v), max(u, v)
-    n_dims = len(graph.nodes[first]["center"])
-    path = np.asarray(data["skeleton_path"]).reshape(-1, n_dims)
-    points = np.vstack([graph.nodes[first]["center"], path, graph.nodes[last]["center"]]).astype(float)
-    points[:, 0] *= z_scale
-    return float(np.linalg.norm(np.diff(points, axis=0), axis=1).sum())
+    path = np.asarray(path).reshape(-1, len(center_u))
+    return _arc_length_numba(path, center_u, center_v, float(z_scale))
 
 
 @njit
