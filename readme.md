@@ -29,7 +29,7 @@ measures = pv.metrics.summary(result.graph)
 
 `extract` skeletonizes the label, builds and refines the graph and measures its edges. Its refinement settings are in vessel radii and have defaults that work at any scale; the segmentation's settings depend on the microscope, so they have no defaults and come from presets (YAML files) or from the user. Every physical setting and measure is in the unit of the image's spacing. Each step can be called on its own: `pv.skeletonize`, `pv.graph.build`, `pv.refinement`, `pv.metrics.measure_edges`. [docs/guide.md](docs/guide.md) gives the settings per objective, what each setting trades, and the known limitations.
 
-The package before its reorganization (December 2026) is at the git tag `pre-reorganization`.
+The package before the 2026 redesign is at the git tag `v1.0`.
 
 
 ### 3D Blood Vessel Image
