@@ -1,5 +1,5 @@
 """Tests of the edge measurement (``measure_edges``) and of the network measures that read it:
-densities, ROI, the windowed tortuosity."""
+densities, ROI, the line-fit tortuosity."""
 
 import numpy as np
 import pytest
@@ -115,17 +115,25 @@ def test_measure_rois_measures_each_region():
     assert list(metrics.measure_rois(graph, labels, metrics.total_length)) == [7]
 
 
-def test_smoothing_lowers_the_windowed_tortuosity_of_a_straight_diagonal_tube():
+def test_line_fit_tortuosity_without_long_enough_edges_is_nan():
+    img = draw((17, 60, 80), T_SEGMENTS, 3)
+    graph = graph_of(img)
+    metrics.measure_edges(graph, img)
+    assert np.isfinite(metrics.line_fit_tortuosity(graph, scale=5))
+    assert np.isnan(metrics.line_fit_tortuosity(graph, scale=1000))
+
+
+def test_smoothing_lowers_the_line_fit_tortuosity_of_a_straight_diagonal_tube():
     img = draw((17, 60, 80), [((8, 5, 5), (8, 35, 75))], 3)
     graph = graph_of(img)
     with pytest.raises(ValueError, match="measure_edges"):
-        metrics.windowed_tortuosity(graph, scale=5)
+        metrics.line_fit_tortuosity(graph, scale=5)
     metrics.measure_edges(graph, img)
     # the same measure on the voxel path (a staircase)
-    from pyvane.metrics.tortuosity import _mean, _tortuosity
+    from pyvane.metrics.line_fit_tortuosity import _mean, _tortuosity
     on_voxels = _tortuosity(graph, 5, 5 / 2**0.5, graph_reduction_func=_mean, path_reduction_func=_mean,
                             spacing=(1.0, 1.0, 1.0), path_attr="skeleton_path")
-    assert 0 <= metrics.windowed_tortuosity(graph, scale=5) < 0.5 * on_voxels
+    assert 0 <= metrics.line_fit_tortuosity(graph, scale=5) < 0.5 * on_voxels
 
 
 def test_3d_spacing_comes_from_the_refined_graph():

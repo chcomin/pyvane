@@ -1,5 +1,7 @@
-"""The windowed tortuosity of the vessels, a local measure of how much they bend at a given
-scale.
+"""The line-fit tortuosity of the vessels, a local measure of how much they bend at a given
+scale: the mean distance of a vessel's centerline to straight lines fitted within windows of that
+size. It differs from the ``tortuosity`` of each edge (``measure_edges``), the edge's length divided
+by the distance between its ends.
 """
 
 import networkx as nx
@@ -9,16 +11,17 @@ from pyvane.graph.paths import cumulative_lengths, path_length
 from pyvane.metrics.edges import corrected_spacing
 
 
-def windowed_tortuosity(graph: nx.MultiGraph, scale: float, exclude_ends: bool = True) -> float:
-    """The mean windowed tortuosity of the vessels, in the unit of the spacing.
+def line_fit_tortuosity(graph: nx.MultiGraph, scale: float, exclude_ends: bool = True) -> float:
+    """The mean line-fit tortuosity of the vessels, in the unit of the spacing.
 
     At each point of an edge's smoothed path (``smoothed_path``), the points within ``scale`` / 2 of
     it are fitted with a straight line, and the mean distance of those points to the
     line measures how much the vessel bends around that point: 0 for a straight vessel, larger for a
     vessel that curves within a window of the size of ``scale``. The values are averaged along each
-    edge and then over the edges longer than ``scale`` / sqrt(2). Unlike the ``tortuosity``
-    attribute of each edge, which is the edge's length divided by the distance between its ends,
-    this measure depends on the scale and not on how long the edge is.
+    edge and then over the edges longer than ``scale`` / sqrt(2), NaN when there are none (a small
+    image or a large scale). Unlike the ``tortuosity`` attribute of each edge, which is the edge's
+    length divided by the distance between its ends, this measure depends on the scale and not on
+    how long the edge is.
 
     Args:
         graph: A graph measured by ``measure_edges``.
@@ -211,7 +214,7 @@ def _window_end(path, point_index, radius, dist=None):
     return ind_right+1, is_right_border
 
 def _pointwise_tortuosity(path, scale, return_valid=True):
-    """The windowed tortuosity at each point of a path: the mean distance of the points within
+    """The line-fit tortuosity at each point of a path: the mean distance of the points within
     ``scale`` / 2 of the point to the straight line fitted to them.
 
     Args:
@@ -309,8 +312,8 @@ def _resample_path(path, step=1.0):
 
 def _tortuosity(graph, scale, length_threshold, graph_reduction_func=None, path_reduction_func=None,
                spacing=(1., 1., 1.), exclude_ends=True, path_attr="skeleton_path"):
-    """The windowed tortuosity of the edges of a graph, reduced to one value (the method of
-    ``windowed_tortuosity``).
+    """The line-fit tortuosity of the edges of a graph, reduced to one value (the method of
+    ``line_fit_tortuosity``).
 
     Args:
         graph: The graph.
@@ -346,4 +349,6 @@ def _tortuosity(graph, scale, length_threshold, graph_reduction_func=None, path_
             if tort_val is not None:
                 tortuosities.append(tort_val)
 
+    if not tortuosities:
+        return float("nan")
     return graph_reduction_func(tortuosities)

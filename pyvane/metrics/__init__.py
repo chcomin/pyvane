@@ -12,7 +12,7 @@ from pyvane.metrics.network import (
     summary,
     total_length,
 )
-from pyvane.metrics.tortuosity import windowed_tortuosity
+from pyvane.metrics.line_fit_tortuosity import line_fit_tortuosity
 
 __all__ = [
     "branch_point_density",
@@ -20,11 +20,11 @@ __all__ = [
     "corrected_spacing",
     "image_size",
     "length_density",
+    "line_fit_tortuosity",
     "mean_radius",
     "mean_tortuosity",
     "measure_edges",
     "measure_rois",
     "summary",
     "total_length",
-    "windowed_tortuosity",
 ]
