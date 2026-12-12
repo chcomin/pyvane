@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import networkx as nx
 import numpy as np
 
-from pyvane.graph.paths import arc_length, bresenham_3d
+from pyvane.graph.paths import arc_length, bresenham_3d, index_back_along
 from pyvane.label_geometry import vessel_radius
 
 # A leaf points to the border if its last END_LENGTH_RADII tip radii make an angle of at most
@@ -90,7 +90,7 @@ def points_to_border(graph: nx.MultiGraph, tip, parent, data: dict,
     tip_voxel = graph.nodes[tip]["center"]
     _, _, normal = nearest_xy_face(tip_voxel, radius_map.shape)
     points = _leaf_points(graph, tip, parent, data)
-    back = max(len(points) - 1 - round(END_LENGTH_RADII * vessel_radius(radius_map, tip_voxel)), 0)
+    back = index_back_along(points, END_LENGTH_RADII * vessel_radius(radius_map, tip_voxel))
     end_vector = points[-1] - points[back]
     norm = np.linalg.norm(end_vector)
     if norm == 0:

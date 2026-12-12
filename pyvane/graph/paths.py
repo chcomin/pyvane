@@ -217,6 +217,23 @@ def arc_length(graph: nx.MultiGraph, path: np.ndarray, u, v, z_scale: float = 1.
     return _arc_length_numba(path, center_u, center_v, float(z_scale))
 
 
+def index_back_along(points: np.ndarray, length: float) -> int:
+    """The index of the point of a path that lies ``length`` back from its last point, measured
+    along the path (the arc length, in the units of the points): the first point, going back from
+    the end, at least that far along the path, or 0 when the path is shorter. 
+
+    Args:
+        points: The points of the path, an (n, ndim) array ending at the end of interest.
+        length: The length back from the last point.
+    """
+    points = np.asarray(points, float)
+    if length <= 0 or len(points) < 2:
+        return len(points) - 1
+    from_end = np.cumsum(np.linalg.norm(np.diff(points[::-1], axis=0), axis=1))
+    reached = np.flatnonzero(from_end >= length)
+    return len(points) - 2 - int(reached[0]) if len(reached) else 0
+
+
 def oriented_points(graph: nx.MultiGraph, u, v, k, start) -> np.ndarray:
     """The voxels of the edge (u, v, k) from the center of node ``start`` to the center of the other
     node, both centers included, in 2D or 3D.

@@ -11,6 +11,7 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt
 from scipy.spatial import cKDTree
 
+from pyvane.graph.paths import index_back_along
 from pyvane.label_geometry import vessel_radius
 from pyvane.refinement.base import Context
 
@@ -47,12 +48,12 @@ def points_from(graph: nx.MultiGraph, start, end, data: dict) -> np.ndarray:
 
 def _branch_end(graph: nx.MultiGraph, tip, parent, data: dict,
                 direction_length: float) -> tuple[np.ndarray, np.ndarray]:
-    """The (y, x) position of a branch's tip, and the unit (y, x) direction of the last
-    ``direction_length`` points of the branch, pointing to the tip.
+    """The (y, x) position of a branch's tip, and the unit (y, x) direction of the branch's last
+    ``direction_length`` voxels of length (``index_back_along``), pointing to the tip.
     """
     points = points_from(graph, parent, tip, data)
     tip_position = points[-1, -2:]
-    back_index = max(len(points) - 1 - round(direction_length), 0)
+    back_index = index_back_along(points, direction_length)
     direction = tip_position - points[back_index, -2:]
     norm = np.linalg.norm(direction)
     return tip_position, (direction / norm if norm else direction)

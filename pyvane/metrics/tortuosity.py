@@ -5,7 +5,7 @@ scale.
 import networkx as nx
 import numpy as np
 
-from pyvane.metrics.edges import corrected_spacing
+from pyvane.metrics.edges import corrected_spacing, path_length
 
 
 def windowed_tortuosity(graph: nx.MultiGraph, scale: float, exclude_ends: bool = True) -> float:
@@ -314,8 +314,8 @@ def _tortuosity(graph, scale, length_threshold, graph_reduction_func=None, path_
     Args:
         graph: The graph.
         scale: The size of the window, in physical units.
-        length_threshold: Edges shorter than this, in physical units, are left out; the length is
-            approximated by the number of path points times the mean voxel size.
+        length_threshold: Edges whose path is not longer than this, in physical units, are left
+            out.
         graph_reduction_func: The function that combines the values of the edges (default: the
             mean).
         path_reduction_func: The function that combines the values along an edge (default: the
@@ -337,7 +337,7 @@ def _tortuosity(graph, scale, length_threshold, graph_reduction_func=None, path_
     if path_attr != "skeleton_path":
         paths = [_resample_path(path) for path in paths]
     for path in paths:
-        if len(path)>(length_threshold/_mean(spacing)):
+        if path_length(path, spacing) > length_threshold:
             path = np.array(path)*spacing
             tort_val = _path_tortuosity(
                 path, scale, reduction_function=path_reduction_func, exclude_ends=exclude_ends)

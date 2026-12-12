@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import networkx as nx
 import numpy as np
 
-from pyvane.graph.paths import arc_length, bresenham_3d
+from pyvane.graph.paths import arc_length, bresenham_3d, index_back_along
 from pyvane.refinement.base import _run_and_record
 from pyvane.refinement.projection import ProjectionGuide, cached_projection_guide, points_from
 from pyvane.refinement.spurs import MIN_REACH
@@ -138,7 +138,7 @@ def _place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Projec
     candidates = []     # (distance, leaf index, guide index)
     for i, (_, _, _, points, radius, _) in enumerate(leaves):
         tip_xy = points[-1, -2:]
-        back = max(len(points) - 1 - round(direction_length * radius), 0)
+        back = index_back_along(points, direction_length * radius)
         direction = tip_xy - points[back, -2:]
         for j, (guide_xy, guide_direction) in enumerate(
                 zip(guide.tip_positions, guide.tip_directions, strict=True)):

@@ -4,6 +4,7 @@ import networkx as nx
 import numpy as np
 from scipy import ndimage as ndi
 
+from pyvane.graph.paths import index_back_along
 from pyvane.label_geometry import (
     MAX_RADIUS,
     inplane_distance_to_background,
@@ -15,6 +16,8 @@ from pyvane.label_geometry import (
 )
 from pyvane.volume import Volume
 
+# Smallest radius assigned to a point inside the label
+MIN_RADIUS = 0.5
 
 def measure_edges(graph: nx.MultiGraph, label) -> None:
     """Measures the length, radius and tortuosity of every edge of a refined graph, in place, in 2D
@@ -23,7 +26,7 @@ def measure_edges(graph: nx.MultiGraph, label) -> None:
     The length is measured on a smoothed centerline rather than on the skeleton's voxels. A path of
     voxels is a staircase, whose length overestimates the vessel's by 7 to 11 percent and its
     tortuosity by 11 to 14 percent on exact masks; smoothing the coordinates along the path with a
-    Gaussian of one point removes this. In labels that the blur along z makes taller than wide, the
+    Gaussian removes this. In labels that the blur along z makes taller than wide, the
     path also wanders up and down inside the label and is smoothed more (``auto_sigma``). The
     skeleton of a vessel that ends inside the image stops about one radius before the end of the
     label, so the ends of leaf edges are continued in a straight line to the label's surface.
@@ -32,11 +35,7 @@ def measure_edges(graph: nx.MultiGraph, label) -> None:
     orientation, a tilted tube cuts every slice in an ellipse whose smaller half-axis is the tube's
     radius, and this distance is not inflated by the blur along z, while the 3D distance would be
     limited by the label's height. The radius measured on a thresholded label is the label's
-    half-width, which is larger than the vessel's: by 16 to 51 percent with the 3D segmentation
-    defaults (vasynth log E036) and 14 to 41 percent with the 2D ones (E044), depending on the
-    microscope and the threshold. On ideal 3D labels, the length density is within 2 percent of the
-    true one and the radius within 2 percent (E036); on drawn 2D shapes the length is within 2.5
-    percent (E044).
+    half-width.
 
     A junction (a node with three or more edges) occupies a region of the label where the vessels
     meet, and the radius there is the blob's, not a vessel's. The radius statistics leave the
@@ -44,8 +43,7 @@ def measure_edges(graph: nx.MultiGraph, label) -> None:
     which the refinement and the label map also use: the points closer to the junction's center
     than its radius, with distances along z divided by the label's elongation.
 
-    A 2D graph is measured by lifting it to a 3D graph of one slice, and the results are copied
-    back.
+    A 2D graph is measured by lifting it to a 3D graph of one slice.
 
     Lengths and radii are in the unit of the spacing. Each node gets ``radius``, the radius of its
     junction region (``pyvane.label_geometry.junction_radius``). Each edge gets:
@@ -96,10 +94,6 @@ def corrected_spacing(graph: nx.MultiGraph) -> tuple[float, ...]:
     if len(spacing) == 3:
         spacing = (spacing[0] * graph.graph.get("axial_correction", 1.0),) + spacing[1:]
     return spacing
-
-
-# Smallest radius assigned to a point inside the label
-MIN_RADIUS = 0.5
 
 
 def edge_centerline(graph: nx.MultiGraph, u, v, key) -> np.ndarray:
@@ -167,23 +161,24 @@ def _radius_stats(radii: np.ndarray, outside_junctions: np.ndarray) -> tuple[flo
 
 
 def _extend_to_label_surface(points: np.ndarray, label: np.ndarray, max_distance: float,
-                             n_direction: int = 5, step: float = 0.5) -> np.ndarray | None:
+                             direction_length: float = 5.0, step: float = 0.5) -> np.ndarray | None:
     """Point where the path, continued straight beyond its last point, leaves the label or the
     image.
 
-    The direction is that from the point ``n_direction`` positions before the end to the last
-    point. Returns None if the path cannot be continued (no direction, or the next step is
-    already outside the label).
+    The direction is that of the last ``direction_length`` voxels of the path, measured along it
+    (``pyvane.graph.paths.index_back_along``). Returns None if the path cannot be continued (no
+    direction, or the next step is already outside the label).
 
     Args:
         points: (n, 3) path ending at the tip to extend.
         label: The binary image.
         max_distance: Maximum extension (voxels).
-        n_direction: Number of points over which the direction is measured.
+        direction_length: The length of the end of the path over which the direction is measured
+            (voxels).
         step: Step of the march along the direction (voxels).
     """
     tip = points[-1]
-    direction = tip - points[max(len(points) - 1 - n_direction, 0)]
+    direction = tip - points[index_back_along(points, direction_length)]
     norm = np.linalg.norm(direction)
     if norm < 1e-6 or max_distance <= 0:
         return None

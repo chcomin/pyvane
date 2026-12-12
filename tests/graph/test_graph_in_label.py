@@ -7,7 +7,7 @@ from conftest import draw_tubes as draw
 
 from pyvane.graph.build import _graph_from_skeleton, _remove_clusters
 from pyvane.graph.edit import set_edge_lengths
-from pyvane.graph.paths import loop_erased, shortest_voxel_path
+from pyvane.graph.paths import index_back_along, loop_erased, shortest_voxel_path
 from pyvane.graph.validate import find_inconsistent_edges, find_repeated_voxels
 from pyvane.refinement.junctions import _collapse_junctions
 from pyvane.skeletonization import skeletonize
@@ -80,3 +80,12 @@ def test_collapse_merges_at_the_middle_of_a_bent_bridge():
     assert label[tuple(_graph_voxels(graph).T)].all()
     assert not find_inconsistent_edges(graph)
     assert not find_repeated_voxels(graph)
+
+
+def test_index_back_along_measures_the_arc_length():
+    straight = np.array([(0, x) for x in range(10)])
+    diagonal = np.array([(i, i) for i in range(10)])
+    assert index_back_along(straight, 4) == 5
+    assert index_back_along(diagonal, 4) == 6       # two diagonal steps are 2.83, three 4.24
+    assert index_back_along(diagonal, 100) == 0
+    assert index_back_along(straight, 0) == 9
