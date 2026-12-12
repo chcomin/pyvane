@@ -1,8 +1,9 @@
 """Measures of the shape of a binary vessel label that the refinement and the measures share: the
-vessel radius map, the elongation of the label along z, and the distance between two paths in units
-of the label's width.
+vessel radius map, the elongation of the label along z, the regions of the junctions, and the
+distance between two paths in units of the label's width.
 """
 
+import networkx as nx
 import numpy as np
 from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
@@ -99,6 +100,84 @@ def label_elongation(label: np.ndarray, inplane_distance: np.ndarray, points: np
     ratios = [half_height(label, voxel) / max(float(inplane_distance[tuple(voxel)]), 0.5)
               for voxel in sample]
     return float(np.median(ratios))
+
+
+def skeleton_elongation(label: np.ndarray, inplane_distance: np.ndarray,
+                        graph: nx.MultiGraph) -> float:
+    """``label_elongation`` at the voxels of the skeleton paths of a graph's edges; 1 for a 2D
+    label.
+    """
+    if np.ndim(label) != 3:
+        return 1.0
+    paths = [np.asarray(d["skeleton_path"], int).reshape(-1, 3) for *_, d in graph.edges(data=True)]
+    voxels = np.vstack(paths) if paths else np.zeros((0, 3), int)
+    return label_elongation(label, inplane_distance, voxels)
+
+
+def is_junction(graph: nx.MultiGraph, node) -> bool:
+    """Whether a node is a junction, a node with three or more edges."""
+    return graph.degree(node) >= 3
+
+
+def junction_radius(graph: nx.MultiGraph, node, radius_map: np.ndarray) -> float:
+    """The radius of a node's junction region, in voxels: the vessel radius at the node's center
+    (``vessel_radius_map``). When the center lies outside the label, it is the largest radius along
+    the skeleton paths of the node's edges, or 1 if they have none.
+    """
+    center = tuple(np.asarray(graph.nodes[node]["center"], int))
+    if radius_map[center] > 0:
+        return min(float(radius_map[center]), MAX_RADIUS)
+    radii = [radius_map[tuple(np.asarray(d["skeleton_path"], int).reshape(-1, radius_map.ndim).T)]
+             for *_, d in graph.edges(node, data=True)]
+    radii = np.concatenate(radii) if radii else np.zeros(0)
+    return min(float(radii.max()), MAX_RADIUS) if radii.size and radii.max() > 0 else 1.0
+
+
+def inside_junction(points: np.ndarray, center, radius: float,
+                    elongation: float = 1.0) -> np.ndarray:
+    """Whether each point lies in the region of a junction: closer to the junction's center than
+    its radius, with distances along z divided by the label's elongation in 3D, since the blur makes
+    the label, and the blob where vessels meet, taller than wide by that factor.
+
+    Args:
+        points: The points, an (n, ndim) array in voxel coordinates.
+        center: The junction's center.
+        radius: The junction's radius in voxels (``junction_radius``).
+        elongation: The label's elongation (``label_elongation``); values below 1 count as 1.
+    """
+    offsets = np.asarray(points, float) - np.asarray(center, float)
+    if offsets.shape[1] == 3:
+        offsets[:, 0] /= max(1.0, elongation)
+    return np.linalg.norm(offsets, axis=1) <= radius
+
+
+def junction_trims(graph: nx.MultiGraph, u, v, key, radius_map: np.ndarray,
+                   elongation: float = 1.0) -> tuple[int, int]:
+    """The numbers of voxels at the start and at the end of an edge's skeleton path that lie in the
+    junction regions there (``inside_junction``); 0 at an end whose node is not a junction. The path
+    runs from node min(u, v) to max(u, v). The regions can overlap on a short edge, so the two
+    numbers can add up to more than the path's length.
+
+    Args:
+        graph: The graph.
+        u: One node of the edge.
+        v: The other node.
+        key: The edge's key.
+        radius_map: The vessel radius map of the label (``vessel_radius_map``).
+        elongation: The label's elongation (``label_elongation``).
+    """
+    first, last = sorted((u, v))
+    path = np.asarray(graph[u][v][key]["skeleton_path"], float).reshape(-1, radius_map.ndim)
+
+    def trimmed(node, points):
+        if not is_junction(graph, node) or len(points) == 0:
+            return 0
+        inside = inside_junction(points, graph.nodes[node]["center"],
+                                 junction_radius(graph, node, radius_map), elongation)
+        outside = np.flatnonzero(~inside)
+        return int(outside[0]) if len(outside) else len(points)
+
+    return trimmed(first, path), trimmed(last, path[::-1])
 
 
 def paths_separation(path_a: np.ndarray, path_b: np.ndarray, inplane_distance: np.ndarray,

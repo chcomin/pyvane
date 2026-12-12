@@ -7,6 +7,7 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt
 from skimage.segmentation import watershed
 
+from pyvane.label_geometry import junction_trims, skeleton_elongation, vessel_radius_map
 from pyvane.volume import as_volume
 
 
@@ -25,13 +26,15 @@ def map_label_to_centerline(
     surface), so each label voxel receives the id of the centerline voxel it is closest to through
     the label: a geodesic Voronoi partition of the label. With ``junctions``, the voxels around each
     junction (a node of degree three or more) get the junction's id instead: the path voxels inside
-    the junction regions, as ``pyvane.metrics.measure_edges`` records them in ``junction_trim``,
-    seed the junction rather than the edge, so the graph must be measured. The paths the refinement
+    the junction regions (``pyvane.label_geometry.junction_trims``) seed the junction rather than
+    the edge. The paths the refinement
     removed are seeded with an id that is set to 0 at the end, so that the voxels around a removed
     spur are not given to the vessel next to it.
 
     Args:
-        graph: The refined graph; measured (``pyvane.metrics.measure_edges``) when ``junctions``.
+        graph: The refined graph. The label's elongation, which sets the height of the junction
+            regions, is read from ``graph.graph["elongation"]`` when the graph was measured
+            (``pyvane.metrics.measure_edges``), and measured otherwise.
         label: The binary label the graph was made from, an array or a Volume.
         removed_paths: The skeleton paths the refinement removed (``RefineResult.removed_paths`` or
             ``Extraction.removed_paths``).
@@ -47,9 +50,11 @@ def map_label_to_centerline(
     """
     label = np.asarray(as_volume(label).data, bool)
     distance_to_background = distance_transform_edt(label)
-    if junctions and any("junction_trim" not in d for *_, d in graph.edges(data=True)):
-        raise ValueError("the junction regions are measured by pyvane.metrics.measure_edges; "
-                         "run it first")
+    if junctions:
+        radius_map = vessel_radius_map(label)
+        elongation = graph.graph.get("elongation")
+        if elongation is None:
+            elongation = skeleton_elongation(label, radius_map, graph)
 
     # TODO: centerline_of_id has more ids than markers because graph paths can pass on the same
     # voxels, so some ids have no marker. Check whether this matters downstream.
@@ -79,7 +84,8 @@ def map_label_to_centerline(
         if path_len == 0:
             continue
         node_start, node_end = (u, v) if u < v else (v, u)
-        trim_start, trim_end = data["junction_trim"] if junctions else (0, 0)
+        trim_start, trim_end = (junction_trims(graph, u, v, key, radius_map, elongation)
+                                if junctions else (0, 0))
 
         # The junctions cover the whole path: each half of it goes to the junction at its end
         if trim_start + trim_end >= path_len:

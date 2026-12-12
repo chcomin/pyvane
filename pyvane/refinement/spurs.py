@@ -68,9 +68,9 @@ class PruneSpurs:
 
         def run():
             report = []
-            changed, removed = _prune_leaves(graph, context.distance_to_background,
-                                             context.radius_map, guide, min_reach=self.min_reach,
-                                             keep_rings=context.keep_rings, report=report)
+            changed, removed = _prune_leaves(graph, context.radius_map, guide,
+                                             min_reach=self.min_reach, keep_rings=context.keep_rings,
+                                             report=report, elongation=context.elongation)
             context.removed_paths.extend(removed)
             for parent, tip, value, threshold in report:
                 measured[(tip,)] = measured[_pair(parent, tip)] = (value, threshold)
@@ -100,10 +100,11 @@ def _xy_reach(graph: nx.MultiGraph, tip, parent, data: dict, radius_map: np.ndar
     return float(reach - parent_radius + tip_radius)
 
 
-def _prune_leaves(graph: nx.MultiGraph, distance_to_background: np.ndarray, radius_map: np.ndarray,
-                 guide: ProjectionGuide | None = None, min_reach: float = MIN_REACH,
-                 match_distance: float = 3.0, direction_length: float = 3.0,
-                 keep_rings: bool = True, report: list | None = None) -> tuple[bool, list[np.ndarray]]:
+def _prune_leaves(graph: nx.MultiGraph, radius_map: np.ndarray,
+                  guide: ProjectionGuide | None = None, min_reach: float = MIN_REACH,
+                  match_distance: float = 3.0, direction_length: float = 3.0,
+                  keep_rings: bool = True, report: list | None = None,
+                  elongation: float = 1.0) -> tuple[bool, list[np.ndarray]]:
     """Removes, in place, the leaf branches that do not reach out of their parent vessel (the method
     of ``PruneSpurs``).
 
@@ -117,8 +118,6 @@ def _prune_leaves(graph: nx.MultiGraph, distance_to_background: np.ndarray, radi
 
     Args:
         graph: The graph, changed in place.
-        distance_to_background: The distance of each label voxel to the background, for the removed
-            paths.
         radius_map: The vessel radius map of the label (``label_geometry.vessel_radius_map``).
         guide: The projection guide of the label (``projection_guide``), in 3D; None for no
             matching, as in 2D.
@@ -129,6 +128,8 @@ def _prune_leaves(graph: nx.MultiGraph, distance_to_background: np.ndarray, radi
         keep_rings: Whether isolated loops are kept when nodes of degree two are merged.
         report: If a list, ``(parent, tip, reach / parent radius, min_reach)`` is appended to it for
             every removed leaf.
+        elongation: The label's elongation, for the junction regions trimmed off the removed paths
+            (``base.removed_path``).
 
     Returns:
         Whether any branch was removed, and the paths of the removed branches outside the
@@ -171,7 +172,7 @@ def _prune_leaves(graph: nx.MultiGraph, distance_to_background: np.ndarray, radi
             if graph.has_edge(u, v, key):
                 if report is not None:
                     report.append((u if tip == v else v, tip, relative_reach, min_reach))
-                removed = removed_path(graph, u, v, key, distance_to_background)
+                removed = removed_path(graph, u, v, key, radius_map, elongation)
                 if len(removed):
                     removed_paths.append(removed)
                 graph.remove_edge(u, v, key)

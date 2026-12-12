@@ -141,8 +141,9 @@ def test_3d_spacing_comes_from_the_refined_graph():
 
 
 def test_junction_regions_are_measured_once():
-    """measure_edges defines the junction regions: the node radius, the trim of each skeleton path
-    and the length outside the junctions agree with each other, and the label map uses the trims."""
+    """One definition of the junction regions (label_geometry): the node radius, the trim of each
+    skeleton path and the length outside the junctions agree with each other, and the label map
+    uses the same trims, measured or not."""
     img = draw((17, 60, 80), T_SEGMENTS, 3)
     graph = graph_of(img, (2.0, 2.0, 2.0))
     metrics.measure_edges(graph, pv.Volume(img, (2.0, 2.0, 2.0)))
@@ -162,6 +163,6 @@ def test_junction_regions_are_measured_once():
         trim_start, trim_end = graph[u][v][key]["junction_trim"]
         path_len = len(graph[u][v][key]["skeleton_path"])
         assert trim_start <= entry["path_index"] < path_len - trim_end
-    unmeasured = graph_of(img)
-    with pytest.raises(ValueError, match="measure_edges"):
-        pv.graph.map_label_to_centerline(unmeasured, img, junctions=True)
+    # the label map computes the same regions on a graph that was not measured
+    unmeasured_map = pv.graph.map_label_to_centerline(graph_of(img), img, junctions=True)
+    assert np.array_equal(unmeasured_map[0], labeled) and unmeasured_map[1] == centerline_of_id

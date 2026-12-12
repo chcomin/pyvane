@@ -13,8 +13,7 @@ import networkx as nx
 import numpy as np
 from scipy.ndimage import distance_transform_edt
 
-from pyvane.graph.paths import euclidean_trim_indices
-from pyvane.label_geometry import label_elongation, vessel_radius_map
+from pyvane.label_geometry import junction_trims, skeleton_elongation, vessel_radius_map
 
 
 @dataclass(frozen=True)
@@ -73,27 +72,21 @@ class Context:
         self.extras: dict = {}
         self.elongation = 1.0
         self.removed_paths: list[np.ndarray] = []
-        self._edt_bg = None
+        self._distance_to_background = None
         self._radius_map = None
 
     @property
     def distance_to_background(self) -> np.ndarray:
         """The distance of each voxel of the label to the nearest background voxel, in voxels."""
-        if self._edt_bg is None:
-            self._edt_bg = distance_transform_edt(self.label)
-        return self._edt_bg
+        if self._distance_to_background is None:
+            self._distance_to_background = distance_transform_edt(self.label)
+        return self._distance_to_background
 
     def measure_elongation(self, graph: nx.MultiGraph) -> None:
         """Sets ``elongation``, the number of times the label is taller than wide at the voxels of
         the graph's skeleton, in voxels (``label_geometry.label_elongation``). In 2D it is 1.
         """
-        if self.ndim != 3:
-            self.elongation = 1.0
-            return
-        paths = [np.asarray(d["skeleton_path"], int).reshape(-1, 3)
-                 for *_, d in graph.edges(data=True)]
-        skeleton_voxels = np.vstack(paths) if paths else np.zeros((0, 3), int)
-        self.elongation = label_elongation(self.label, self.radius_map, skeleton_voxels)
+        self.elongation = skeleton_elongation(self.label, self.radius_map, graph)
 
     @property
     def z_scale(self) -> float:
@@ -209,43 +202,26 @@ def _pair(u, v) -> tuple:
     return (min(u, v), max(u, v))
 
 
-def removed_path(
-        graph: nx.MultiGraph, 
-        u: int, 
-        v: int, 
-        key: int, 
-        distance_to_background: np.ndarray
-        ) -> np.ndarray:
-    """The part of an edge's path that lies outside the junctions at its two ends, recorded in
-    ``Context.removed_paths`` when a step removes the edge.
+def removed_path(graph: nx.MultiGraph, u, v, key, radius_map: np.ndarray,
+                 elongation: float = 1.0) -> np.ndarray:
+    """The part of an edge's skeleton path that lies outside the junction regions at its two ends
+    (``label_geometry.junction_trims``), recorded in ``Context.removed_paths`` when a step removes
+    the edge.
 
-    A junction is taken as the sphere around its center whose radius is the distance of the center
-    to the background; the end of a branch that is a leaf tip is not trimmed. When the label is
-    later mapped onto the graph (``pyvane.graph.map_label_to_centerline``), the voxels around a
-    removed path are left unassigned while the junctions keep their whole volume. The result is
-    empty when the junctions cover the whole path.
+    When the label is later mapped onto the graph (``pyvane.graph.map_label_to_centerline``), the
+    voxels around a removed path are left unassigned while the junctions keep their whole region.
+    The result is empty when the junction regions cover the whole path.
+
+    Args:
+        graph: The graph, before the edge is removed.
+        u: One node of the edge.
+        v: The other node.
+        key: The edge's key.
+        radius_map: The vessel radius map of the label (``Context.radius_map``).
+        elongation: The label's elongation (``Context.elongation``).
     """
-    path = graph[u][v][key]["skeleton_path"]
-    path_len = len(path)
-    
-    if path_len == 0:
+    path = np.asarray(graph[u][v][key]["skeleton_path"])
+    trim_start, trim_end = junction_trims(graph, u, v, key, radius_map, elongation)
+    if trim_start + trim_end >= len(path):
         return np.array([])
-    
-    node_s, node_e = (u, v) if u < v else (v, u)
-        
-    # Treat endpoints (degree 1) as having radius 0 so we don't trim the tips
-    def junction_radius(node):
-        center = tuple(graph.nodes[node]["center"])
-        return distance_to_background[center] if graph.degree(node) > 1 else 0.0
-
-    r_s, r_e = junction_radius(node_s), junction_radius(node_e)
-    
-    center_s = np.array(graph.nodes[node_s]["center"], dtype=np.int32)
-    center_e = np.array(graph.nodes[node_e]["center"], dtype=np.int32)
-
-    trim_s, trim_e = euclidean_trim_indices(path, center_s, center_e, r_s, r_e)
-    
-    if trim_s + trim_e >= path_len:
-        return np.array([]) 
-        
-    return path[trim_s : path_len - trim_e].copy()
+    return path[trim_start:len(path) - trim_end].copy()

@@ -92,8 +92,8 @@ def test_other_heuristics_random(seed):
     merge_degree_two_nodes(g)
     assert not find_inconsistent_edges(g)
     # the distance transform also serves as the radius map here
-    _remove_contacts(g, edt, edt)
-    _prune_leaves(g, edt, edt)
+    _remove_contacts(g, edt)
+    _prune_leaves(g, edt)
     _merge_hole_loops(g, edt, edt, elongation=1.0)
     assert not find_inconsistent_edges(g)
     to_simple_graph(g)
@@ -144,5 +144,5 @@ def test_a_short_leaf_ending_on_the_top_face_is_pruned():
         graph.add_node(node, center=np.array(center), skeleton_voxels=np.array([center]))
     for u, v in ((0, 1), (1, 2), (1, 3)):
         add_path_edge(graph, u, v, straight_voxels(np.array(centers[u]), np.array(centers[v])))
-    changed, _ = _prune_leaves(graph, distance_transform_edt(label), vessel_radius_map(label), None, min_reach=2.0)
+    changed, _ = _prune_leaves(graph, vessel_radius_map(label), None, min_reach=2.0)
     assert changed and 3 not in graph and sorted(graph.nodes) == [0, 2]

@@ -7,8 +7,14 @@ from dataclasses import dataclass, field
 import networkx as nx
 import numpy as np
 
-from pyvane.graph.paths import arc_length, euclidean_trim_indices, scalar
-from pyvane.label_geometry import paths_close, paths_separation
+from pyvane.graph.paths import arc_length, scalar
+from pyvane.label_geometry import (
+    inside_junction,
+    is_junction,
+    junction_radius,
+    paths_close,
+    paths_separation,
+)
 from pyvane.refinement.base import _pair, _run_and_record, removed_path
 
 # The largest separation of two paths around a hole, in label widths: the default refiners'
@@ -140,12 +146,13 @@ def _merge_hole_loops(
     removed_paths = []
     for u, v, key in to_remove:
         if graph.has_edge(u, v, key):
-            removed = removed_path(graph, u, v, key, distance_to_background)
+            removed = removed_path(graph, u, v, key, radius_map, elongation)
             if len(removed) > 0:
                 removed_paths.append(removed)
             graph.remove_edge(u, v, key)
     for node, key, far in loops_to_open:
-        removed = _open_self_loop(graph, node, key, far, distance_to_background)
+        removed = _open_self_loop(graph, node, key, far, distance_to_background, radius_map,
+                                  elongation)
         if len(removed) > 0:
             removed_paths.append(removed)
     graph.remove_nodes_from([n for n in list(graph.nodes) if graph.degree(n) == 0])
@@ -160,13 +167,15 @@ def _far_point_index(path: np.ndarray, center: np.ndarray) -> int:
 
 
 def _open_self_loop(graph: nx.MultiGraph, node: int, key: int, far: int,
-                    distance_to_background: np.ndarray) -> np.ndarray:
+                    distance_to_background: np.ndarray, radius_map: np.ndarray,
+                    elongation: float) -> np.ndarray:
     """Replaces a self-loop of ``node`` by a leaf edge to a new node at the loop's far point
     (path index ``far``), along the more central of the loop's two halves (in place).
 
-    The new node gets the next free index, its ``center`` at the far point and ``pixels`` that voxel
-    alone (a one-voxel cluster). The returned removed path is the removed half without its part
-    inside the node's junction sphere.
+    The new node gets the next free index, its ``center`` at the far point and ``skeleton_voxels``
+    that voxel alone (a one-voxel cluster). The returned removed path is the removed half without its part
+    inside the node's junction region (``label_geometry.inside_junction``), when the node remains a
+    junction.
     """
     path = np.asarray(graph[node][node][key]["skeleton_path"])
     first, second = path[:far], path[far + 1:][::-1]        # both from the node to the far point
@@ -184,6 +193,8 @@ def _open_self_loop(graph: nx.MultiGraph, node: int, key: int, far: int,
                    skeleton_length_vox=scalar(arc_length(graph, kept, node, leaf)))
     if len(removed) == 0:
         return np.array([])
-    trim_node, _ = euclidean_trim_indices(removed, center, far_point,
-                                              float(distance_to_background[tuple(center)]), 0.0)
-    return removed[trim_node:].copy()
+    if not is_junction(graph, node):
+        return removed.copy()
+    inside = inside_junction(removed, center, junction_radius(graph, node, radius_map), elongation)
+    outside = np.flatnonzero(~inside)
+    return removed[outside[0]:].copy() if len(outside) else np.array([])

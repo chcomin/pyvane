@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 import networkx as nx
 import numpy as np
 
-from pyvane.graph.paths import arc_length, outer_path_radii
-from pyvane.label_geometry import vessel_radius
+from pyvane.graph.paths import arc_length
+from pyvane.label_geometry import junction_trims, vessel_radius
 from pyvane.refinement.base import _pair, _run_and_record, removed_path
 
 
@@ -35,9 +35,8 @@ class RemoveContacts:
 
         def run():
             report = []
-            changed, removed = _remove_contacts(graph, context.distance_to_background,
-                                                context.radius_map, z_scale=context.z_scale,
-                                                report=report)
+            changed, removed = _remove_contacts(graph, context.radius_map, z_scale=context.z_scale,
+                                                elongation=context.elongation, report=report)
             context.removed_paths.extend(removed)
             measured.update({_pair(u, v): (value, threshold) for u, v, value, threshold in report})
             return changed
@@ -46,20 +45,21 @@ class RemoveContacts:
 
 
 def _remove_contacts(
-        graph: nx.MultiGraph, 
-        distance_to_background: np.ndarray, 
+        graph: nx.MultiGraph,
         radius_map: np.ndarray,
-        radius_ratio_threshold: float = 0.7, 
+        radius_ratio_threshold: float = 0.7,
         length_ratio_threshold: float = 1.0,
         z_scale: float = 1.0,
+        elongation: float = 1.0,
         report: list | None = None,
         ) -> tuple[bool, list[np.ndarray]]:
     """Removes thin, short H-bridge edges that spuriously connect two thicker vessels.
 
-    An edge between two junctions is removed when its minimum radius is below
-    ``radius_ratio_threshold`` times the smaller junction radius and its exposed length
-    (outside the two junctions) is below ``length_ratio_threshold`` times the smaller
-    junction radius. Long capillary connections are preserved.
+    An edge between two junctions is removed when its minimum radius outside the two junction
+    regions (``label_geometry.junction_trims``) is below ``radius_ratio_threshold`` times the
+    smaller junction radius and its exposed length (its length minus the two junction radii) is
+    below ``length_ratio_threshold`` times the smaller junction radius. Long capillary connections
+    are preserved.
 
     Edges that share both nodes with another edge (the two paths around a hole in the label,
     or a real loop) are left to ``_merge_hole_loops``: both can look thin and short, and removing
@@ -68,8 +68,6 @@ def _remove_contacts(
 
     Args:
         graph: The graph to modify in-place.
-        distance_to_background: Euclidean distance transform of the background (for the removed
-            paths).
         radius_map: Vessel radius map (``label_geometry.vessel_radius_map``).
         radius_ratio_threshold: Fraction of the smaller junction radius below which the
             bridge minimum radius is considered thin.
@@ -77,6 +75,7 @@ def _remove_contacts(
             smaller junction radius.
         z_scale: How many pixels a step along z counts in the bridge length (3D;
             ``Context.z_scale``: one over the label's elongation).
+        elongation: The label's elongation, for the junction regions.
         report: If a list, one ``(u, v, bridge min radius / smaller junction radius,
             radius_ratio_threshold)`` is appended per removed bridge.
 
@@ -101,7 +100,8 @@ def _remove_contacts(
             r_u = vessel_radius(radius_map, graph.nodes[u]["center"])
             r_v = vessel_radius(radius_map, graph.nodes[v]["center"])
 
-            _, min_radius = outer_path_radii(graph, u, v, key, r_u, r_v, radius_map)
+            min_radius = _min_radius_outside_junctions(graph, u, v, key, radius_map, elongation,
+                                                       (r_u + r_v) / 2)
                 
             r_min = min(r_u, r_v)
             is_thin = min_radius < radius_ratio_threshold * r_min
@@ -116,9 +116,25 @@ def _remove_contacts(
         if graph.has_edge(u, v, key) and graph.degree(u) > 2 and graph.degree(v) > 2:
             if report is not None:
                 report.append((u, v, radius_ratio, radius_ratio_threshold))
-            removed = removed_path(graph, u, v, key, distance_to_background)
+            removed = removed_path(graph, u, v, key, radius_map, elongation)
             if len(removed) > 0:
                 removed_paths.append(removed)
             graph.remove_edge(u, v, key)
             changed = True
     return changed, removed_paths
+
+
+def _min_radius_outside_junctions(graph: nx.MultiGraph, u, v, key, radius_map: np.ndarray,
+                                  elongation: float, empty_value: float) -> float:
+    """The smallest vessel radius along an edge's skeleton path outside the junction regions at its
+    ends; at the path's middle voxel when the regions cover the whole path, and ``empty_value`` for
+    an edge without path voxels.
+    """
+    path = np.asarray(graph[u][v][key]["skeleton_path"], int)
+    if len(path) == 0:
+        return empty_value
+    trim_start, trim_end = junction_trims(graph, u, v, key, radius_map, elongation)
+    if trim_start + trim_end >= len(path):
+        return float(radius_map[tuple(path[len(path) // 2])])
+    outside = path[trim_start:len(path) - trim_end]
+    return float(radius_map[tuple(outside.T)].min())

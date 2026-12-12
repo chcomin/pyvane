@@ -103,7 +103,7 @@ class CutDippedZBridges:
         def run():
             cut = _dipped_z_bridges(graph, context.contrast, context.spacing, self.min_dip)
             for u, v, key, relative_dip in cut:
-                removed = removed_path(graph, u, v, key, context.distance_to_background)
+                removed = removed_path(graph, u, v, key, context.radius_map, context.elongation)
                 if len(removed):
                     context.removed_paths.append(removed)
                 graph.remove_edge(u, v, key)
