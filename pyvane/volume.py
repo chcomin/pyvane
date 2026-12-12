@@ -1,4 +1,4 @@
-"""The ``Volume`` class, an image together with the physical size of its pixels or voxels, and the
+"""The ``Volume`` class, an image together with the physical size of its voxels, and the
 function ``resample_z``, which interpolates a 3D stack along z.
 """
 
@@ -11,9 +11,10 @@ import numpy as np
 
 @dataclass
 class Volume:
-    """An image or a stack together with the physical size of one pixel (2D) or voxel (3D).
+    """An image or a stack together with the physical size of one voxel. pyvane calls the elements
+    of 2D images voxels too, so that the same names hold in 2D and 3D.
 
-    Every stage of pyvane reads the pixel or voxel size from the Volume it is given, or from the
+    Every stage of pyvane reads the voxel size from the Volume it is given, or from the
     graph built from it. Physical settings and measures are in the unit of the spacing: lengths and
     radii in that unit, areas and volumes in its square and cube, and a physical setting means the
     same on images of different resolution. 
@@ -23,7 +24,7 @@ class Volume:
 
     Args:
         data: The array, indexed (y, x) for a 2D image and (z, y, x) for a 3D stack.
-        spacing: The size of a pixel or voxel along each axis, (dy, dx) or (dz, dy, dx). ``None``
+        spacing: The size of a voxel along each axis, (dy, dx) or (dz, dy, dx). ``None``
             means a size of 1 along every axis.
         metadata: Information read with the data, such as the file's path, the optics of the
             microscope, the unit of the spacing (``"unit"``) and the axial correction.
@@ -114,7 +115,7 @@ def resample_z(vol: Volume, z_spacing: float | None = None) -> Volume:
     """The stack interpolated linearly along z to slices ``z_spacing`` apart.
 
     Microscope stacks are usually sampled more coarsely along z, the optical axis, than within a
-    slice. By default the new slices are as far apart as the pixels along x, so that the voxels
+    slice. By default the new slices are as far apart as the voxels along x, so that the voxels
     become cubes in the units of the stored spacing, whatever the axial correction. The first slice
     is kept, and new slices are added at regular steps up to the last position within the stack.
     Resampling before the segmentation makes the label on the finer grid; pyvane's 3D settings

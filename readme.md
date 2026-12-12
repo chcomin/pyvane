@@ -40,7 +40,7 @@ The library works for 2D and 3D blood vessel images but the focus of the library
 
 ### Segmentation
 
-Folder [segmentation](pyvane/segmentation) contains the segmentation routines, aimed at classifying pixels into two categories: blood vessel or background. The image below is a sum projection of a 3D binary image.
+Folder [segmentation](pyvane/segmentation) contains the segmentation routines, aimed at classifying voxels into two categories: blood vessel or background. The image below is a sum projection of a 3D binary image.
 
 <img src="assets/binary.png" width="600" />
 

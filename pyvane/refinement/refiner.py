@@ -69,7 +69,7 @@ class Refiner:
             (3D only; ``Context.z_scale``). With "elongation", the length along z is divided by how
             many times taller than wide the label is, since the microscope's blur makes each
             vessel's label taller than the vessel (vasynth log E049). With "none", a step along z
-            counts its size in pixels, as in pyvane 2.
+            counts the slice spacing in in-plane voxels, as in pyvane 2.
     """
 
     repeated_steps: tuple = ()
@@ -138,7 +138,7 @@ class Refiner:
         Args:
             graph: The graph of a skeleton, as made by ``pyvane.graph.build``.
             label: The binary label the skeleton was made from, an array or a Volume.
-            spacing: The pixel or voxel size, for an array.
+            spacing: The voxel size, for an array.
             contrast: The local contrast of the image on the label's grid
                 (``segmentation.local_contrast``, sharpened with ``segmentation.sharpen_axially``
                 when the label was), for the steps that read it (``CutDippedZBridges``).
@@ -225,7 +225,7 @@ def default(ndim: int) -> Refiner:
     with a largest separation of 3.0; then ``PlaceLeafTips``, ``MarkBorder`` and ``BridgeGaps`` with
     a gap of 6 radii run once. Lengths along z are divided by the label's elongation (see
     ``Refiner``); with that, a longest bridge of 1.0 finds the junctions that 1.5 found with lengths
-    in pixels, with fewer spurious ones (vasynth log E049).
+    in voxels, with fewer spurious ones (vasynth log E049).
 
     In 2D, the steps are the same with a smallest reach of 2.5 for ``PruneSpurs`` and a longest
     bridge of 1.5 for ``CollapseJunctions``, followed by ``MarkBorder`` and ``BridgeGaps``.

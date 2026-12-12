@@ -9,7 +9,7 @@ import pytest
 from pyvane import segmentation as seg
 from pyvane.volume import Volume
 
-# The contrast's settings of the tests, in pixels (the images have a spacing of 1)
+# The contrast's settings of the tests, in voxels (the images have a spacing of 1)
 CONTRAST = {"smoothing_sigma": 1.0, "background_sigma": 18.16}
 
 
@@ -29,7 +29,7 @@ def test_local_threshold_finds_a_tube_in_2d_and_3d():
                                     max_hole_size=0.0)
         truth = image > 0.5
         assert (label.data & truth).sum() > 0.9 * truth.sum()
-        assert (label.data & ~truth).sum() < truth.sum()      # the smoothing widens it by about a pixel
+        assert (label.data & ~truth).sum() < truth.sum()      # the smoothing widens it by about a voxel
         assert label.metadata["segmentation"]["snr_threshold"] == 3.0
         contrast = seg.local_contrast(Volume(image), **CONTRAST)
         assert contrast.shape == shape and seg.noise_level(contrast) > 0
@@ -38,8 +38,8 @@ def test_local_threshold_finds_a_tube_in_2d_and_3d():
 def test_small_components_and_holes():
     rng = np.random.default_rng(1)
     image = tube_image((64, 200), 6, rng, noise=0.01)
-    image[5:7, 5:7] += 1.0                            # a 4-pixel blob
-    image[31:33, 100:102] -= 1.0                      # a 4-pixel hole inside the tube
+    image[5:7, 5:7] += 1.0                            # a 4-voxel blob
+    image[31:33, 100:102] -= 1.0                      # a 4-voxel hole inside the tube
 
     def label(**cleanup):
         return seg.local_threshold(Volume(image), snr_threshold=3.0, smoothing_sigma=0.1, background_sigma=18.16,

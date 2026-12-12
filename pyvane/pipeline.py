@@ -57,7 +57,7 @@ def extract(label, spacing=None, *, skeleton_method: str = "lee", refiner: Refin
 
     Args:
         label: A 2D or 3D binary label, given as a Volume or as an array with ``spacing``.
-        spacing: The pixel or voxel size, for an array.
+        spacing: The voxel size, for an array.
         skeleton_method: The skeletonization method, one of ``pyvane.skeletonization.METHODS``.
         refiner: The refiner; None uses ``pyvane.refinement.default`` for the label's dimension.
         measure_edges: Whether the edges are measured (``pyvane.metrics.measure_edges``).

@@ -126,47 +126,47 @@ def _points_to_line_distance(points, v1, v2):
 
     return distances
 
-def _window_around(path, pixel_index, radius):
-    """Extracts the segment of ``path`` within ``radius`` of a reference pixel.
+def _window_around(path, point_index, radius):
+    """Extracts the segment of ``path`` within ``radius`` of a reference point.
 
     Args:
         path: List of coordinate tuples representing the path.
-        pixel_index: Index of the reference pixel in ``path``.
-        radius: Maximum distance from the reference pixel to include.
+        point_index: Index of the reference point in ``path``.
+        radius: Maximum distance from the reference point to include.
 
     Returns:
         Array containing the extracted path segment.
     """
 
     path = np.array(path)
-    pixel = path[pixel_index]
+    point = path[point_index]
 
-    dist = _point_to_path_distance(pixel, path)
-    ind_left, _ = _window_start(path, pixel_index, radius, dist)
-    ind_right, _ = _window_end(path, pixel_index, radius, dist)
+    dist = _point_to_path_distance(point, path)
+    ind_left, _ = _window_start(path, point_index, radius, dist)
+    ind_right, _ = _window_end(path, point_index, radius, dist)
 
     edge_segment = path[ind_left:ind_right]
 
     return edge_segment
 
-def _window_start(path, pixel_index, radius, dist=None):
-    """Finds the starting index of the path segment centred on ``pixel_index``.
+def _window_start(path, point_index, radius, dist=None):
+    """Finds the starting index of the path segment centred on ``point_index``.
 
     Args:
         path: List of coordinate tuples.
-        pixel_index: Index of the reference pixel in ``path``.
-        radius: Maximum distance from the reference pixel to include.
-        dist: Optional precomputed distances from the reference pixel to all path points.
+        point_index: Index of the reference point in ``path``.
+        radius: Maximum distance from the reference point to include.
+        dist: Optional precomputed distances from the reference point to all path points.
 
     Returns:
         A tuple (ind_left, is_left_border). ``ind_left`` is the starting index of the
-        segment. ``is_left_border`` is True when the segment starts at the first pixel.
+        segment. ``is_left_border`` is True when the segment starts at the first point.
     """
 
     if dist is None:
-        pixel = path[pixel_index]
-        dist = _point_to_path_distance(pixel, path)
-    ind_left = pixel_index
+        point = path[point_index]
+        dist = _point_to_path_distance(point, path)
+    ind_left = point_index
     while ind_left>=0 and dist[ind_left]<=radius:
     #while ind_left>0 and dist[ind_left]<radius:    # To agree with old algorithm
         ind_left -= 1
@@ -179,31 +179,31 @@ def _window_start(path, pixel_index, radius, dist=None):
 
     return ind_left, is_left_border
 
-def _window_end(path, pixel_index, radius, dist=None):
-    """Finds the ending index of the path segment centred on ``pixel_index``.
+def _window_end(path, point_index, radius, dist=None):
+    """Finds the ending index of the path segment centred on ``point_index``.
 
     Args:
         path: List of coordinate tuples.
-        pixel_index: Index of the reference pixel in ``path``.
-        radius: Maximum distance from the reference pixel to include.
-        dist: Optional precomputed distances from the reference pixel to all path points.
+        point_index: Index of the reference point in ``path``.
+        radius: Maximum distance from the reference point to include.
+        dist: Optional precomputed distances from the reference point to all path points.
 
     Returns:
         A tuple (ind_right, is_right_border). ``ind_right`` is one past the last segment
         index (suitable for slicing). ``is_right_border`` is True when the segment ends
-        at the last pixel.
+        at the last point.
     """
 
-    num_pixels = len(path)
+    num_points = len(path)
     if dist is None:
-        pixel = path[pixel_index]
-        dist = _point_to_path_distance(pixel, path)
-    ind_right = pixel_index
-    while ind_right<num_pixels and dist[ind_right]<=radius:
+        point = path[point_index]
+        dist = _point_to_path_distance(point, path)
+    ind_right = point_index
+    while ind_right<num_points and dist[ind_right]<=radius:
         ind_right += 1
     ind_right -= 1
 
-    if ind_right==num_pixels-1:
+    if ind_right==num_points-1:
         is_right_border = True
     else:
         is_right_border = False
@@ -231,25 +231,25 @@ def _pointwise_tortuosity(path, scale, return_valid=True):
     if len(path)<2 or scale<2:
         raise ValueError("Path must have at least two points for fitting.")
 
-    num_pixels = len(path)
-    left_border_index = num_pixels
+    num_points = len(path)
+    left_border_index = num_points
     right_border_index = 0
 
     radius = scale/2
-    idx_first_pixel, _ = _window_end(path, 0, radius)
-    idx_first_pixel -= 1
-    idx_last_pixel, _ = _window_start(path, num_pixels-1, radius)
-    idx_last_pixel += 1
-    left_border_index = idx_first_pixel
-    right_border_index = idx_last_pixel
+    idx_first_point, _ = _window_end(path, 0, radius)
+    idx_first_point -= 1
+    idx_last_point, _ = _window_start(path, num_points-1, radius)
+    idx_last_point += 1
+    left_border_index = idx_first_point
+    right_border_index = idx_last_point
     if not return_valid:
-        idx_first_pixel = 0
-        idx_last_pixel = num_pixels
+        idx_first_point = 0
+        idx_last_point = num_points
 
     path_tortuosity = []
-    for pixel_index in range(idx_first_pixel, idx_last_pixel):
+    for point_index in range(idx_first_point, idx_last_point):
 
-        path_segment = _window_around(path, pixel_index, scale/2)
+        path_segment = _window_around(path, point_index, scale/2)
 
         if len(path_segment)<2:
             raise ValueError("Path segment must have at least two points for fitting.")
@@ -262,41 +262,41 @@ def _pointwise_tortuosity(path, scale, return_valid=True):
 
         distances = _points_to_line_distance(path_segment, v1, v2)
 
-        tortuosity_pixel = np.mean(distances)
-        path_tortuosity.append(tortuosity_pixel)
+        point_tortuosity = np.mean(distances)
+        path_tortuosity.append(point_tortuosity)
 
     return path_tortuosity, left_border_index, right_border_index
 
 def _path_tortuosity(path, scale, reduction_function=None, exclude_ends=True):
-    """Calculates the tortuosity of a path by aggregating pixel-level values.
+    """Calculates the tortuosity of a path by aggregating the values at its points.
 
     Args:
         path: List of coordinate tuples.
         scale: Scale at which tortuosity is evaluated.
-        reduction_function: Function to reduce per-pixel tortuosity to a scalar (e.g.,
+        reduction_function: Function to reduce the tortuosity at each point to a scalar (e.g.,
             mean). Defaults to the simple average.
-        exclude_ends: If True, excludes pixels near path endpoints from the calculation.
+        exclude_ends: If True, excludes the points near the ends of the path from the calculation.
 
     Returns:
-        Scalar tortuosity value, or None if no valid pixels are available.
+        Scalar tortuosity value, or None if no valid points are available.
     """
 
     if reduction_function is None:
         reduction_function = _mean
 
-    pixelwise_tortuority, _, _ = _pointwise_tortuosity(path, scale, return_valid=exclude_ends)
-    if len(pixelwise_tortuority)==0:
+    pointwise_values, _, _ = _pointwise_tortuosity(path, scale, return_valid=exclude_ends)
+    if len(pointwise_values)==0:
         path_tort = None
     else:
-        path_tort = reduction_function(pixelwise_tortuority)
+        path_tort = reduction_function(pointwise_values)
 
     return path_tort
 
 def _resample_path(path, step=1.0):
     """Points along a polyline every ``step`` (in its own units), with both ends kept.
 
-    The tortuosity at a scale assumes consecutive points about one pixel apart, as in voxel
-    paths; smoothed paths (``pyvane.metrics.smoothed``) can have longer steps.
+    The tortuosity at a scale assumes consecutive points about one voxel apart, as in skeleton
+    paths; smoothed paths (``pyvane.metrics.measure_edges``) can have longer steps.
     """
     path = np.asarray(path, float)
     if len(path) < 2:

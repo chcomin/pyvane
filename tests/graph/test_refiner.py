@@ -44,7 +44,7 @@ def test_defaults_per_dimension():
 
 def test_z_lengths(draw):
     """The default refiner divides lengths along z by the label's elongation; pyvane 2's refiner
-    counts them in pixels. Both round-trip through plain data."""
+    counts them in voxels. Both round-trip through plain data."""
     assert ref.default(3).z_length_scaling == "elongation" and pyvane2_refiner(3).z_length_scaling == "none"
     collapse = next(s for s in ref.default(3).steps if isinstance(s, ref.CollapseJunctions))
     assert collapse.max_bridge_length == 1.0
@@ -52,13 +52,13 @@ def test_z_lengths(draw):
         assert ref.from_dict(refiner.to_dict()) == refiner
     with pytest.raises(ValueError, match="z_length_scaling"):
         ref.Refiner(z_length_scaling="um")
-    # a label three times taller than wide, on slices twice the pixel size apart
+    # a label three times taller than wide, on slices twice the voxel size apart
     label = np.zeros((40, 30, 60), bool)
     label[5:35, 12:18, 5:55] = True
     graph = build(skeletonize(label, method="lee"))
     context = ref.Context(label, (2.0, 1.0, 1.0))
     context.measure_elongation(graph)
-    assert context.z_step_pixels == 2.0
+    assert context.z_step_vox == 2.0
     assert context.z_scale == pytest.approx(2.0 / (context.elongation * 2.0))
     assert ref.Context(label, (2.0, 1.0, 1.0), z_length_scaling="none").z_scale == 2.0
 

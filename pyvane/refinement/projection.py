@@ -18,7 +18,7 @@ from pyvane.refinement.base import Context
 class ProjectionGuide(NamedTuple):
     """The tips of the graph of the label projected along z.
 
-    Projecting a 3D label along z (a pixel of the projection is label if any voxel of its column
+    Projecting a 3D label along z (a voxel of the projection is label if any voxel of its column
     is) removes the vertical extent that the microscope's blur gives to each vessel, so the spurs
     that thinning grows towards the top and bottom of tall labels do not appear in the projection's
     graph, while real vessel ends do, including those that point along z. A leaf of the 3D graph

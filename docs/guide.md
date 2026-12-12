@@ -15,7 +15,7 @@ vasynth, a generator of synthetic stacks with a known vessel graph, built to mat
 acquisitions of mouse cortex. Every number below comes from those stacks, unless it says
 "VessMAP" (real 2D images with manual labels).
 
-| objective | pixel size | Z step | images |
+| objective | voxel size in XY | Z step | images |
 |---|---|---|---|
 | Zeiss Apotome 10x/0.45, dense networks | 0.908 um | 1 um | stacks of about 50 um |
 | Zeiss Apotome 10x/0.45, sparse networks | 0.908 um | 1 um | stacks of about 50 um |
@@ -107,8 +107,8 @@ dictionary, so a setting is changed by overriding its key:
 `local_threshold(vol, **{**preset["segmentation"], "snr_threshold": 3.0})`. The threshold is in
 units of the image's noise (the robust standard deviation of the contrast), so it carries over
 between images of one objective, but not between objectives: what matters is how bright the
-thinnest vessels are against the noise. For an objective with smaller pixels, lower
-`min_component_size` with the pixel's area, as for 20x. The physical settings of the presets
+thinnest vessels are against the noise. For an objective with smaller voxels, lower
+`min_component_size` with the voxel's size, as for 20x. The physical settings of the presets
 are in micrometres: data in other units needs its own values.
 
 `pv.presets.save(path, label, result.graph, description=...)` writes the settings a run used
@@ -138,8 +138,8 @@ class. Raising or lowering one moves the errors as below.
   removes about 10 more per 3D field than 18.16 um) but widen the label, so the radius bias
   grows (E053).
 - **`smoothing_sigma`**, the standard deviation of the pre-smoothing. It is a physical width,
-  not a number of pixels: 1 um is about 1 pixel at 10x, 2.2 at 20x and 3 on confocal, and
-  smoothing by 1 pixel instead adds spurs and false loops where the pixels are smaller (at 20x
+  not a number of voxels: 1 um is about 1 voxel at 10x, 2.2 at 20x and 3 on confocal, and
+  smoothing by 1 voxel instead adds spurs and false loops where the voxels are smaller (at 20x
   about 35 more spurs per 3D field; on confocal about 1300 more spurs, 2000 false junctions and
   1800 false loops per 3D field; E054). Less smoothing along Z (0.5 um) keeps vessels stacked in
   Z apart at 10x.
@@ -155,7 +155,7 @@ class. Raising or lowering one moves the errors as below.
 ### Refinement (`pv.refinement`)
 
 Every step compares a length with the local vessel radius (the distance to the background
-within the vessel's slice), so its setting is in radii and works at any pixel size. In 3D, the
+within the vessel's slice), so its setting is in radii and works at any voxel size. In 3D, the
 steps that judge whether a piece of the skeleton stays inside a vessel divide its length along
 Z by how many times taller than wide the label is.
 
@@ -246,7 +246,7 @@ checked, 7 were clear crossings and 5 could not be told; E052).
   the face, and it cannot be told from the spurs that the blur along Z grows on vessels lying
   near the face.
 - **Tight real loops.** `MergeHoleLoops` at a separation of 3 merges two thin vessels that join
-  the same junctions up to 3 label widths apart (18 pixels for vessels of radius 2), as if they
+  the same junctions up to 3 label widths apart (18 voxels for vessels of radius 2), as if they
   were the two sides of a hole.
 - **Edges of the image.** A vessel leaving the image at a steep angle may not be flagged as a
   border end, and a vessel running along an edge may have one end flagged.

@@ -10,21 +10,21 @@ from pyvane import metrics
 from pyvane.graph import build
 from pyvane.skeletonization import skeletonize
 
-PIXEL = 0.908
+VOXEL_SIZE = 0.908
 
 
 def band(shape, start, end, half_width):
-    """Pixels within ``half_width`` of the segment from ``start`` to ``end`` (y, x)."""
+    """Voxels within ``half_width`` of the segment from ``start`` to ``end`` (y, x)."""
     yy, xx = np.indices(shape)
-    pixels = np.stack([yy, xx], -1).astype(float)
+    voxels = np.stack([yy, xx], -1).astype(float)
     start, end = np.asarray(start, float), np.asarray(end, float)
     axis = end - start
-    t = np.clip(((pixels - start) @ axis) / (axis @ axis), 0, 1)
-    return np.linalg.norm(pixels - (start + t[..., None] * axis), axis=-1) <= half_width
+    t = np.clip(((voxels - start) @ axis) / (axis @ axis), 0, 1)
+    return np.linalg.norm(voxels - (start + t[..., None] * axis), axis=-1) <= half_width
 
 
 def ring(shape, center, ring_radius, half_width):
-    """Pixels within ``half_width`` of a circle."""
+    """Voxels within ``half_width`` of a circle."""
     yy, xx = np.indices(shape)
     return np.abs(np.hypot(yy - center[0], xx - center[1]) - ring_radius) <= half_width
 
@@ -36,8 +36,8 @@ def inclined_band(angle_deg, length, half_width):
     return band(shape, (20, 20), end, half_width)
 
 
-# name, label, label length (the axis plus a radius at each end for bands), radius, in pixels;
-# the radius tolerance is loose for bands along the pixel axes and diagonals (module docstring
+# name, label, label length (the axis plus a radius at each end for bands), radius, in voxels;
+# the radius tolerance is loose for bands along the grid axes and diagonals (module docstring
 # of pyvane.metrics.edges)
 SHAPES = [
     ("band 0 deg", inclined_band(0, 260, 3), 266, 3, 0.35),
@@ -62,31 +62,31 @@ def totals(graph):
 @pytest.mark.parametrize("name,label,true_length,true_radius,radius_tolerance", SHAPES,
                          ids=[s[0] for s in SHAPES])
 def test_smoothed_2d_on_drawn_shapes(name, label, true_length, true_radius, radius_tolerance):
-    label = pv.Volume(label, (PIXEL, PIXEL))
+    label = pv.Volume(label, (VOXEL_SIZE, VOXEL_SIZE))
     graph = refined_graph(label)
     metrics.measure_edges(graph, label)
     length, radius = totals(graph)
-    assert length == pytest.approx(true_length * PIXEL, rel=0.02)
-    assert radius == pytest.approx(true_radius * PIXEL, rel=radius_tolerance)
+    assert length == pytest.approx(true_length * VOXEL_SIZE, rel=0.02)
+    assert radius == pytest.approx(true_radius * VOXEL_SIZE, rel=radius_tolerance)
     for *_, data in graph.edges(data=True):
         assert data["smoothed_path"].shape[1] == 2
         assert len(data["radii"]) == len(data["skeleton_path"])
 
 
 def test_spacing_and_shape_come_from_the_graph():
-    label = pv.Volume(inclined_band(30, 120, 3), (PIXEL, PIXEL))
+    label = pv.Volume(inclined_band(30, 120, 3), (VOXEL_SIZE, VOXEL_SIZE))
     graph = refined_graph(label)
-    assert graph.graph["spacing"] == (PIXEL, PIXEL) and graph.graph["ndim"] == 2
+    assert graph.graph["spacing"] == (VOXEL_SIZE, VOXEL_SIZE) and graph.graph["ndim"] == 2
     assert graph.graph["image_shape"] == label.shape
     metrics.measure_edges(graph, label.data)        # a plain array: the graph's spacing
     from_graph = totals(graph)
     metrics.measure_edges(graph, label)
     assert totals(graph) == pytest.approx(from_graph)
     metrics.measure_edges(graph, pv.Volume(label.data, (1.0, 1.0)))
-    assert totals(graph)[0] == pytest.approx(from_graph[0] / PIXEL)
+    assert totals(graph)[0] == pytest.approx(from_graph[0] / VOXEL_SIZE)
     # densities per area, in the spacing's unit
     metrics.measure_edges(graph, label)
-    area = np.prod(np.array(label.shape) * PIXEL)
+    area = np.prod(np.array(label.shape) * VOXEL_SIZE)
     assert metrics.image_size(graph) == pytest.approx(area)
     assert metrics.length_density(graph) == pytest.approx(from_graph[0] / area)
     assert metrics.branch_point_density(graph) == 0

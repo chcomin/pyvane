@@ -31,7 +31,7 @@ def build(skeleton, spacing=None, keep_rings: bool = True) -> nx.MultiGraph:
 
     Args:
         skeleton: The skeleton, a binary array or a Volume, in 2D or 3D.
-        spacing: The pixel or voxel size, for an array (default: 1 along every axis).
+        spacing: The voxel size, for an array (default: 1 along every axis).
         keep_rings: Whether isolated loops, skeleton components with no junction, are kept.
     """
     vol = as_volume(skeleton, spacing)
@@ -43,18 +43,18 @@ def build(skeleton, spacing=None, keep_rings: bool = True) -> nx.MultiGraph:
 
 
 @njit(parallel=True)
-def classify_pixels(img_padded: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Classifies pixels in a 3D binary skeleton into node (V) and path (P) types.
+def classify_voxels(img_padded: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Classifies voxels in a 3D binary skeleton into node (V) and path (P) types.
 
-    A path pixel has exactly two neighbors that are not adjacent to each other. All other
-    foreground pixels are classified as node pixels.
+    A path voxel has exactly two neighbors that are not adjacent to each other. All other
+    foreground voxels are classified as node voxels.
 
     Args:
         img_padded: 3D binary array padded by 1 on all sides to avoid boundary checks.
 
     Returns:
         A tuple (mask_P, mask_V) of boolean arrays with the same shape as ``img_padded``.
-        ``mask_P`` marks path pixels and ``mask_V`` marks node pixels.
+        ``mask_P`` marks path voxels and ``mask_V`` marks node voxels.
     """
     Z, Y, X = img_padded.shape
     mask_V = np.zeros_like(img_padded, dtype=np.bool_)
@@ -112,11 +112,11 @@ def classify_pixels(img_padded: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 def trace_path(path_coords: np.ndarray) -> np.ndarray:
     """Traces an unordered array of path coordinates into an ordered sequence.
 
-    Finds an endpoint (degree-1 pixel) and walks the chain to produce a sorted
+    Finds an endpoint (degree-1 voxel) and walks the chain to produce a sorted
     coordinate array from one end to the other.
 
     Args:
-        path_coords: Array of shape (N, 3) containing unordered path pixel coordinates.
+        path_coords: Array of shape (N, 3) containing unordered path voxel coordinates.
 
     Returns:
         Array of shape (N, 3) with the same coordinates reordered along the path.
@@ -200,18 +200,18 @@ def group_coordinates_by_label(labels: np.ndarray) -> dict[int, np.ndarray]:
 def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.MultiGraph:
     """Extracts an exact MultiGraph from a binary skeleton image.
 
-    Classifies skeleton pixels into nodes and paths, traces each path component, and
+    Classifies skeleton voxels into nodes and paths, traces each path component, and
     connects them to form graph edges. Handles both 2D and 3D arrays.
 
     Args:
         skel_img: 2D or 3D binary skeleton array.
-        keep_rings: If True, isolated loops with no junction pixels are preserved as
+        keep_rings: If True, isolated loops with no junction voxels are preserved as
             self-loop edges. If False, these ring components are removed.
 
     Returns:
-        A MultiGraph representing the skeleton topology. Each node has a ``pixels``
-        attribute with its constituent pixel coordinates and each edge has a ``path``
-        attribute with ordered pixel coordinates.
+        A MultiGraph representing the skeleton topology. Each node has a
+        ``skeleton_voxels`` attribute with the coordinates of its voxels and each edge has a
+        ``skeleton_path`` attribute with ordered voxel coordinates.
     """
 
     image_shape = skel_img.shape
@@ -221,14 +221,14 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
         
     img_padded = np.pad(skel_img, 1, mode="constant", constant_values=0)
     
-    mask_P_padded, mask_V_padded = classify_pixels(img_padded)
+    mask_P_padded, mask_V_padded = classify_voxels(img_padded)
     
     mask_P = mask_P_padded[1:-1, 1:-1, 1:-1]
     mask_V = mask_V_padded[1:-1, 1:-1, 1:-1]
     
     struct_26 = generate_binary_structure(3, 3)
 
-    # A path component that touches no node pixel is an isolated ring: one of its pixels becomes
+    # A path component that touches no node voxel is an isolated ring: one of its voxels becomes
     # a node, so that the ring becomes an edge from that node to itself.
     labels_P, num_P = label(mask_P, structure=struct_26) # type: ignore
     if num_P > 0:
@@ -237,9 +237,9 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
         for _, coords in node_coords_dict.items():
             if not np.any(dilated_V[tuple(coords.T)]):
                 if keep_rings:
-                    first_pixel = coords[0]
-                    mask_V[tuple(first_pixel)] = True
-                    mask_P[tuple(first_pixel)] = False
+                    first_voxel = coords[0]
+                    mask_V[tuple(first_voxel)] = True
+                    mask_P[tuple(first_voxel)] = False
                 else:
                     mask_P[tuple(coords.T)] = False
                 
@@ -311,10 +311,10 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
             # Pure ring case: both endpoints touch the same node
             node_A = node_B = neighbors[0]
         elif len(path_coords) == 1:
-            # Single-pixel path with two neighbors, node_A and node_B are arbitrarily assigned
+            # Single-voxel path with two neighbors, node_A and node_B are arbitrarily assigned
             node_A, node_B = neighbors
         else:
-            # Multipixel path with two neighbors
+            # Multi-voxel path with two neighbors
             node_A, node_B = neighbors_A[0], neighbors_B[0]
         
         # paths are stored from the node of smaller index
@@ -330,24 +330,24 @@ def _graph_from_skeleton(skel_img: np.ndarray, keep_rings: bool = True) -> nx.Mu
     return graph
 
 
-def _cluster_center(pixels: np.ndarray) -> np.ndarray:
-    """The pixel of a node cluster nearest the mean of its pixels (a pixel of the skeleton)."""
-    offsets = pixels - pixels.mean(axis=0)
-    return pixels[np.argmin((offsets ** 2).sum(axis=1))].astype(np.int32)
+def _cluster_center(voxels: np.ndarray) -> np.ndarray:
+    """The voxel of a node cluster nearest the mean of its voxels (a voxel of the skeleton)."""
+    offsets = voxels - voxels.mean(axis=0)
+    return voxels[np.argmin((offsets ** 2).sum(axis=1))].astype(np.int32)
 
 
-def _path_in_cluster(pixels: np.ndarray, center: np.ndarray, path_end: np.ndarray,
+def _path_in_cluster(voxels: np.ndarray, center: np.ndarray, path_end: np.ndarray,
                      avoid: frozenset = frozenset()) -> np.ndarray:
-    """Pixels from the center of a node cluster (excluded) to the cluster pixel next to
-    ``path_end`` (included), along the shortest path through the cluster, avoiding the pixels
-    in ``avoid`` if possible. Empty if the center is next to ``path_end``. If no cluster pixel
+    """Voxels from the center of a node cluster (excluded) to the cluster voxel next to
+    ``path_end`` (included), along the shortest path through the cluster, avoiding the voxels
+    in ``avoid`` if possible. Empty if the center is next to ``path_end``. If no cluster voxel
     is next to ``path_end`` (a graph not made by ``_graph_from_skeleton``), the straight line.
     """
-    cluster = set(map(tuple, pixels.tolist()))
+    cluster = set(map(tuple, voxels.tolist()))
     end = tuple(int(c) for c in path_end)
 
-    def next_to_end(pixel):
-        return max(abs(a - b) for a, b in zip(pixel, end)) == 1
+    def next_to_end(voxel):
+        return max(abs(a - b) for a, b in zip(voxel, end)) == 1
 
     for allowed in (cluster - avoid, cluster):
         path = shortest_voxel_path(center, next_to_end, allowed.__contains__)
@@ -361,11 +361,11 @@ def _remove_clusters(
         remove_degree_two: bool = True, 
         keep_rings: bool = True
         ) -> nx.MultiGraph:
-    """Collapses multi-pixel node clusters to single center nodes.
+    """Collapses multi-voxel node clusters to single center nodes.
 
-    The center of a node is the pixel of its cluster nearest the mean of the cluster pixels,
-    and each edge is joined to it by the shortest path through the cluster pixels (the two
-    ends of a self-loop by different pixels where the cluster allows). The graph then lies on
+    The center of a node is the voxel of its cluster nearest the mean of the cluster voxels,
+    and each edge is joined to it by the shortest path through the cluster voxels (the two
+    ends of a self-loop by different voxels where the cluster allows). The graph then lies on
     the skeleton. Optionally merges any resulting degree-2 nodes.
 
     Args:

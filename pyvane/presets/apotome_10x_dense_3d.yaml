@@ -1,8 +1,7 @@
 description: >-
-  Zeiss Apotome, 10x/0.45 objective, 0.908 um pixels, 1 um z step: dense capillary networks of
+  Zeiss Apotome, 10x/0.45 objective, 0.908 um voxels in XY, 1 um z step: dense capillary networks of
   mouse cortex (vasynth logs E048, E053). The stack is resampled along z to cubic voxels
-  (pyvane.resample_z) before the segmentation; the axial blur is estimated on the stack as
-  acquired.
+  (pyvane.resample_z) before the segmentation; the axial blur is estimated on the stack as acquired.
 unit: um
 ndim: 3
 segmentation:

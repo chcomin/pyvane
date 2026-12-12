@@ -20,7 +20,7 @@ def local_threshold(vol: Volume | np.ndarray, *, snr_threshold: float,
                     spacing=None) -> Volume:
     """Calculate the binary label of an image or a stack by a local threshold on its contrast.
 
-    A pixel is labelled when its local contrast (``local_contrast``) is larger than
+    A voxel is labelled when its local contrast (``local_contrast``) is larger than
     ``snr_threshold`` times the noise level of the contrast (``noise_level``): the threshold is a
     signal-to-noise ratio. Pieces of label smaller than ``min_component_size`` are then removed
     (``remove_small_components``) and holes up to ``max_hole_size`` filled (``fill_holes``).
@@ -56,7 +56,7 @@ def local_threshold(vol: Volume | np.ndarray, *, snr_threshold: float,
             ``axial_sigma`` (``sharpen_axially``).
         signal_floor: With the sharpening, the contrast before sharpening a voxel must also exceed,
             in noise levels. Zero turns the condition off.
-        spacing: The pixel or voxel size, for an array.
+        spacing: The voxel size, for an array.
 
     Returns:
         The label, a boolean Volume with the spacing of ``vol``. The settings used are stored in its

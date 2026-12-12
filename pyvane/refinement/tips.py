@@ -51,7 +51,7 @@ class PlaceLeafTips:
         guide = context.extras[("tips_guide", id(self))]
         def move_tips():
             return _place_leaf_tips(graph, context.radius_map, guide,
-                                    z_scale=context.z_step_pixels) or False
+                                    z_scale=context.z_step_vox) or False
         return _run_and_record(self.name, graph, move_tips, "remove_isolated_node", "remove_edge",
                                "move_leaf_tip")
 
@@ -83,7 +83,7 @@ def _off_axis_tail(points: np.ndarray, radius_map: np.ndarray, radius: float,
     """The number of points at the end of a leaf branch that lie more than ``radius`` off the
     vessel's axis along z (the axis of a column is the middle of the label's run along z there). The
     points go from the parent's center to the tip; the parent's center and the first path point are
-    never counted. A step along z counts ``z_scale`` pixels.
+    never counted. A step along z counts ``z_scale`` in-plane voxels.
     """
     n_off = 0
     for point in points[:1:-1]:
@@ -123,8 +123,8 @@ def _place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Projec
         match_distance: The largest in-plane distance between a tip and its guide tip, in leaf
             radii.
         direction_length: The length of the end of a branch used for its direction, in leaf radii.
-        z_scale: How many pixels a step along z counts in the distance of a point to the axis: the
-            slice spacing over the pixel size (``Context.z_step_pixels``).
+        z_scale: How many in-plane voxels a step along z counts in the distance of a point to the
+            axis: the slice spacing over the in-plane voxel size (``Context.z_step_vox``).
     """
     leaves = []         # (tip, parent, key, points cut at the z tail, radius, n points cut)
     for tip in [node for node in graph.nodes if graph.degree(node) == 1]:

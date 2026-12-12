@@ -30,7 +30,7 @@ def skeletonize_multiscale(image: np.ndarray, spacing=(1.0, 1.0, 1.0), scale: fl
 
     Args:
         image: 2D or 3D binary image.
-        spacing: The size of a voxel along (z, y, x), or of a pixel along (y, x) in 2D. The
+        spacing: The size of a voxel along (z, y, x), or along (y, x) in 2D. The
             distances that decide which branches are kept are measured with it.
         scale: The factor, larger than 1, by which the balls are enlarged. Larger values
             remove longer protrusions.

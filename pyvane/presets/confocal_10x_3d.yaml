@@ -1,7 +1,7 @@
 description: >-
-  Zeiss LSM confocal, 10x/0.3 objective, 0.3308 um pixels, 1 um z step: sections of mouse cortex
-  (vasynth logs E048, E053). The stack is resampled along z to cubic voxels (pyvane.resample_z)
-  before the segmentation; the axial blur is estimated on the stack as acquired.
+  Zeiss LSM confocal, 10x/0.3 objective, 0.3308 um voxels in XY, 1 um z step: sections of mouse
+  cortex (vasynth logs E048, E053). The stack is resampled along z to cubic voxels
+  (pyvane.resample_z) before the segmentation; the axial blur is estimated on the stack as acquired.
 unit: um
 ndim: 3
 segmentation:

@@ -122,7 +122,7 @@ def find_pairs(arms: list[Arm], max_bend: float) -> list[tuple[Arm, Arm]]:
 
 
 def _segment(p: np.ndarray, q: np.ndarray) -> np.ndarray:
-    """The pixels of the straight segment from ``p`` to ``q``, both included."""
+    """The voxels of the straight segment from ``p`` to ``q``, both included."""
     rr, cc = line(*np.round(p).astype(int), *np.round(q).astype(int))
     return np.column_stack([rr, cc]).astype(float)
 
@@ -138,7 +138,7 @@ def _split_crossings(graph: nx.MultiGraph, edt: np.ndarray, max_bend: float) -> 
 
     Args:
         graph: The refined 2D graph.
-        edt: The distance transform of the label, in pixels.
+        edt: The distance transform of the label, in voxels.
         max_bend: The largest bend of a pair of arms, in degrees.
 
     Returns:
@@ -163,7 +163,7 @@ def _split_crossings(graph: nx.MultiGraph, edt: np.ndarray, max_bend: float) -> 
             center_voxel = np.round(center).astype(int)
             graph.add_node(new_center, center=center_voxel, skeleton_voxels=center_voxel[None])
         # each arm is cut where it leaves the candidate's disk and joined straight through the
-        # center, so the new paths do not run back over the arms' common pixels
+        # center, so the new paths do not run back over the arms' common voxels
         for a, b in pairs:
             pa, pb = _outside(a, center, big), _outside(b, center, big)
             through = loop_erased(np.round(np.vstack([pa[::-1], _segment(pa[0], center)[1:],
@@ -191,7 +191,7 @@ class SplitCrossings:
     The method works with the local vessel radius r, the label's distance transform. A *candidate*
     is a group of nodes with three or more edges joined by edges no longer than ``CANDIDATE_REACH``
     times the sum of their radii; its center is the mean of their centers and its radius R the
-    largest of their radii (at least one pixel). Its *arms* are the edges that leave it; a candidate
+    largest of their radii (at least one voxel). Its *arms* are the edges that leave it; a candidate
     with an edge from a node to itself is not a crossing. The direction of an arm is measured from
     its first point farther than ``DIRECTION_SKIP`` R from the center to its first point farther
     than (``DIRECTION_SKIP`` + ``DIRECTION_SPAN``) R, so that the blob where the two vessels overlap

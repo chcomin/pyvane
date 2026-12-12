@@ -25,7 +25,7 @@ def draw():
 def pyvane2_refiner(ndim, min_reach=2.5, max_bridge_length=1.5, max_separation=3.0, keep_rings=True):
     """pyvane 2's refinement, which many tests were written for: the five steps with its three
     settings (a setting of 0 leaves its step out), then (3D) PlaceLeafTips when leaves are pruned
-    and MarkBorder, with lengths along z in pixels."""
+    and MarkBorder, with lengths along z in voxels."""
     from pyvane import refinement as ref
     steps = [ref.MergeDegreeTwo(), ref.RemoveContacts()]
     if min_reach > 0:

@@ -105,7 +105,7 @@ def _collapse_junctions(
         radius_map: Vessel radius map (``label_geometry.vessel_radius_map``).
         collapse_length_ratio_threshold: An edge is collapsed if its length divided by
             the sum of the connected node radii is below this value.
-        z_scale: How many pixels a step along z counts in the bridge length (3D;
+        z_scale: How many in-plane voxels a step along z counts in the bridge length (3D;
             ``Context.z_scale``: one over the label's elongation).
         report: If a list, one ``(u, v, bridge length / (r_u + r_v),
             collapse_length_ratio_threshold)`` is appended per collapse (v is merged into u).

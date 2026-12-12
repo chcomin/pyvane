@@ -23,7 +23,7 @@ def test_read_image_tif(tmp_path):
 
 def test_read_tiff_spacing_from_the_resolution_tags(tmp_path):
     data = np.zeros((30, 40), np.uint8)
-    tifffile.imwrite(tmp_path / "image.tif", data, resolution=(1 / 0.5, 1 / 0.25))   # pixels per unit, x then y
+    tifffile.imwrite(tmp_path / "image.tif", data, resolution=(1 / 0.5, 1 / 0.25))   # voxels per unit, x then y
     vol = io.read_tiff(tmp_path / "image.tif")
     assert vol.spacing == pytest.approx((0.25, 0.5))                                # (y, x)
 

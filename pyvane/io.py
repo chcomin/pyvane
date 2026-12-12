@@ -17,7 +17,7 @@ def read_image(path: str | Path, channel: int | str | None = None) -> Volume:
     """Reads a 2D image or a 3D stack, with the reader of the file's format: ``read_tiff`` for tif
     and tiff files, ``read_lsm`` for lsm, ``read_oib`` for oib and ``read_czi`` for czi.
 
-    The result holds one channel of the file and the pixel or voxel size in micrometres that the
+    The result holds one channel of the file and the voxel size in micrometres that the
     file stores. Its metadata records the file's path (``metadata["path"]``) and the unit of the
     spacing, "um" (``Volume.unit``); when the file stores no size, the spacing is 1 along every axis
     and the unit is None.
@@ -36,10 +36,10 @@ def read_image(path: str | Path, channel: int | str | None = None) -> Volume:
 
 
 def read_tiff(path: str | Path, channel: int | None = None) -> Volume:
-    """Reads a TIFF file. The pixel size is taken from the tags ImageJ writes, and otherwise from
-    the standard resolution tags. Programs store the pixel size in TIFF files in different ways,
-    so check the spacing of the result: it may be misread, and when no size is found it is 1 along
-    every axis and the unit is None.
+    """Reads a TIFF file. The in-plane voxel size is taken from the tags ImageJ writes, and
+    otherwise from the standard resolution tags. Programs store the voxel size in TIFF files in
+    different ways, so check the spacing of the result: it may be misread, and when no size is found
+    it is 1 along every axis and the unit is None.
 
     Args:
         path: The file.
@@ -72,8 +72,8 @@ def read_lsm(path: str | Path, channel: int | None = None) -> Volume:
 
 
 def read_oib(path: str | Path, channel: int | None = None) -> Volume:
-    """Reads an Olympus OIB file with its pixel size. The z spacing is not read from these files;
-    it is set to 1 and a warning is issued, so set it by hand.
+    """Reads an Olympus OIB file with its in-plane voxel size. The z spacing is not read from these
+    files; it is set to 1 and a warning is issued, so set it by hand.
 
     Args:
         path: The file.
@@ -156,9 +156,9 @@ def _volume_of_channel(data: np.ndarray, spacing: tuple, channel: int | None, pa
 
 def _tiff_spacing(tiff) -> tuple[float, float, float] | None:
     """The (z, y, x) spacing of a TIFF file. The z spacing comes from the ImageJ tag
-    ``spacing``, and the pixel size from the values ``HeightConvertValue`` and
+    ``spacing``, and the in-plane voxel size from the values ``HeightConvertValue`` and
     ``WidthConvertValue`` that Olympus software writes in the ImageJ ``info`` tag. Without them,
-    the pixel size is the inverse of the resolution tags. None when nothing can be read.
+    the in-plane voxel size is the inverse of the resolution tags. None when nothing can be read.
     """
     try:
         z = 1.0

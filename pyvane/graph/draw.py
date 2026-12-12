@@ -21,9 +21,9 @@ def draw_graph(
         graph: Graph whose nodes contain 'skeleton_voxels' and optionally 'center' attributes,
             and whose edges contain a 'skeleton_path' attribute.
         image_shape: Shape of the output image. If None, uses `graph.graph['image_shape']`.
-        node_color: RGB color for the center pixel of each node.
+        node_color: RGB color for the center voxel of each node.
         node_voxels_color: RGB color for the skeleton voxels of each node other than its center.
-        edge_color: RGB color for the edge path pixels.
+        edge_color: RGB color for the edge path voxels.
         out_image: If provided, the graph is drawn onto this array. Otherwise a new
             array is created.
 

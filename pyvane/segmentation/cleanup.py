@@ -24,7 +24,7 @@ def remove_small_components(label: Volume | np.ndarray, min_component_size: floa
         label: The binary label, given as a Volume or as an array with ``spacing``.
         min_component_size: The volume (3D) or area (2D) of the smallest component kept, in the
             cube or square of the spacing's unit. With 0, every component is kept.
-        spacing: The pixel or voxel size, for an array.
+        spacing: The voxel size, for an array.
     """
     label = as_volume(label, spacing)
     data = np.asarray(label.data, bool)
@@ -52,7 +52,7 @@ def fill_holes(label: Volume | np.ndarray, max_hole_size: float, spacing=None) -
         label: The binary label, given as a Volume or as an array with ``spacing``.
         max_hole_size: The volume (3D) or area (2D) of the largest hole filled, in the cube or
             square of the spacing's unit.
-        spacing: The pixel or voxel size, for an array.
+        spacing: The voxel size, for an array.
     """
     label = as_volume(label, spacing)
     data = np.asarray(label.data, bool)
@@ -70,7 +70,6 @@ def fill_holes(label: Volume | np.ndarray, max_hole_size: float, spacing=None) -
 
 
 def _voxel_size(vol: Volume) -> float:
-    """The volume of one voxel (3D) or the area of one pixel (2D), in the units of the
-    spacing.
+    """The size of one voxel, its volume in 3D and its area in 2D, in the units of the spacing.
     """
     return float(np.prod(vol.spacing))
