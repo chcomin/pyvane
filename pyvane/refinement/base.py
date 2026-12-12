@@ -206,11 +206,8 @@ def removed_path(graph: nx.MultiGraph, u, v, key, radius_map: np.ndarray,
                  elongation: float = 1.0) -> np.ndarray:
     """The part of an edge's skeleton path that lies outside the junction regions at its two ends
     (``label_geometry.junction_trims``), recorded in ``Context.removed_paths`` when a step removes
-    the edge.
-
-    When the label is later mapped onto the graph (``pyvane.graph.map_label_to_centerline``), the
-    voxels around a removed path are left unassigned while the junctions keep their whole region.
-    The result is empty when the junction regions cover the whole path.
+    the edge. The parts inside the junction regions are left out because the junctions remain in
+    the graph. The result is empty when the junction regions cover the whole path.
 
     Args:
         graph: The graph, before the edge is removed.

@@ -7,14 +7,18 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt
 from skimage.segmentation import watershed
 
-from pyvane.label_geometry import junction_trims, skeleton_elongation, vessel_radius_map
+from pyvane.label_geometry import (
+    is_junction,
+    junction_trims,
+    skeleton_elongation,
+    vessel_radius_map,
+)
 from pyvane.volume import as_volume
 
 
 def map_label_to_centerline(
         graph: nx.MultiGraph,
         label,
-        removed_paths: list[np.ndarray] | None = None,
         junctions: bool = False,
         compactness: float = 0.1,
         ) -> tuple[np.ndarray, dict, dict]:
@@ -24,94 +28,86 @@ def map_label_to_centerline(
     Every voxel of every edge's skeleton path is given its own id and used as a seed of a watershed
     of the label's distance transform (flooding from the centerline outwards to the label's
     surface), so each label voxel receives the id of the centerline voxel it is closest to through
-    the label: a geodesic Voronoi partition of the label. With ``junctions``, the voxels around each
-    junction (a node of degree three or more) get the junction's id instead: the path voxels inside
-    the junction regions (``pyvane.label_geometry.junction_trims``) seed the junction rather than
-    the edge. The paths the refinement
-    removed are seeded with an id that is set to 0 at the end, so that the voxels around a removed
-    spur are not given to the vessel next to it.
+    the label: a geodesic Voronoi partition of the label. The label around a branch the refinement
+    removed goes, like every other voxel, to the nearest centerline that remains. With
+    ``junctions``, the voxels around each junction (a node of degree three or more) get the
+    junction's id instead: the junction's center and the path voxels inside the junction regions
+    (``pyvane.label_geometry.junction_trims``) seed the junction rather than the edge. Where the
+    regions of the two ends of an edge overlap, the path is split in the middle of the overlap.
+
+    A voxel is seeded once: where several paths run over the same voxels, as they can after the
+    refinement joins two junctions, the voxel goes to the junction, or else to the first edge that
+    reaches it. Path voxels outside the label, such as those of a bridge over a gap, are not
+    seeded. Every id returned is therefore present in the image, and an edge none of whose path
+    voxels is free in the label has no id.
 
     Args:
         graph: The refined graph. The label's elongation, which sets the height of the junction
             regions, is read from ``graph.graph["elongation"]`` when the graph was measured
             (``pyvane.metrics.measure_edges``), and measured otherwise.
         label: The binary label the graph was made from, an array or a Volume.
-        removed_paths: The skeleton paths the refinement removed (``RefineResult.removed_paths`` or
-            ``Extraction.removed_paths``).
         junctions: Whether the voxels of the junctions get their own ids.
         compactness: The compactness of the watershed (``skimage.segmentation.watershed``).
 
     Returns:
-        The image of ids, which is 0 outside the label and around removed paths;
-        ``centerline_of_id``, which maps an id to its centerline voxel as
+        The image of ids, which is 0 outside the label and in the parts of the label that hold no
+        path of the graph; ``centerline_of_id``, which maps an id to its centerline voxel as
         ``{"edge": (u, v, key), "path_index": index in the skeleton path, "index_after_junction":
         index counted from the end of the junction region, "voxel": coordinates}``; and
         ``node_of_id``, which maps an id to its junction node (empty without ``junctions``).
     """
     label = np.asarray(as_volume(label).data, bool)
     distance_to_background = distance_transform_edt(label)
+    markers = np.zeros(label.shape, np.int32)
+
+    def seed(voxel: tuple, seed_id: int) -> bool:
+        """Seeds a free voxel of the label with ``seed_id``; whether it did."""
+        if not label[voxel] or markers[voxel]:
+            return False
+        markers[voxel] = seed_id
+        return True
+
+    edges = []
+    for u, v, key, data in graph.edges(keys=True, data=True):
+        path = np.asarray(data["skeleton_path"], int).reshape(-1, label.ndim)
+        node_start, node_end = sorted((u, v))
+        edges.append(((node_start, node_end, key), path, 0, len(path)))
+
+    id_of_node, node_of_id = {}, {}
     if junctions:
         radius_map = vessel_radius_map(label)
         elongation = graph.graph.get("elongation")
         if elongation is None:
             elongation = skeleton_elongation(label, radius_map, graph)
+        id_of_node = {node: i for i, node in enumerate(
+            (n for n in graph.nodes if is_junction(graph, n)), start=1)}
+        seeded = {node: seed(tuple(np.asarray(graph.nodes[node]["center"], int)), node_id)
+                  for node, node_id in id_of_node.items()}
+        for index, ((node_start, node_end, key), path, _, path_len) in enumerate(edges):
+            trim_start, trim_end = junction_trims(graph, node_start, node_end, key, radius_map,
+                                                  elongation)
+            if trim_start + trim_end >= path_len:
+                trim_start = (trim_start + path_len - trim_end) // 2
+                trim_end = path_len - trim_start
+            for voxel in path[:trim_start]:
+                seeded[node_start] |= seed(tuple(voxel), id_of_node[node_start])
+            for voxel in path[path_len - trim_end:]:
+                seeded[node_end] |= seed(tuple(voxel), id_of_node[node_end])
+            edges[index] = ((node_start, node_end, key), path, trim_start, path_len - trim_end)
+        node_of_id = {node_id: node for node, node_id in id_of_node.items() if seeded[node]}
 
-    # TODO: centerline_of_id has more ids than markers because graph paths can pass on the same
-    # voxels, so some ids have no marker. Check whether this matters downstream.
-    # TODO: markers has more ids than the result because the watershed drops some ids. Check
-    # whether this matters downstream.
-    markers = np.zeros_like(label, dtype=np.int32)
-    node_of_id = {}
     centerline_of_id = {}
-    removed_id = -1
-    for removed in removed_paths or []:
-        if len(removed) > 0:
-            markers[tuple(removed.T)] = removed_id
-
-    next_id = 1
-    id_of_node = {}
-    if junctions:
-        for node in graph.nodes():
-            if graph.degree(node) > 2:
-                node_of_id[next_id] = node
-                id_of_node[node] = next_id
-                markers[tuple(graph.nodes[node]["center"])] = next_id
-                next_id += 1
-
-    for u, v, key, data in graph.edges(keys=True, data=True):
-        path = data["skeleton_path"]
-        path_len = len(path)
-        if path_len == 0:
-            continue
-        node_start, node_end = (u, v) if u < v else (v, u)
-        trim_start, trim_end = (junction_trims(graph, u, v, key, radius_map, elongation)
-                                if junctions else (0, 0))
-
-        # The junctions cover the whole path: each half of it goes to the junction at its end
-        if trim_start + trim_end >= path_len:
-            mid_index = path_len // 2
-            if node_start in id_of_node and mid_index > 0:
-                markers[tuple(path[:mid_index].T)] = id_of_node[node_start]
-            if node_end in id_of_node:
-                markers[tuple(path[mid_index:].T)] = id_of_node[node_end]
-            continue
-
-        # The parts of the path inside the junctions go to the junctions
-        if trim_start > 0:
-            markers[tuple(path[:trim_start].T)] = id_of_node[node_start]
-        if trim_end > 0:
-            markers[tuple(path[path_len - trim_end:].T)] = id_of_node[node_end]
-        # Each voxel of the path outside the junctions gets its own id
-        for i in range(trim_start, path_len - trim_end):
+    next_id = len(id_of_node) + 1
+    for edge, path, first, stop in edges:
+        for i in range(first, stop):
             voxel = tuple(path[i].tolist())
-            markers[voxel] = next_id
-            centerline_of_id[next_id] = {"edge": (node_start, node_end, key), "path_index": i,
-                                         "index_after_junction": i - trim_start, "voxel": voxel}
-            next_id += 1
+            if seed(voxel, next_id):
+                centerline_of_id[next_id] = {"edge": edge, "path_index": i,
+                                             "index_after_junction": i - first, "voxel": voxel}
+                next_id += 1
 
     labeled = watershed(-distance_to_background, markers, mask=label, connectivity=3,
                         compactness=compactness)  # type: ignore
-    labeled[labeled == removed_id] = 0
     return labeled, centerline_of_id, node_of_id
 
 
@@ -135,7 +131,7 @@ def centerline_map_to_edges(
             edge_ids_map[edge_id] = []    
         edge_ids_map[edge_id].append(label_id)
 
-    max_id = labeled_image.max()
+    max_id = max(int(labeled_image.max()), max(centerline_of_id, default=0))
     mapping = np.arange(max_id + 1, dtype=np.int32)
     
     ids = set(np.unique(labeled_image).tolist())
@@ -184,7 +180,8 @@ def attribute_image(
 
     Returns:
         Float32 array with the same shape as ``labeled_image`` where each voxel holds
-        the attribute value of its assigned graph element, or NaN for background.
+        the attribute value of its assigned graph element, or NaN for background and for the
+        ids that the maps given do not cover.
 
     Raises:
         ValueError: If required arguments are missing or mutually exclusive arguments
@@ -203,9 +200,11 @@ def attribute_image(
     if (edge_of_id is not None or centerline_of_id is not None) and edge_attribute is None:
         raise ValueError("edge_attribute must be given with edge_of_id or centerline_of_id")
     
-    max_id = max(
-        max(id_map) for id_map in [node_of_id, edge_of_id, centerline_of_id] if id_map is not None
-        )
+    # ids of the image that the maps given do not cover, such as edges when only junctions are
+    # painted, are NaN like the background
+    max_id = max(int(labeled_image.max()), *(
+        max(id_map, default=0) for id_map in [node_of_id, edge_of_id, centerline_of_id]
+        if id_map is not None))
     
     lookup = np.zeros(max_id + 1, dtype=np.float32)
 

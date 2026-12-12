@@ -29,8 +29,8 @@ class Extraction:
         graph: The refined graph, with its edges measured unless ``extract`` was called with
             ``measure_edges=False``.
         decisions: The changes the refinement made (``pyvane.refinement.Decision``).
-        removed_paths: The skeleton paths the refinement removed, which
-            ``pyvane.graph.map_label_to_centerline`` uses.
+        removed_paths: The skeleton paths of the edges the refinement removed
+            (``RefineResult.removed_paths``).
     """
 
     skeleton: Volume

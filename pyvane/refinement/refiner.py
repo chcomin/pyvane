@@ -35,8 +35,7 @@ class RefineResult:
         decisions: Every change the steps made, in order (``Decision``).
         n_passes: The number of passes over the repeated steps.
         removed_paths: The skeleton paths of the edges the steps removed, without their parts
-            inside the junctions at their ends. ``pyvane.graph.map_label_to_centerline`` uses them
-            to leave the label voxels around a removed branch unassigned.
+            inside the junctions at their ends, which remain in the graph.
     """
 
     graph: nx.MultiGraph

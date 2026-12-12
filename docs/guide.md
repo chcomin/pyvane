@@ -228,13 +228,13 @@ checked, 7 were clear crossings and 5 could not be told; E052).
   and the branch-point density by 10^9 for branch points per mm3 (by 10^6 per mm2). Every measure
   takes a region of interest (`roi=`), and `pv.metrics.measure_rois` measures each region of an
   ROI image.
-- **Junctions.** `measure_edges` defines the region of each junction (the points closer to its
-  center than its radius, with Z distances divided by the label's elongation) and records it on
-  the graph: the junction's `radius`, and on each edge the skeleton voxels inside the junctions
-  (`junction_trim`) and the length outside them (`length_outside_junctions`). The radius
-  statistics of the edges leave the junction regions out, and
-  `pv.graph.map_label_to_centerline(..., junctions=True)` assigns the label around them to the
-  junctions.
+- **Junctions.** The region of each junction is the set of points closer to its center than its
+  radius, with Z distances divided by the label's elongation
+  (`pyvane.label_geometry.inside_junction`). `measure_edges` records it on the graph: the
+  junction's `radius`, and on each edge the skeleton voxels inside the junctions (`junction_trim`)
+  and the length outside them (`length_outside_junctions`). The radius statistics of the edges
+  leave the junction regions out, and `pv.graph.map_label_to_centerline(..., junctions=True)`
+  assigns the label around them to the junctions.
 
 ## Known limitations
 

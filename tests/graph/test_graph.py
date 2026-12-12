@@ -48,7 +48,7 @@ def test_graph():
     simple_graph = result.graph
     to_simple_graph(simple_graph)
 
-    labeled_volume, centerline_of_id, _ = map_label_to_centerline(simple_graph, bin_img, result.removed_paths)
+    labeled_volume, centerline_of_id, _ = map_label_to_centerline(simple_graph, bin_img)
     assert centerline_of_id and (labeled_volume[bin_img > 0] > 0).mean() > 0.8
     metrics.measure_edges(simple_graph, bin_img > 0)
 
