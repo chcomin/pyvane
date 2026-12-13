@@ -3,6 +3,7 @@
 from conftest import draw_tubes as draw
 from conftest import pyvane2_graph
 
+from pyvane.graph import build
 from pyvane.skeletonization import skeletonize
 
 
@@ -29,3 +30,17 @@ def test_no_merge_marks_nothing():
     graph = pyvane2_graph(skeletonize(img), img, max_bridge_length=0)
     assert len(_junctions(graph)) == 2
     assert not any(merged for _, merged in graph.nodes(data="merged"))
+
+
+def test_merged_junction_stands_for_both_clusters_and_the_bridge():
+    img = _oblique_crossing()
+    skeleton = skeletonize(img)
+    raw = build(skeleton)
+    graph = pyvane2_graph(skeleton, img)
+    (junction,) = _junctions(graph)
+    merged = {tuple(v) for v in graph.nodes[junction]["skeleton_voxels"].tolist()}
+    for n in _junctions(raw):
+        assert {tuple(v) for v in raw.nodes[n]["skeleton_voxels"].tolist()} <= merged
+    junctions = _junctions(raw)
+    (bridge,) = [d for u, v, d in raw.edges(data=True) if u in junctions and v in junctions]
+    assert {tuple(v) for v in bridge["skeleton_path"].tolist()} <= merged

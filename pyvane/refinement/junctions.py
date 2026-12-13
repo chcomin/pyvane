@@ -98,7 +98,8 @@ def _collapse_junctions(
     collapsed, u moves to the voxel halfway along the bridge (from the center of u along the
     path to the center of v), or stays if it has a self-loop; the edges of u and v are joined
     to the new center along the bridge, without the parts that come back to a voxel
-    (``loop_erased``), so they stay on the graph's own voxels.
+    (``loop_erased``), so they stay on the graph's own voxels. The merged node's
+    ``skeleton_voxels`` become those of both nodes and the bridge's.
 
     Args:
         graph: The graph to modify in-place.
@@ -155,6 +156,11 @@ def _collapse_junctions(
 
             graph.nodes[u]["center"] = new_center
             graph.nodes[u]["merged"] = True
+            # The merged node stands for both clusters of skeleton voxels and the bridge
+            clusters = [np.asarray(graph.nodes[w].get("skeleton_voxels", np.zeros((0, n_dims))),
+                                   np.int32).reshape(-1, n_dims) for w in (u, v)]
+            graph.nodes[u]["skeleton_voxels"] = np.unique(
+                np.vstack([*clusters, chain.astype(np.int32)]), axis=0)
 
             # Re-join the edges of u and transfer the edges of v to u, along the bridge. The
             # bridge u-v is dropped together with v. v has no self-loops (checked above).

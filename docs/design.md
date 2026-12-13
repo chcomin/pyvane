@@ -141,7 +141,11 @@ Every length along a path is computed by one function, `graph.paths.step_lengths
 voxel size or a z scale as the scale of each axis: `path_length` adds the steps in order,
 `cumulative_lengths` gives the position of each point along the path and `arc_length` adds the
 node centers. `graph.validate.check_graph` lists the violations of the conventions, including
-voxels outside the label on edges that are not bridges.
+voxels outside the label on edges that are not bridges, and two edges that share voxels or run
+in neighbouring voxels outside the junctions of their nodes (`find_touching_edges`). A junction
+there is the junction region of its node or the cluster of skeleton voxels the node stands for
+(`skeleton_voxels`), which a node made by `CollapseJunctions` or `SplitCrossings` extends with
+the nodes and paths it replaces.
 
 ## 7. Refinement
 
@@ -185,7 +189,7 @@ that follow from them have their own actions without a value (`merge_degree_two`
 | `MergeDegreeTwo` | none | 2D, 3D | merges the two edges of every node of degree two |
 | `RemoveContacts` | none | 2D, 3D | removes a short, thin edge between two junctions where two vessels touch |
 | `PruneSpurs` | `min_reach` (2.0 / 2.5 radii) | 2D, 3D | removes a leaf branch that reaches less than `min_reach` radii out of its parent vessel within the plane; in 3D, keeps a leaf whose tip matches a tip of the graph of the label's projection along z |
-| `CollapseJunctions` | `max_bridge_length` (1.0 / 1.5) | 2D, 3D | merges two junctions joined by an edge shorter than the setting times the sum of their radii; the node is marked `merged=True` |
+| `CollapseJunctions` | `max_bridge_length` (1.0 / 0.75) | 2D, 3D | merges two junctions joined by an edge shorter than the setting times the sum of their radii; the node is marked `merged=True` |
 | `MergeHoleLoops` | `max_separation` (3.0 label widths) | 2D, 3D | merges the two paths the skeleton makes around a hole in the label |
 | `PlaceLeafTips` | none | 3D | cuts the part of a leaf's end that climbs off the vessel's axis along z and moves the tip to the matching tip of the projection's graph |
 | `MarkBorder` | none | 2D, 3D | marks the leaf tips cut by a side of the image (`border=True`), moves them to the side, and gives each edge its `border_fraction` |
@@ -197,11 +201,12 @@ The defaults (`refinement.default(ndim)`):
 
 - 3D: `MergeDegreeTwo`, `RemoveContacts`, `PruneSpurs(2.0)`, `CollapseJunctions(1.0)`,
   `MergeHoleLoops(3.0)` repeated; then `PlaceLeafTips`, `MarkBorder`, `BridgeGaps(6.0)`.
-- 2D: the same repeated steps with `PruneSpurs(2.5)` and `CollapseJunctions(1.5)`; then
+- 2D: the same repeated steps with `PruneSpurs(2.5)` and `CollapseJunctions(0.75)`; then
   `MarkBorder`, `BridgeGaps(6.0)`.
 
 Evidence: the spur reach (E033), lengths along z divided by the elongation with a junction
-reach of 1.0 in 3D (E049), the gap bridging in both dimensions (E045, E052), the review of every
+reach of 1.0 in 3D (E049), a junction reach of 0.75 in 2D, which keeps merged nodes at the branch
+points (E057), the gap bridging in both dimensions (E045, E052), the review of every
 default on 18 real stacks (E052). `SplitCrossings` (E042, E052) and `CutDippedZBridges` (E030,
 E051) are options: each helps on some data and makes wrong cuts on other data.
 

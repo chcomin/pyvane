@@ -8,7 +8,7 @@ from conftest import pyvane2_refiner
 from PIL import Image
 
 from pyvane.graph import build
-from pyvane.graph.validate import check_graph, find_repeated_voxels
+from pyvane.graph.validate import check_graph, find_repeated_voxels, find_touching_edges
 from pyvane.skeletonization import skeletonize
 
 STEPS = ["MergeDegreeTwo", "RemoveContacts", "PruneSpurs", "CollapseJunctions", "MergeHoleLoops"]
@@ -89,3 +89,44 @@ def test_find_repeated_voxels():
     g.add_edge(0, 0, skeleton_path=np.array([[0, 1, 1], [0, 0, 1], [1, 0, 1]]))               # ring: valid
     assert sorted(edge for edge, _ in find_repeated_voxels(g)) == [(1, 2, 0), (2, 3, 0),
                                                                     (3, 4, 0)]
+
+
+def _two_edge_graph(path_a, path_b, centers, crossing=False):
+    """Edges 0-1 along path_a and 2-3 along path_b, with the given node centers."""
+    graph = nx.MultiGraph()
+    for node, center in enumerate(centers):
+        graph.add_node(node, center=np.array(center), skeleton_voxels=np.array([center]))
+    graph.add_edge(0, 1, skeleton_path=np.array(path_a))
+    graph.add_edge(2, 3, skeleton_path=np.array(path_b), crossing=crossing)
+    return graph
+
+
+def test_touching_edges_are_found_outside_junctions():
+    label = np.zeros((20, 40), bool)
+    label[5:15, 1:39] = True
+    # two separate vessels, one voxel apart over their middle
+    graph = _two_edge_graph([(9, x) for x in range(3, 37)], [(10, x) for x in range(3, 37)],
+                            [(9, 2), (9, 37), (10, 2), (10, 37)])
+    (pair, message), = find_touching_edges(graph, label)
+    assert pair == ((0, 1, 0), (2, 3, 0)) and message.startswith("run in neighbouring voxels")
+    graph = _two_edge_graph([(9, x) for x in range(3, 37)], [(9, x) for x in range(10, 30)],
+                            [(9, 2), (9, 37), (9, 9), (9, 30)])
+    assert any(m.startswith("share voxels") for _, m in find_touching_edges(graph, label))
+    graph = _two_edge_graph([(9, x) for x in range(3, 37)], [(10, x) for x in range(3, 37)],
+                            [(9, 2), (9, 37), (10, 2), (10, 37)], crossing=True)
+    assert not find_touching_edges(graph, label)
+
+
+def test_edges_may_touch_inside_their_junction():
+    label = np.zeros((30, 30), bool)
+    label[2:28, 2:28] = True
+    graph = nx.MultiGraph()
+    graph.add_node(0, center=np.array([15, 15]), skeleton_voxels=np.array([[15, 15]]))
+    graph.add_node(1, center=np.array([15, 27]), skeleton_voxels=np.array([[15, 27]]))
+    graph.add_node(2, center=np.array([3, 27]), skeleton_voxels=np.array([[3, 27]]))
+    # both edges leave the junction along neighbouring voxels for 4 voxels, inside its radius
+    graph.add_edge(0, 1, skeleton_path=np.array([(15, x) for x in range(16, 27)]))
+    graph.add_edge(0, 2, skeleton_path=np.array([(14, x) for x in range(16, 20)]
+                                                + [(14 - i, 20 + i) for i in range(1, 7)]
+                                                + [(7 - i, 27) for i in range(0, 4)]))
+    assert not find_touching_edges(graph, label)

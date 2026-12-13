@@ -8,7 +8,7 @@ arteries in millimetres. The readers of `pv.io` give the spacing in micrometres 
 as the unit (`vol.unit`); when a file stores no voxel size, the spacing is 1 and the unit None.
 The refinement's settings are in vessel radii, so they work at any scale and keep their defaults
 (`pv.refinement.default`). How pyvane is organized, and why, is in
-[interface_design.md](interface_design.md).
+[design.md](design.md).
 
 The settings evaluated for particular acquisitions are kept as presets, YAML files with one
 section per function (`pv.presets.names()` lists them, `pv.presets.load` reads one). This guide
@@ -185,9 +185,15 @@ Z by how many times taller than wide the label is.
   2D, 3 removes more spurs for a few more missed junctions and ends (E044). In 3D a branch whose
   end matches an end of the graph of the label's projection along Z is kept.
 - **`CollapseJunctions(max_bridge_length)`**: two junctions closer than `max_bridge_length`
-  times the sum of their radii become one (3D 1.0, 2D 1.5). Higher: fewer junctions split in
-  two, more close real junctions merged (3D, from 1.0 to 1.5: about 4 more missed and 7 fewer
-  extra junctions per dense 10x field; E049). In 2D it moves little.
+  times the sum of their radii become one (3D 1.0, 2D 0.75). The merged node is placed halfway
+  between them, and their other edges run together from it to where the two junctions were:
+  the longer the merged edge, the farther the node lies from where the vessels branch. Higher:
+  fewer junctions split in two, more close real junctions merged, and merged nodes away from the
+  branch points. In 2D, 0.75 instead of 1.5 puts the nodes where the vessels branch and lowers
+  both the missed and the extra junctions (by up to 3 per field on confocal projections), for
+  up to 3 more extra ends on dense 10x (E057). In 3D, 1.5 instead of 1.0 gives about 4 more
+  missed and 7 fewer extra junctions per dense 10x field (E049), and 0.75 about 2 more false
+  loops (E057).
 - **`MergeHoleLoops(max_separation)`**: two paths between the same junctions that stay within
   `max_separation` label widths of each other are merged, as the two sides of a hole in the
   label (3.0). Above 3 it changes little; lower adds false loops. It also merges real tight

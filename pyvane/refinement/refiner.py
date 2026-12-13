@@ -230,13 +230,15 @@ def default(ndim: int) -> Refiner:
     in voxels, with fewer spurious ones (vasynth log E049).
 
     In 2D, the steps are the same with a smallest reach of 2.5 for ``PruneSpurs`` and a longest
-    bridge of 1.5 for ``CollapseJunctions``, followed by ``MarkBorder`` and ``BridgeGaps``.
+    bridge of 0.75 for ``CollapseJunctions``, followed by ``MarkBorder`` and ``BridgeGaps``. A
+    longer bridge merges junctions whose regions do not overlap, and the merged node then lies
+    away from where the vessels branch (vasynth log E057).
     ``SplitCrossings`` is not included because it also splits real junctions where the label is
     noisy; it can be added before ``BridgeGaps`` with ``default(2).insert(SplitCrossings(),
     before="BridgeGaps")``, the order in which it was evaluated.
 
     The settings were chosen on synthetic stacks and images with a known vessel graph, and checked
-    on real ones (vasynth logs E033 to E052).
+    on real ones (vasynth logs E033 to E057).
     """
     if ndim == 3:
         return Refiner(repeated_steps=(MergeDegreeTwo(), RemoveContacts(),
@@ -247,7 +249,7 @@ def default(ndim: int) -> Refiner:
     if ndim == 2:
         return Refiner(repeated_steps=(MergeDegreeTwo(), RemoveContacts(),
                                        PruneSpurs(min_reach=2.5),
-                                       CollapseJunctions(max_bridge_length=1.5),
+                                       CollapseJunctions(max_bridge_length=0.75),
                                        MergeHoleLoops(max_separation=3.0)),
                        final_steps=(MarkBorder(), BridgeGaps(max_gap=6.0)))
     raise ValueError(f"ndim must be 2 or 3, got {ndim}")

@@ -203,11 +203,20 @@ def _split_crossings(graph: nx.MultiGraph, label: np.ndarray, edt: np.ndarray,
                 pa[::-1], _join(pa[0], center_voxel, label)[1:],
                 _join(center_voxel, pb[0], label)[1:-1], pb])).astype(int))
             add_path_edge(graph, a.outer, b.outer, through[1:-1], crossing=True)
+        joins = []
         for a in rest:
             pa = _outside(a, center, big)
-            points = loop_erased(np.round(np.vstack([
-                _join(center_voxel, pa[0], label)[:-1], pa])).astype(int))
+            join = _join(center_voxel, pa[0], label)[:-1]
+            joins.append(join)
+            points = loop_erased(np.round(np.vstack([join, pa])).astype(int))
             add_path_edge(graph, new_center, a.outer, points[1:-1])
+        if rest:
+            # the new node stands for the candidate's nodes and the joins to its arms
+            clusters = [np.asarray(graph.nodes[n].get("skeleton_voxels", graph.nodes[n]["center"]),
+                                   int).reshape(-1, 2) for n in group]
+            graph.nodes[new_center]["skeleton_voxels"] = np.unique(
+                np.vstack(clusters + [np.round(j).astype(int).reshape(-1, 2) for j in joins]),
+                axis=0)
         graph.remove_nodes_from(group)
         found.append({"nodes": tuple(group), "center": center, "bends": [bend(a, b) for a, b in pairs]})
     return found

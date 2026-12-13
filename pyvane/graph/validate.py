@@ -1,9 +1,17 @@
 """Checks that a graph follows pyvane's conventions, used in tests and to debug the refinement."""
 
+import itertools
+
 import networkx as nx
 import numpy as np
 
 from pyvane.graph.paths import arc_length
+from pyvane.label_geometry import (
+    inside_junction,
+    junction_radius,
+    skeleton_elongation,
+    vessel_radius_map,
+)
 
 
 def find_repeated_voxels(graph: nx.MultiGraph) -> list[tuple[tuple, str]]:
@@ -33,6 +41,73 @@ def find_repeated_voxels(graph: nx.MultiGraph) -> list[tuple[tuple, str]]:
     return problems
 
 
+def find_touching_edges(graph: nx.MultiGraph, label: np.ndarray) -> list[tuple[tuple, str]]:
+    """Lists the pairs of edges whose paths share a voxel, or run in neighbouring voxels, outside
+    the junction regions of their nodes.
+
+    Each vessel segment is one edge, so two edges should touch only where they meet: in the
+    region of a junction (``pyvane.label_geometry.inside_junction``) or in the cluster of skeleton
+    voxels its node stands for (``skeleton_voxels``), where the skeleton of the blob can make them
+    run side by side. Elsewhere, two edges on the same or on neighbouring
+    voxels are one vessel counted twice, or two paths that should be one. Edges marked
+    ``crossing=True``, which pass another edge without a node by design, are not checked.
+
+    Args:
+        graph: The graph, with node ``center`` and edge ``skeleton_path`` attributes.
+        label: The binary label the graph was made from, for the junction regions.
+
+    Returns:
+        A list of ((edge, edge), message), each edge as (u, v, key) with u <= v.
+    """
+    label = np.asarray(label, bool)
+    radius_map = vessel_radius_map(label)
+    elongation = graph.graph.get("elongation")
+    if elongation is None:
+        elongation = skeleton_elongation(label, radius_map, graph)
+    ndim = label.ndim
+    owners: dict[tuple, list] = {}
+    for u, v, key, data in graph.edges(keys=True, data=True):
+        if data.get("crossing"):
+            continue
+        edge = (min(u, v), max(u, v), key)
+        for voxel in np.asarray(data["skeleton_path"], int).reshape(-1, ndim):
+            owners.setdefault(tuple(voxel.tolist()), []).append(edge)
+
+    regions = {}
+
+    def in_a_region(voxel, edges) -> bool:
+        """Whether the voxel lies in the junction region of a node of one of the edges, or in the
+        cluster of skeleton voxels the node replaced.
+        """
+        for node in {n for edge in edges for n in edge[:2]}:
+            if node not in regions:
+                cluster = np.asarray(graph.nodes[node].get("skeleton_voxels", []), int)
+                regions[node] = (graph.nodes[node]["center"],
+                                 junction_radius(graph, node, radius_map),
+                                 {tuple(v) for v in cluster.reshape(-1, ndim).tolist()})
+            center, radius, cluster = regions[node]
+            if voxel in cluster or inside_junction(np.asarray([voxel]), center, radius,
+                                                   elongation)[0]:
+                return True
+        return False
+
+    offsets = list(itertools.product((-1, 0, 1), repeat=ndim))
+    found = {}
+    for voxel, edges in owners.items():
+        for offset in offsets:
+            other = tuple(c + o for c, o in zip(voxel, offset))
+            for edge in edges:
+                for other_edge in owners.get(other, ()):
+                    if other_edge <= edge or (edge, other_edge) in found:
+                        continue
+                    pair = (edge, other_edge)
+                    if in_a_region(voxel, pair) or in_a_region(other, pair):
+                        continue
+                    found[(edge, other_edge)] = ("share voxels" if other == voxel
+                                                 else "run in neighbouring voxels")
+    return [(pair, f"{how} outside the junction regions") for pair, how in found.items()]
+
+
 def check_graph(
         graph: nx.MultiGraph,
         label: np.ndarray | None = None,
@@ -52,7 +127,9 @@ def check_graph(
       of the voxels of each edge path are foreground: the graph lies in the label. Edges that
       contain a bridge over a gap in the label (``bridge=True``, see
       ``pyvane.refinement.BridgeGaps``) are not checked since they usually do not lie inside
-      the label.
+      the label;
+    - if ``label`` is given, no two edges share a voxel or run in neighbouring voxels outside the
+      junctions of their nodes (``find_touching_edges``).
 
     Args:
         graph: Graph with node ``center`` and edge ``path`` and ``length`` attributes.
@@ -92,6 +169,7 @@ def check_graph(
             inside = fg[tuple(path.T)].mean()
             if inside < min_fraction_inside:
                 problems.append(((u, v, key), f"only {inside:.0%} of the path is foreground"))
+        problems += find_touching_edges(graph, fg)
 
     return problems
 
