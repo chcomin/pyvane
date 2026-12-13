@@ -191,7 +191,7 @@ that follow from them have their own actions without a value (`merge_degree_two`
 | `PruneSpurs` | `min_reach` (2.0 / 2.5 radii) | 2D, 3D | removes a leaf branch that reaches less than `min_reach` radii out of its parent vessel within the plane; in 3D, keeps a leaf whose tip matches a tip of the graph of the label's projection along z |
 | `CollapseJunctions` | `max_bridge_length` (1.0 / 0.75) | 2D, 3D | merges two junctions joined by an edge shorter than the setting times the sum of their radii; the node is marked `merged=True` |
 | `MergeHoleLoops` | `max_separation` (3.0 label widths) | 2D, 3D | merges the two paths the skeleton makes around a hole in the label |
-| `PlaceLeafTips` | none | 3D | cuts the part of a leaf's end that climbs off the vessel's axis along z and moves the tip to the matching tip of the projection's graph |
+| `PlaceLeafTips` | none | 3D | cuts the part of a leaf's end that climbs off the vessel's axis along z and moves the tip to the matching tip of the projection's graph; a leaf left with nothing outside its parent's junction region is removed (a spur along z) |
 | `MarkBorder` | none | 2D, 3D | marks the leaf tips cut by a side of the image (`border=True`), moves them to the side, and gives each edge its `border_fraction` |
 | `BridgeGaps` | `max_gap` (6 tip radii) | 2D, 3D | joins two leaf tips facing each other across a gap; the edge is marked `bridge=True` (and `crossing=True` when it passes another edge) |
 | `SplitCrossings` | `max_bend` (45 degrees) | 2D | splits a junction where two vessels cross in the image into two edges marked `crossing=True` |
@@ -206,7 +206,8 @@ The defaults (`refinement.default(ndim)`):
 
 Evidence: the spur reach (E033), lengths along z divided by the elongation with a junction
 reach of 1.0 in 3D (E049), a junction reach of 0.75 in 2D, which keeps merged nodes at the branch
-points (E057), the gap bridging in both dimensions (E045, E052), the review of every
+points (E057), the removal of the leaves `PlaceLeafTips` cuts to nothing (E058), the gap
+bridging in both dimensions (E045, E052), the review of every
 default on 18 real stacks (E052). `SplitCrossings` (E042, E052) and `CutDippedZBridges` (E030,
 E051) are options: each helps on some data and makes wrong cuts on other data.
 

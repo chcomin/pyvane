@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import networkx as nx
 import numpy as np
 
-from pyvane.graph.paths import arc_length, bresenham_3d, index_back_along
+from pyvane.graph.paths import arc_length, bresenham_3d, index_back_along, loop_erased
 from pyvane.label_geometry import vessel_radius
 
 # A leaf points to the border if its last END_LENGTH_RADII tip radii make an angle of at most
@@ -124,9 +124,12 @@ def _extend_to_face(graph: nx.MultiGraph, tip, radius_map: np.ndarray) -> None:
     path = np.asarray(data["skeleton_path"], np.int32).reshape(-1, n_dims)
     if tip < parent:
         path = path[::-1]                                   # parent -> tip
-    # the old center and the segment to the face, without the new center
+    # the old center and the segment to the face, without the parts that come back to a voxel
+    # (the segment can run back over the end of the path)
     added = _segment(old_center, face_voxel)[:-1]
-    path = np.vstack([path, added]).astype(np.int32)
+    chain = loop_erased(np.vstack([np.atleast_2d(graph.nodes[parent]["center"]), path, added,
+                                   face_voxel[None]]).astype(np.int32))
+    path = chain[1:-1]
     if tip < parent:
         path = path[::-1]
     graph.nodes[tip]["center"] = face_voxel

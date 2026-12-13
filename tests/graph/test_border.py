@@ -7,8 +7,8 @@ from conftest import draw_tubes as draw
 from conftest import pyvane2_graph
 
 from pyvane.graph.edit import set_edge_lengths
-from pyvane.graph.validate import find_repeated_voxels
-from pyvane.refinement.border import _mark_border
+from pyvane.graph.validate import find_inconsistent_edges, find_repeated_voxels
+from pyvane.refinement.border import _extend_to_face, _mark_border
 from pyvane.skeletonization import skeletonize
 
 
@@ -95,3 +95,21 @@ def test_a_leaf_pointing_away_from_the_face_is_not_marked():
     assert not graph.nodes[1]["border"] and graph.nodes[1]["center"][0] == 6
     assert not find_repeated_voxels(graph)
 
+
+
+def test_extension_to_the_face_does_not_step_back_over_the_path():
+    """A leaf whose path overshoots towards the side and comes back to its tip: the segment from
+    the tip to the side would run over the path again."""
+    label = np.zeros((20, 20), bool)
+    label[8:13, 2:20] = True
+    graph = nx.MultiGraph()
+    graph.add_node(0, center=np.array([10, 4]))
+    graph.add_node(1, center=np.array([10, 17]))
+    path = [(10, x) for x in range(5, 19)] + [(11, 17)]
+    graph.add_edge(0, 1, skeleton_path=np.array(path))
+    set_edge_lengths(graph)
+    radius_map = np.where(label, 2.0, 0.0)
+    _extend_to_face(graph, 1, radius_map)
+    assert tuple(graph.nodes[1]["center"]) == (10, 19)
+    assert not find_repeated_voxels(graph)
+    assert not find_inconsistent_edges(graph)

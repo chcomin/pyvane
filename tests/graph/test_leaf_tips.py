@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 from conftest import pyvane2_graph
 
+from pyvane import refinement as ref
 from pyvane.graph.edit import set_edge_lengths
 from pyvane.refinement.projection import ProjectionGuide
 from pyvane.refinement.tips import _place_leaf_tips
@@ -62,3 +63,36 @@ def test_cut_leaf_whose_path_starts_at_the_parent_center_keeps_a_length():
     assert graph[0][1][0]["skeleton_length_vox"] > 0
     assert not np.array_equal(graph.nodes[1]["center"], graph.nodes[0]["center"])
     assert len(graph[0][1][0]["skeleton_path"]) == 0       # cut back to the first point after the parent
+
+
+def _junction_with_z_leaf():
+    """A tube along x, 5 voxels tall and 2 wide around its axis (z 10, y 20), with a junction at
+    x 20 whose third edge climbs straight up along z to the top of the label."""
+    label = np.zeros((21, 41, 41), bool)
+    label[5:16, 18:23, 2:39] = True
+    graph = nx.MultiGraph()
+    for node, center in enumerate([(10, 20, 20), (10, 20, 3), (10, 20, 37), (15, 20, 20)]):
+        graph.add_node(node, center=np.array(center))
+    graph.add_edge(0, 1, skeleton_path=np.array([(10, 20, x) for x in range(19, 3, -1)]))
+    graph.add_edge(0, 2, skeleton_path=np.array([(10, 20, x) for x in range(21, 37)]))
+    graph.add_edge(0, 3, skeleton_path=np.array([(z, 20, 20) for z in range(11, 15)]))
+    set_edge_lengths(graph)
+    return label, graph
+
+
+NO_GUIDE = ProjectionGuide(np.zeros((0, 2)), np.zeros((0, 2)))
+
+
+def test_a_leaf_cut_to_its_junction_is_removed():
+    label, graph = _junction_with_z_leaf()
+    radius_map = np.where(label, 2.0, 0.0).astype(np.float32)
+    moves, removed = _place_leaf_tips(graph, radius_map, NO_GUIDE)
+    assert [tip for tip, _ in removed] == [3] and 3 not in graph and not moves
+    # through the step: the leaf's removal and the merge are recorded, and one edge is left
+    label, graph = _junction_with_z_leaf()
+    context = ref.Context(label, (1.0, 1.0, 1.0))
+    step = ref.PlaceLeafTips()
+    context.extras[("tips_guide", id(step))] = NO_GUIDE
+    decisions = step(graph, context)
+    assert [d.action for d in decisions] == ["remove_leaf", "merge_degree_two"]
+    assert graph.number_of_edges() == 1 and graph.number_of_nodes() == 2

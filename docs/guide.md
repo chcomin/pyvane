@@ -226,7 +226,10 @@ Z by how many times taller than wide the label is.
 - `RemoveContacts`, `MergeDegreeTwo`, `PlaceLeafTips` (3D) and `MarkBorder` have no setting of
   their own: a thin short bridge between two vessels is removed, nodes with two edges are
   merged, vessel ends are moved to where the vessel ends, and ends on the image's sides are
-  flagged (`border=True`).
+  flagged (`border=True`). `PlaceLeafTips` also removes a leaf that climbs along Z off the
+  vessel's axis and is left with nothing outside its junction once that part is cut: a spur of
+  the blur that the pruning kept. On confocal stacks this removes about 26 false vessel ends per
+  field, on dense 10x about 6 (E058).
 
 ## Measures
 

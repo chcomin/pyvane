@@ -7,8 +7,10 @@ from dataclasses import dataclass, field
 import networkx as nx
 import numpy as np
 
-from pyvane.graph.paths import arc_length, bresenham_3d, index_back_along
-from pyvane.refinement.base import _run_and_record
+from pyvane.graph.edit import merge_degree_two_nodes
+from pyvane.graph.paths import arc_length, bresenham_3d, index_back_along, loop_erased
+from pyvane.label_geometry import inside_junction, junction_radius
+from pyvane.refinement.base import Decision
 from pyvane.refinement.projection import ProjectionGuide, cached_projection_guide, points_from
 from pyvane.refinement.spurs import MIN_REACH
 
@@ -28,8 +30,9 @@ class PlaceLeafTips:
     branch off the vessel's axis along z, taken as the middle of the label's extent along z in each
     column, which brings the tip back onto the axis. Then, if a tip of the guide matches the leaf,
     the tip is moved within the plane to that guide tip, along a straight segment that must lie in
-    the label. Only the tips move; the topology of the graph does not change. The step works in 3D
-    only.
+    the label. A leaf that the cut leaves with nothing outside its parent's junction region, and
+    that no guide tip extends, is removed: it was a spur along z that the pruning kept. Otherwise
+    only the tips move. The step works in 3D only.
 
     Args:
         guide_min_reach: The ``PruneSpurs`` smallest reach used to prune the graph of the
@@ -48,10 +51,17 @@ class PlaceLeafTips:
 
     def __call__(self, graph, context):
         guide = context.extras[("tips_guide", id(self))]
-        def move_tips():
-            return _place_leaf_tips(graph, context.radius_map, guide) or False
-        return _run_and_record(self.name, graph, move_tips, "remove_isolated_node", "remove_edge",
-                               "move_leaf_tip")
+        moves, removed = _place_leaf_tips(graph, context.radius_map, guide,
+                                          elongation=context.elongation)
+        decisions = [Decision(self.name, "move_leaf_tip", (tip,), np.vstack([old, new]))
+                     for tip, old, new in moves]
+        decisions += [Decision(self.name, "remove_leaf", (tip,), points) for tip, points in removed]
+        if removed:
+            before = set(graph.nodes)
+            merge_degree_two_nodes(graph, keep_rings=context.keep_rings)
+            decisions += [Decision(self.name, "merge_degree_two", (n,), np.zeros((0, 3)))
+                          for n in sorted(before - set(graph.nodes))]
+        return decisions
 
 
 def _leaf_radius(points: np.ndarray, radius_map: np.ndarray) -> float:
@@ -102,7 +112,8 @@ def _leaf_points(graph: nx.MultiGraph, parent, tip, data: dict) -> np.ndarray:
 
 
 def _place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: ProjectionGuide,
-                    match_distance: float = 3.0, direction_length: float = 3.0) -> None:
+                    match_distance: float = 3.0, direction_length: float = 3.0,
+                    elongation: float = 1.0) -> tuple[list, list]:
     """Moves the tips of the leaf branches of a 3D graph, in place (the method of ``PlaceLeafTips``).
 
     For every leaf: (1) the points of its end that lie more than one leaf radius off the vessel's
@@ -119,6 +130,13 @@ def _place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Projec
         match_distance: The largest in-plane distance between a tip and its guide tip, in leaf
             radii.
         direction_length: The length of the end of a branch used for its direction, in leaf radii.
+
+        elongation: The label's elongation, for the junction regions.
+
+    Returns:
+        The tips moved, each as (tip, old center, new center), and the leaves removed, each as
+        (tip, its points from the parent's center): a leaf whose cut leaves nothing outside its
+        parent's junction region and that no guide tip extends was a spur along z.
     """
     leaves = []         # (tip, parent, key, points cut at the z tail, radius, n points cut)
     for tip in [node for node in graph.nodes if graph.degree(node) == 1]:
@@ -148,6 +166,7 @@ def _place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Projec
             targets[i] = guide.tip_positions[j]
             claimed.add(j)
 
+    moves, removed = [], []
     for i, (tip, parent, key, _, _, n_cut) in enumerate(leaves):
         if n_cut == 0 and i not in targets:
             continue
@@ -163,7 +182,27 @@ def _place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Projec
             segment = bresenham_3d(end, new_tip)
             if np.all(radius_map[tuple(segment.T)] > 0):
                 points = np.vstack([points[:-1], segment])
+        elif n_cut and graph.degree(parent) >= 3 and _inside_parent_junction(
+                graph, parent, points[1:], radius_map, elongation):
+            removed.append((tip, current.copy()))
+            graph.remove_node(tip)
+            continue
+        old_center = np.asarray(graph.nodes[tip]["center"], np.int32).copy()
+        # the segment to a guide tip can run back over the end of the path
+        points = loop_erased(np.round(points).astype(np.int32))
         _set_leaf_path(graph, tip, parent, key, points)
+        if not np.array_equal(graph.nodes[tip]["center"], old_center):
+            moves.append((tip, old_center, np.asarray(graph.nodes[tip]["center"], np.int32)))
+    return moves, removed
+
+
+def _inside_parent_junction(graph: nx.MultiGraph, parent, points: np.ndarray,
+                            radius_map: np.ndarray, elongation: float) -> bool:
+    """Whether all the points lie in the junction region of the parent node
+    (``label_geometry.inside_junction``).
+    """
+    radius = junction_radius(graph, parent, radius_map)
+    return bool(inside_junction(points, graph.nodes[parent]["center"], radius, elongation).all())
 
 
 def _set_leaf_path(graph: nx.MultiGraph, tip, parent, key, points: np.ndarray) -> None:
