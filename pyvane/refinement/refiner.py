@@ -20,6 +20,7 @@ from pyvane.refinement.crossings import SplitCrossings
 from pyvane.refinement.degree_two import MergeDegreeTwo
 from pyvane.refinement.gaps import BridgeGaps
 from pyvane.refinement.junctions import CollapseJunctions, MergeJunctionClusters
+from pyvane.refinement.bulges import PruneBulges
 from pyvane.refinement.spurs import PruneSpurs
 from pyvane.refinement.tips import PlaceLeafTips
 from pyvane.refinement.zbridges import CutDippedZBridges
@@ -302,4 +303,4 @@ def default(ndim: int) -> Refiner:
 # pyvane's steps by name, for ``from_dict``
 STEPS = {cls.__name__: cls for cls in (MergeDegreeTwo, PruneSpurs, CollapseJunctions,
                                        MergeJunctionClusters, PlaceLeafTips, MarkBorder,
-                                       SplitCrossings, BridgeGaps, CutDippedZBridges)}
+                                       SplitCrossings, BridgeGaps, CutDippedZBridges, PruneBulges)}

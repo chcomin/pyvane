@@ -22,17 +22,18 @@ _XY_DIRECTIONS = np.array([10, 16, 12, 14], np.int64)
 
 
 @njit(parallel=True, cache=True)
-def _candidates(img, pts, direction_idx, all_true, in_n18, is_n6, p26, a26, p6, a6, offsets):
+def _candidates(img, fixed, preserve_ends, pts, direction_idx, all_true, in_n18, is_n6, p26, a26,
+                p6, a6, offsets):
     n = pts.shape[0]
     flags = np.zeros(n, np.bool_)
     dz, dy, dx = offsets[direction_idx, 0], offsets[direction_idx, 1], offsets[direction_idx, 2]
     for t in prange(n):
         z, y, x = pts[t, 0], pts[t, 1], pts[t, 2]
-        if img[z, y, x] == 0 or img[z + dz, y + dy, x + dx] != 0:
+        if img[z, y, x] == 0 or img[z + dz, y + dy, x + dx] != 0 or fixed[z, y, x]:
             continue
         nb = np.empty(27, np.uint8)
         _neighborhood(img, z, y, x, nb)
-        if _is_endpoint(nb):
+        if preserve_ends and _is_endpoint(nb):
             continue
         if _is_simple(nb, all_true, in_n18, is_n6, p26, a26, p6, a6):
             flags[t] = True
@@ -40,7 +41,8 @@ def _candidates(img, pts, direction_idx, all_true, in_n18, is_n6, p26, a26, p6, 
 
 
 @njit(cache=True)
-def _delete_sequentially(img, pts, flags, all_true, in_n18, is_n6, p26, a26, p6, a6):
+def _delete_sequentially(img, preserve_ends, pts, flags, all_true, in_n18, is_n6, p26, a26, p6,
+                         a6):
     nb = np.empty(27, np.uint8)
     changed = 0
     for t in range(pts.shape[0]):
@@ -48,7 +50,7 @@ def _delete_sequentially(img, pts, flags, all_true, in_n18, is_n6, p26, a26, p6,
             continue
         z, y, x = pts[t, 0], pts[t, 1], pts[t, 2]
         _neighborhood(img, z, y, x, nb)
-        if _is_endpoint(nb):
+        if preserve_ends and _is_endpoint(nb):
             continue
         if _is_simple(nb, all_true, in_n18, is_n6, p26, a26, p6, a6):
             img[z, y, x] = 0
@@ -66,7 +68,8 @@ def _directions(elongation: float, credit: float) -> tuple[list, float]:
     return [*_Z_DIRECTIONS] * n_z + [*_XY_DIRECTIONS], credit - n_z
 
 
-def skeletonize(image: np.ndarray, elongation: float = 1.0) -> np.ndarray:
+def skeletonize(image: np.ndarray, elongation: float = 1.0, fixed: np.ndarray | None = None,
+                preserve_ends: bool = True) -> np.ndarray:
     """Thins a 2D or 3D binary image to a skeleton one voxel wide, preserving its topology (a
     26-connected object and a 6-connected background) and the free ends of all its branches.
 
@@ -97,11 +100,21 @@ def skeletonize(image: np.ndarray, elongation: float = 1.0) -> np.ndarray:
     labels mostly to short branches at the cut faces of a section. The same erosion removes the
     one-voxel fins of the label's surface, which is why this method gives few spurs.
 
+    Two options serve the thinning of a label again after its graph was refined
+    (``pyvane.pipeline.extract_rethinned``, after Drees et al. 2021): ``fixed`` voxels are never
+    deleted, and with ``preserve_ends`` off a voxel with a single neighbor may be deleted like any
+    other simple voxel. With both, the free ends of the skeleton shrink back until they reach a
+    fixed voxel or a junction, so only the branches that end at a fixed voxel, and the loops,
+    remain.
+
     Args:
         image: The binary image, of any dtype; nonzero values belong to the object.
         elongation: Only for 3D images: how many times taller than wide the label is along z. The
             label is thinned as if its z coordinates were divided by this factor; 1 thins at the
             same speed from every side.
+        fixed: Optional boolean image of the shape of ``image``: voxels that are never deleted.
+            Fixed voxels outside the object are ignored.
+        preserve_ends: Whether end points (voxels with a single neighbor) are kept.
 
     Returns:
         The boolean skeleton, with the shape of ``image``.
@@ -116,6 +129,13 @@ def skeletonize(image: np.ndarray, elongation: float = 1.0) -> np.ndarray:
     if elongation < 1:
         raise ValueError("elongation must be at least 1")
     work = np.pad(img, 1).astype(np.uint8)
+    if fixed is None:
+        fixed_work = np.zeros(work.shape, np.uint8)
+    else:
+        fixed = np.asarray(fixed, bool)
+        if fixed.shape != np.asarray(image).shape:
+            raise ValueError("fixed must have the shape of image")
+        fixed_work = np.pad(fixed[None] if is_2d else fixed, 1).astype(np.uint8)
     pts = np.argwhere(work).astype(np.int64)
     all_true = np.ones(27, np.bool_)
     credit = 0.0
@@ -124,12 +144,12 @@ def skeletonize(image: np.ndarray, elongation: float = 1.0) -> np.ndarray:
         changed_in_iteration = False
         directions, credit = _directions(elongation, credit)
         for d in directions:
-            flags = _candidates(work, pts, d, all_true, _IN_N18, _IS_N6, _ADJ26_PTR, _ADJ26,
-                                _ADJ6_PTR, _ADJ6, _OFFSETS)
+            flags = _candidates(work, fixed_work, preserve_ends, pts, d, all_true, _IN_N18, _IS_N6,
+                                _ADJ26_PTR, _ADJ26, _ADJ6_PTR, _ADJ6, _OFFSETS)
             changed = 0
             if flags.any():
-                changed = _delete_sequentially(work, pts, flags, all_true, _IN_N18, _IS_N6,
-                                               _ADJ26_PTR, _ADJ26, _ADJ6_PTR, _ADJ6)
+                changed = _delete_sequentially(work, preserve_ends, pts, flags, all_true, _IN_N18,
+                                               _IS_N6, _ADJ26_PTR, _ADJ26, _ADJ6_PTR, _ADJ6)
             if changed:
                 changed_in_iteration = True
                 pts = pts[work[pts[:, 0], pts[:, 1], pts[:, 2]] != 0]

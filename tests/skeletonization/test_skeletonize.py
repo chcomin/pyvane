@@ -122,3 +122,70 @@ def test_palagyi_kuba_keeps_every_branch_of_a_t(width):
 def test_palagyi_kuba_matches_the_original_c_code(width, voxels):
     """Voxel counts of the C implementation pyvane used through ctypes (same shapes)."""
     assert skeletonize_any(_t_shape(width), method="palagyi_kuba").sum() == voxels
+
+
+def _end_points(skeleton):
+    """The voxels of a skeleton with exactly one neighbor (8- or 26-connectivity)."""
+    footprint = np.ones((3,) * skeleton.ndim)
+    neighbors = ndi.convolve(skeleton.astype(int), footprint, mode="constant") - 1
+    return {tuple(p) for p in np.argwhere(skeleton & (neighbors == 1))}
+
+
+def _tube_t(radius=2.5):
+    """A 3D T of round tubes: a bar along x and a branch along y from its middle."""
+    z, y, x = np.mgrid[:13, :40, :50]
+    bar = (z - 6) ** 2 + (y - 8) ** 2 <= radius ** 2
+    bar &= (x >= 5) & (x <= 44)
+    branch = (z - 6) ** 2 + (x - 25) ** 2 <= radius ** 2
+    branch &= (y >= 8) & (y <= 34)
+    return bar | branch
+
+
+def test_defaults_of_the_new_options_change_nothing():
+    t = _tube_t()
+    assert np.array_equal(skeletonize(t), skeletonize(t, fixed=None, preserve_ends=True))
+    assert np.array_equal(skeletonize(t), skeletonize(t, fixed=np.zeros(t.shape, bool)))
+
+
+def test_without_end_preservation_a_tree_shrinks_to_one_voxel():
+    t = _tube_t()
+    assert skeletonize(t, preserve_ends=False).sum() == 1
+    bar = np.zeros((20, 60), bool)
+    bar[5:14, 5:55] = True
+    assert skeletonize(bar, preserve_ends=False).sum() == 1
+
+
+def test_without_end_preservation_a_loop_stays_a_loop():
+    y, x = np.mgrid[:60, :60]
+    ring = np.abs(np.hypot(y - 30, x - 30) - 18) <= 3
+    s = skeletonize(ring, preserve_ends=False)
+    assert ndi.label(s, np.ones((3, 3)))[1] == 1
+    assert not _end_points(s)
+    assert s.sum() > 80
+
+
+def test_fixed_voxels_hold_branches_and_the_others_shrink_back():
+    t = _tube_t()
+    tips = [(6, 8, 5), (6, 8, 44)]           # the two ends of the bar; the branch end is free
+    fixed = np.zeros(t.shape, bool)
+    for p in tips:
+        fixed[p] = True
+    s = skeletonize(t, fixed=fixed, preserve_ends=False)
+    assert all(s[p] for p in tips)
+    assert _end_points(s) == set(tips)
+    assert ndi.label(s, S26)[1] == 1
+    # the free branch shrank back to the bar: no skeleton voxel far along y
+    assert np.argwhere(s)[:, 1].max() <= 10
+
+
+def test_fixed_voxels_outside_the_object_are_ignored():
+    bar = np.zeros((20, 60), bool)
+    bar[5:14, 5:55] = True
+    fixed = np.zeros(bar.shape, bool)
+    fixed[0, 0] = True
+    assert skeletonize(bar, fixed=fixed, preserve_ends=False).sum() == 1
+
+
+def test_fixed_must_match_the_image_shape():
+    with pytest.raises(ValueError):
+        skeletonize(np.ones((5, 5), bool), fixed=np.zeros((4, 4), bool))

@@ -2,6 +2,7 @@
 
 from pyvane.refinement.base import Context, Decision, Step
 from pyvane.refinement.border import MarkBorder
+from pyvane.refinement.bulges import PruneBulges
 from pyvane.refinement.crossings import SplitCrossings
 from pyvane.refinement.degree_two import MergeDegreeTwo
 from pyvane.refinement.gaps import BridgeGaps
@@ -29,6 +30,7 @@ __all__ = [
     "MergeDegreeTwo",
     "MergeJunctionClusters",
     "PlaceLeafTips",
+    "PruneBulges",
     "PruneSpurs",
     "RefineResult",
     "Refiner",
