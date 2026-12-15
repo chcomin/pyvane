@@ -20,7 +20,6 @@ from scipy.spatial import cKDTree
 from pyvane.graph.edit import merge_degree_two_nodes
 from pyvane.graph.label_map import centerline_map_to_edges, map_label_to_centerline
 from pyvane.metrics.edges import smooth_path
-from pyvane.metrics.surface import HALF_VOXEL, _surface_voxels
 from pyvane.refinement.base import _pair, _run_and_record, removed_path
 from pyvane.refinement.border import is_border_leaf
 
@@ -32,6 +31,15 @@ from pyvane.refinement.border import is_border_leaf
 # branches, most of them just below the height, and kept 2 of 18 spurs.
 MIN_BULGE_SIZE = 2.5
 MIN_SALIENT_HEIGHT = 1.5
+# Added to a distance between voxel centers that ends at a surface voxel, since the label's surface
+# lies between that voxel and the background
+HALF_VOXEL = 0.5
+
+
+def _surface_voxels(label: np.ndarray) -> np.ndarray:
+    """The label voxels with a background face neighbor; outside the image counts as label."""
+    cross = ndi.generate_binary_structure(label.ndim, 1)
+    return label & ~ndi.binary_erosion(label, cross, border_value=1)
 
 
 class LeafMaps:

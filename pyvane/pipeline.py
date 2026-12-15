@@ -15,10 +15,9 @@ from pyvane.refinement import Decision, Refiner, default
 from pyvane.segmentation import regularize_label
 from pyvane.skeletonization import METHODS as SKELETON_METHODS
 from pyvane.skeletonization import skeletonize
-from pyvane.skeletonization.lee import skeletonize as skeletonize_lee
 from pyvane.volume import Volume, as_volume
 
-__all__ = ["Extraction", "extract", "extract_rethinned"]
+__all__ = ["Extraction", "extract"]
 
 
 @dataclass
@@ -101,88 +100,4 @@ def extract(label, spacing=None, *, regularize: bool | None = None, skeleton_met
         edge_measures.measure_edges(graph, label)
     graph.graph["regularized"] = bool(regularize)
     graph.graph["skeleton_method"] = skeleton_method
-    return Extraction(label, skeleton, raw_graph, graph, result.decisions, result.removed_paths)
-
-
-# The largest number of times ``extract_rethinned`` thins the label again
-MAX_RETHINNING_ROUNDS = 20
-
-
-def _tip_voxels(graph: nx.MultiGraph, label: np.ndarray) -> np.ndarray:
-    """A boolean image of the free ends of the graph: for each node of degree one, its center, or,
-    when a refinement step moved it off the label, the label voxel of its edge's path nearest to
-    it."""
-    tips = np.zeros(label.shape, bool)
-    for node in graph.nodes:
-        if graph.degree(node) != 1:
-            continue
-        center = tuple(np.asarray(graph.nodes[node]["center"], int))
-        if label[center]:
-            tips[center] = True
-            continue
-        ((u, v, data),) = graph.edges(node, data=True)
-        path = np.asarray(data["skeleton_path"], int).reshape(-1, label.ndim)
-        if node > (v if u == node else u):          # stored from the node of smaller index
-            path = path[::-1]
-        inside = [p for p in path[::-1] if label[tuple(p)]]
-        if inside:
-            tips[tuple(inside[0])] = True
-    return tips
-
-
-def extract_rethinned(label, spacing=None, *, refiner: Refiner | None = None,
-                      max_rounds: int = MAX_RETHINNING_ROUNDS, measure_edges: bool = True,
-                      contrast: np.ndarray | None = None) -> Extraction:
-    """The vessel graph of a binary label, with the skeleton made again from the label after each
-    refinement, as in the iterative scheme of Drees et al. (2021).
-
-    The label is thinned with Lee's method (``pyvane.skeletonization.lee``), the skeleton turned
-    into a graph and the graph refined, as in ``extract``. Then the label is thinned again from
-    scratch, with the free ends of the refined graph held fixed and without keeping the other end
-    points, so that the new skeleton holds only the branches the refinement kept, each centered
-    again in the label; the new skeleton is turned into a graph and refined. This is repeated until
-    the numbers of nodes and edges stop changing, or ``max_rounds`` times. The centerlines, the
-    junctions and the edge measures then come from a skeleton without the branches that were
-    removed, instead of from paths edited by the refinement.
-
-    ``graph.graph["rethinning_sizes"]`` records the (nodes, edges) of the refined graph after the
-    first thinning and after each round.
-
-    Args:
-        label: A 2D or 3D binary label, given as a Volume or as an array with ``spacing``.
-        spacing: The voxel size, for an array.
-        refiner: The refiner applied after every thinning; None uses
-            ``pyvane.refinement.default`` for the label's dimension.
-        max_rounds: The largest number of times the label is thinned again.
-        measure_edges: Whether the edges of the final graph are measured
-            (``pyvane.metrics.measure_edges``).
-        contrast: The local contrast of the image, as for ``extract``.
-
-    Returns:
-        The ``Extraction`` of the last round: its skeleton, its graph before and after refinement,
-        and the decisions and removed paths of its refinement.
-    """
-    label = as_volume(label, spacing)
-    label = Volume(np.asarray(label.data, bool), label.spacing, label.metadata)
-    refiner = default(label.ndim) if refiner is None else refiner
-    refiner.check(label.ndim)
-
-    skeleton = Volume(skeletonize_lee(label.data), label.spacing, label.metadata)
-    raw_graph = build(skeleton)
-    result = refiner.run(raw_graph, label, contrast=contrast)
-    sizes = [(result.graph.number_of_nodes(), result.graph.number_of_edges())]
-    for _ in range(max_rounds):
-        fixed = _tip_voxels(result.graph, label.data)
-        skeleton = Volume(skeletonize_lee(label.data, fixed=fixed, preserve_ends=False),
-                          label.spacing, label.metadata)
-        raw_graph = build(skeleton)
-        result = refiner.run(raw_graph, label, contrast=contrast)
-        sizes.append((result.graph.number_of_nodes(), result.graph.number_of_edges()))
-        if sizes[-1] == sizes[-2]:
-            break
-    graph = result.graph
-    if measure_edges:
-        edge_measures.measure_edges(graph, label)
-    graph.graph["skeleton_method"] = "lee"
-    graph.graph["rethinning_sizes"] = sizes
     return Extraction(label, skeleton, raw_graph, graph, result.decisions, result.removed_paths)

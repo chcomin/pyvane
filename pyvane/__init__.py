@@ -3,9 +3,9 @@ stacks.
 """
 
 from pyvane import graph, io, metrics, presets, refinement, segmentation, skeletonization
-from pyvane.pipeline import Extraction, extract, extract_rethinned
+from pyvane.pipeline import Extraction, extract
 from pyvane.skeletonization import skeletonize
 from pyvane.volume import Volume, resample_z
 
-__all__ = ["Extraction", "Volume", "extract", "extract_rethinned", "graph", "io", "metrics", "presets", "refinement",
+__all__ = ["Extraction", "Volume", "extract", "graph", "io", "metrics", "presets", "refinement",
            "resample_z", "segmentation", "skeletonization", "skeletonize"]
