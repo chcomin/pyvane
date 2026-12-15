@@ -188,8 +188,17 @@ any voxel size. The numbers below were measured with earlier defaults, which als
 steps that judge whether a piece of the skeleton stays inside a vessel divide its length along
 Z by how many times taller than wide the label is.
 
+- **`PruneBulges(min_bulge_size, min_salient_height)`** (2D): a side branch is measured from its
+  mouth, the line between the two corners where its part of the label meets the other branches'
+  parts. Its height is how far the label reaches beyond the mouth, and its bulge size that height
+  over the mouth's half width. It is removed if its bulge size is below `min_bulge_size` (2.5)
+  and its height below `min_salient_height` (1.5) times the typical vessel radius of the image.
+  Below 2.5, the teeth of the staircase surface of a label upsampled 2x are kept as branches;
+  the height keeps short, wide branches that stand out of the image's vessels. On 74 leaves of
+  real labels judged by eye, 12 of 56 real branches were removed (most just below the height)
+  and 2 of 18 spurs kept.
 - **`PruneSpurs(min_reach)`**: a side branch is removed if it reaches less than `min_reach`
-  radii out of its parent vessel, in the image plane (3D 2.0, 2D 2.5). The critical setting: a
+  radii out of its parent vessel, in the image plane (3D 2.0; was the 2D default with 2.5). The critical setting: a
   step of 0.5 moves the spurs by 22-58% (E033). Lower: more short real branches and junctions
   kept, many more spurs (dense 10x in 3D: from 2.5 to 1.0, about 280 more spurs per field). In
   2D, 3 removes more spurs for a few more missed junctions and ends (E044). In 3D a branch whose

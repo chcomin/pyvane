@@ -41,7 +41,11 @@ def test_a_3d_only_step_raises_on_2d_data():
 
 def test_defaults_per_dimension():
     spurs = lambda r: next(s for s in r.steps if isinstance(s, ref.PruneSpurs)).min_reach
-    assert spurs(ref.default(3)) == 2.0 and spurs(ref.default(2)) == 2.5
+    assert spurs(ref.default(3)) == 2.0
+    # in 2D the leaves are pruned by their bulge instead
+    assert not any(isinstance(s, ref.PruneSpurs) for s in ref.default(2).steps)
+    assert ref.PruneBulges() in ref.default(2).repeated_steps
+    assert ref.from_dict(ref.default(2).to_dict()) == ref.default(2)
     assert [s.name for s in ref.default(3).final_steps] == ["PlaceLeafTips", "MarkBorder", "BridgeGaps"]
     assert [s.name for s in ref.default(2).final_steps] == ["MarkBorder", "BridgeGaps"]
 
@@ -105,7 +109,8 @@ def test_variations_and_decisions(draw):
     assert result.graph.graph["refinement"]["repeated_steps"][1] == ["PruneSpurs", {"min_reach": 3.0}]
 
 
-MEASURED = {("PruneSpurs", "remove_leaf"), ("PruneSpurs", "remove_edge"),
+MEASURED = {("PruneSpurs", "remove_leaf"), ("PruneSpurs", "remove_edge"), ("PruneBulges", "remove_leaf"),
+            ("PruneBulges", "remove_edge"),
             ("CollapseJunctions", "merge_junctions"), ("CollapseJunctions", "remove_edge"),
             ("MergeJunctionClusters", "merge_junctions"), ("MergeJunctionClusters", "remove_edge"),
             ("BridgeGaps", "join_tips")}
@@ -129,7 +134,7 @@ def test_decisions_carry_their_measured_value(path):
             assert d.value <= d.threshold
         else:
             assert d.value < d.threshold
-    leaves = [d for d in result.decisions if (d.step, d.action) == ("PruneSpurs", "remove_leaf")]
+    leaves = [d for d in result.decisions if (d.step, d.action) == ("PruneBulges", "remove_leaf")]
     assert all(np.isfinite(d.value) and d.threshold == 2.5 for d in leaves)
 
 

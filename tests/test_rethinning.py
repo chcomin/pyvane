@@ -2,13 +2,13 @@ import numpy as np
 import pytest
 
 import pyvane as pv
-from pyvane.refinement import MergeDegreeTwo, PruneBulges, Refiner
+from pyvane.refinement import MergeDegreeTwo, PruneBulges, PruneSpurs, Refiner
 
 from graph.test_bulges import _loop_with_bump
 
 
-def _drees_refiner(threshold):
-    return Refiner(repeated_steps=(MergeDegreeTwo(), PruneBulges(threshold)), final_steps=())
+def _bulge_refiner(threshold):
+    return Refiner(repeated_steps=(MergeDegreeTwo(), PruneBulges(threshold, None)), final_steps=())
 
 
 def _tips(graph):
@@ -19,8 +19,8 @@ def _tips(graph):
 @pytest.mark.parametrize("height,kept", [(6, False), (10, True)])
 def test_kept_leaves_keep_their_tip_and_removed_ones_are_gone(height, kept):
     label = _loop_with_bump(height)
-    once = _drees_refiner(1.5).run(pv.graph.build(pv.skeletonization.skeletonize(label)), label).graph
-    result = pv.extract_rethinned(label, (1, 1), refiner=_drees_refiner(1.5), measure_edges=False)
+    once = _bulge_refiner(2.0).run(pv.graph.build(pv.skeletonization.skeletonize(label)), label).graph
+    result = pv.extract_rethinned(label, (1, 1), refiner=_bulge_refiner(2.0), measure_edges=False)
     graph = result.graph
     assert _tips(graph) == _tips(once)
     assert any(t[0] < 60 for t in _tips(graph)) == kept
@@ -31,7 +31,7 @@ def test_kept_leaves_keep_their_tip_and_removed_ones_are_gone(height, kept):
 
 def test_the_final_graph_runs_along_the_final_skeleton():
     label = _loop_with_bump(10)
-    result = pv.extract_rethinned(label, (1, 1), refiner=_drees_refiner(1.5), measure_edges=False)
+    result = pv.extract_rethinned(label, (1, 1), refiner=_bulge_refiner(2.0), measure_edges=False)
     skeleton = result.skeleton.data
     for u, v, data in result.graph.edges(data=True):
         path = np.asarray(data["skeleton_path"], int).reshape(-1, 2)
@@ -55,7 +55,8 @@ def test_rethinning_in_3d():
         label |= tube(a, b, 3)
     label |= tube((10, 20, 35), (10, 5, 35), 2)          # a branch 15 voxels long, radius 2
     label |= tube((10, 60, 35), (10, 64, 35), 2.5)        # a short bump
-    result = pv.extract_rethinned(label, (1, 1, 1), refiner=_drees_refiner(1.5),
+    refiner = Refiner(repeated_steps=(MergeDegreeTwo(), PruneSpurs(min_reach=2.5)), final_steps=())
+    result = pv.extract_rethinned(label, (1, 1, 1), refiner=refiner,
                                   measure_edges=False)
     tips = _tips(result.graph)
     assert len(tips) == 1 and next(iter(tips))[1] < 12

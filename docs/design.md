@@ -235,6 +235,7 @@ without a value (`merge_degree_two`, `merge_edge`, `move_edge`, `remove_edge`).
 | step | setting (3D / 2D default) | dimensions | what it does |
 |---|---|---|---|
 | `MergeDegreeTwo` | none | 2D, 3D | merges the two edges of every node of degree two |
+| `PruneBulges` | `min_bulge_size` (2.5 mouth half widths), `min_salient_height` (1.5 typical radii) | 2D | removes a leaf branch whose height beyond its mouth (the line between the corners where its part of the label meets the other branches' parts) is below `min_bulge_size` times the mouth's half width and below `min_salient_height` times the image's typical vessel radius |
 | `PruneSpurs` | `min_reach` (2.0 / 2.5 radii) | 2D, 3D | removes a leaf branch that reaches less than `min_reach` radii out of its parent vessel within the plane; in 3D, keeps a leaf whose tip matches a tip of the graph of the label's projection along z |
 | `CollapseJunctions` | `max_bridge_length` (1.0) | 3D | merges two junctions joined by an edge shorter than the setting times the sum of their radii; the node is marked `merged=True` |
 | `MergeJunctionClusters` | `max_link_length` (1 + sqrt 2 voxels) | 2D | merges each cluster of junctions joined by edges no longer than the setting, from node center to node center, into one node marked `merged=True`; junctions made by a merge are not linked again |
@@ -248,7 +249,8 @@ The defaults (`refinement.default(ndim)`):
 
 - 3D: `MergeDegreeTwo`, `PruneSpurs(2.0)`, `CollapseJunctions(1.0)` repeated; then
   `PlaceLeafTips`, `MarkBorder`, `BridgeGaps(6.0)`.
-- 2D: `MergeDegreeTwo`, `PruneSpurs(2.5)` repeated; then `MarkBorder`, `BridgeGaps(6.0)`.
+- 2D: `MergeDegreeTwo`, `PruneBulges()` repeated; then `MarkBorder`, `BridgeGaps(6.0)`.
+  `PruneSpurs(2.5)`, the 2D default before, remains available.
 
 `RemoveContacts` and `MergeHoleLoops` were removed (2026-12): on real 2D projections the contacts
 they removed were mostly real vessel segments, and the loops they merged or deleted were often

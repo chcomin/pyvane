@@ -277,10 +277,13 @@ def default(ndim: int) -> Refiner:
     elongation (see ``Refiner``); with that, a longest bridge of 1.0 finds the junctions that 1.5
     found with lengths in voxels, with fewer spurious ones (vasynth log E049).
 
-    In 2D, the repeated steps are ``MergeDegreeTwo`` and ``PruneSpurs`` with a smallest reach of
-    2.5, followed by ``MarkBorder`` and ``BridgeGaps``. No junctions are merged: on real 2D
-    projections, short edges between junctions are as often crossings, touching vessels or close
-    real junctions as junctions split by the thinning. ``MergeJunctionClusters`` merges the
+    In 2D, the repeated steps are ``MergeDegreeTwo`` and ``PruneBulges`` with its default settings,
+    followed by ``MarkBorder`` and ``BridgeGaps``. ``PruneBulges`` measures a leaf from where its
+    part of the label meets the other branches' parts, while ``PruneSpurs`` measures it from the
+    parent vessel's centerline and radius, which removed visible branches of real 2D labels;
+    ``PruneSpurs(min_reach=2.5)`` was the 2D default before and remains available. No junctions
+    are merged: on real 2D projections, short edges between junctions are as often crossings,
+    touching vessels or close real junctions as junctions split by the thinning. ``MergeJunctionClusters`` merges the
     junctions joined by the shortest edges; it can be added, to be run once after the pruning,
     with ``default(2).insert(MergeJunctionClusters(), before="BridgeGaps")``. ``SplitCrossings`` is
     not included because it also splits real junctions where the label is noisy; it can be added
@@ -288,14 +291,15 @@ def default(ndim: int) -> Refiner:
     skeleton makes loops, are left to the label regularization (``pyvane.segmentation``).
 
     The settings were chosen on synthetic stacks and images with a known vessel graph, and checked
-    on real ones (vasynth logs E033 to E057).
+    on real ones (vasynth logs E033 to E057); those of ``PruneBulges`` on real 2D labels, by eye and
+    by the stability of the graph under rotation and upsampling.
     """
     if ndim == 3:
         return Refiner(repeated_steps=(MergeDegreeTwo(), PruneSpurs(min_reach=2.0),
                                        CollapseJunctions(max_bridge_length=1.0)),
                        final_steps=(PlaceLeafTips(), MarkBorder(), BridgeGaps(max_gap=6.0)))
     if ndim == 2:
-        return Refiner(repeated_steps=(MergeDegreeTwo(), PruneSpurs(min_reach=2.5)),
+        return Refiner(repeated_steps=(MergeDegreeTwo(), PruneBulges()),
                        final_steps=(MarkBorder(), BridgeGaps(max_gap=6.0)))
     raise ValueError(f"ndim must be 2 or 3, got {ndim}")
 

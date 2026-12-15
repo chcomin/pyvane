@@ -37,7 +37,7 @@ def test_a_run_saved_as_a_preset_repeats_the_run(tmp_path):
     vol = pv.Volume(tube + rng.normal(0, 0.05, tube.shape), (0.5, 0.5), {"unit": "um"})
     preset = pv.presets.load("generic_2d", unit=vol.unit)
     label = pv.segmentation.local_threshold(vol, **preset["segmentation"])
-    refiner = pv.refinement.default(2).replace(pv.refinement.PruneSpurs(min_reach=3.0))
+    refiner = pv.refinement.default(2).replace(pv.refinement.PruneBulges(min_bulge_size=3.0))
     result = pv.extract(label, refiner=refiner)
     path = tmp_path / "run.yaml"
     pv.presets.save(path, label, result.graph, description="a test run")

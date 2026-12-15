@@ -34,7 +34,8 @@ def test_label_around_a_removed_spur_goes_to_the_vessel():
     label = np.zeros((40, 80), bool)
     label[16:24, 4:76] = True
     label[8:16, 36:42] = True   # a bump, whose spur the refinement removes
-    result = pv.extract(label)
+    refiner = pv.refinement.default(2).replace(pv.refinement.PruneBulges(3.0, None))
+    result = pv.extract(label, refiner=refiner)
     assert len(result.removed_paths) == 1 and result.graph.number_of_edges() == 1
     labeled, centerline_of_id, _ = map_label_to_centerline(result.graph, label)
     assert (labeled[label] > 0).all()

@@ -1,5 +1,9 @@
-"""The refinement step ``PruneBulges``, which removes leaf branches by the bulge size of Drees et
-al. (2021), as implemented in Voreen (``VesselGraphEdge::getRelativeBulgeSize``)."""
+"""The refinement step ``PruneBulges``, which removes the leaf branches that bulge only a little
+out of the label where they meet the other branches (2D only).
+
+The idea, a bulge size measured in units of the leaf's own radius, is that of Drees et al. (2021)
+and Voreen; the way the leaf is cut from its junction, measured and compared with the vessels of
+the image is pyvane's (``cut_bulge``)."""
 
 from __future__ import annotations
 
@@ -16,69 +20,18 @@ from scipy.spatial import cKDTree
 from pyvane.graph.edit import merge_degree_two_nodes
 from pyvane.graph.label_map import centerline_map_to_edges, map_label_to_centerline
 from pyvane.metrics.edges import smooth_path
-from pyvane.metrics.surface import HALF_VOXEL, _surface_voxels, measure_surface
+from pyvane.metrics.surface import HALF_VOXEL, _surface_voxels
 from pyvane.refinement.base import _pair, _run_and_record, removed_path
 from pyvane.refinement.border import is_border_leaf
 
-# The smallest bulge size of a kept leaf. Drees et al. suggest 1.5 for irregular lymphatic vessels
-# and 3 or more for blood vessels; Voreen's default is 1.0.
-MIN_BULGE_SIZE = 3.0
-# The smallest cut bulge size (``cut_bulge``) of a kept leaf, and the bulge height (length +
-# stretch), in typical vessel radii (``typical_radius``), from which a leaf is kept whatever its
-# bulge size. On 54 leaves of real 2D labels judged by eye, the pair removed 6 of 41 real branches
-# and kept 1 of 13 spurs; a bulge size of 2.5 is needed to remove the teeth that a staircase surface
-# grows when a label is upsampled 2x, and the height rescues most of the short real branches it
-# would remove.
-MIN_CUT_BULGE_SIZE = 2.5
+# The smallest bulge size (``cut_bulge``) of a kept leaf, and the bulge height (length + stretch),
+# in typical vessel radii of the label (``typical_radius``), from which a leaf is kept whatever its
+# bulge size. A bulge size of 2.5 is needed to remove the teeth that a staircase surface grows when
+# a label is upsampled 2x; the height keeps most of the short real branches that this size alone
+# would remove. On 74 leaves of real 2D labels judged by eye, the pair removed 12 of 56 real
+# branches, most of them just below the height, and kept 2 of 18 spurs.
+MIN_BULGE_SIZE = 2.5
 MIN_SALIENT_HEIGHT = 1.5
-
-
-def bulge_size(graph: nx.MultiGraph, tip, parent, data: dict, edge_measures: dict) -> float:
-    """The bulge size of the leaf branch from ``parent`` to ``tip``: how far it reaches beyond the
-    region where it meets the other branches, in units of its own radius.
-
-    It is (length - inner_length + tip_radius) / radius, where
-    - length is the arc length from the tip's center along the skeleton path to the parent's
-      center;
-    - inner_length is the arc length from the first inner point met when walking from the tip
-      (``pyvane.metrics.surface``: its surface voxels touch another edge's voxels) to the parent's
-      center, including the step from the tip's center when that first point is inner; it is 0
-      when no point is inner;
-    - tip_radius is the minimum radius of the path point next to the tip (0 if that point has no
-      surface voxels);
-    - radius is the mean, over the path points with surface voxels, of their mean radius.
-    A leaf none of whose points has surface voxels gets -1, as in Voreen, and is always removable.
-
-    Args:
-        graph: The graph.
-        tip, parent: The leaf's free end and its junction.
-        data: The edge's data, with ``skeleton_path`` stored from the node of smaller index.
-        edge_measures: The edge's entry of ``measure_surface``, in the same order as its path.
-    """
-    ndim = len(graph.nodes[tip]["center"])
-    path = np.asarray(data["skeleton_path"], float).reshape(-1, ndim)
-    measures = {name: np.asarray(values) for name, values in edge_measures.items()}
-    if parent < tip:            # the path is stored from the parent: turn it to start at the tip
-        path = path[::-1]
-        measures = {name: values[::-1] for name, values in measures.items()}
-    valid = measures["surface_count"] > 0
-    if not len(path) or not valid.any():
-        return -1.0
-    tip_center = np.asarray(graph.nodes[tip]["center"], float)
-    parent_center = np.asarray(graph.nodes[parent]["center"], float)
-    begin = np.linalg.norm(path[0] - tip_center)
-    steps = np.linalg.norm(np.diff(path, axis=0), axis=1)
-    end = np.linalg.norm(parent_center - path[-1])
-    length = begin + steps.sum() + end
-    inner = measures["inner"]
-    if inner.any():
-        first_inner = int(np.argmax(inner))
-        inner_length = steps[first_inner:].sum() + end + (begin if first_inner == 0 else 0.0)
-    else:
-        inner_length = 0.0
-    tip_radius = measures["min_radius_vox"][0] if valid[0] else 0.0
-    radius = float(np.mean(measures["mean_radius_vox"][valid]))
-    return float((length - inner_length + tip_radius) / radius)
 
 
 class LeafMaps:
@@ -193,15 +146,15 @@ def _point_mask(voxels: np.ndarray, shape) -> np.ndarray:
     return mask
 
 
-def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps,
-              corner_edges: str = "any") -> dict:
+def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps) -> dict:
     """The bulge size of the leaf from ``parent`` to ``tip``, with the leaf cut at the mouth of the
     bulge (2D only), and its parts.
 
     - Corners: the leaf's voxels (label map) that lie on the label's surface or on the image's side
-      and touch (full neighborhood) a voxel of another edge; with ``corner_edges="junction"`` only
-      the other edges at ``parent`` count. Touching voxels are grouped into corners by full
-      connectivity, and each corner is placed at its voxels' mean. A corner lies on one side of the
+      and touch (full neighborhood) a voxel of another edge, any edge of the graph (taking only the
+      edges at ``parent`` loses the corners of about a fifth of the leaves, where the label map
+      gives the leaf's surroundings to a neighboring vessel). Touching voxels are grouped into
+      corners by full connectivity, and each corner is placed at its voxels' mean. A corner lies on one side of the
       leaf, given by the leaf's direction at its nearest centerline point; on each side the corner
       nearest the parent node is used.
     - Cut point: with a corner on each side, the first point where the leaf's centerline, from the
@@ -266,15 +219,7 @@ def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps,
     offset = np.array([s.start for s in box])
     ids = maps.edge_image[box]
     leaf = ids == leaf_id
-    if corner_edges == "junction":
-        allowed = [maps.id_of_edge.get((min(a, b), max(a, b), k))
-                   for a, b, k in graph.edges(parent, keys=True)]
-        allowed = np.array([i for i in allowed if i is not None and i != leaf_id])
-        other = np.isin(ids, allowed)
-    elif corner_edges == "any":
-        other = (ids != 0) & ~leaf
-    else:
-        raise ValueError(f"corner_edges must be 'any' or 'junction', got {corner_edges!r}")
+    other = (ids != 0) & ~leaf
     touches = ndi.binary_dilation(other, np.ones((3, 3), bool)) & leaf
     image_side = np.zeros(maps.label.shape, bool)
     image_side[[0, -1], :] = image_side[:, [0, -1]] = True
@@ -399,38 +344,30 @@ def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps,
 
 @dataclass(frozen=True)
 class PruneBulges:
-    """Removes the leaf branches whose bulge size (``bulge_size``) is below ``min_bulge_size``.
+    """Removes the leaf branches that bulge only a little out of the label where they meet the
+    other branches (2D only).
 
-    The bulge size of Drees et al. (2021) measures how far a leaf reaches beyond the region where
-    it meets the other branches, relative to its own radius: a short and wide bump is removed, a
-    long or thin one is kept. The region where branches meet comes from the assignment of the
-    label's voxels to the edges (``pyvane.metrics.surface``), so nothing is assumed about the
-    position of the junction node or the vessels' axes there. The measures are taken again on
-    every call, from the current graph.
+    A leaf is measured from its mouth, the line between the two corners where its part of the label
+    meets the other branches' parts on the label's surface: its height is how far it reaches beyond
+    that line, along its centerline and then on to the label's end, and its bulge size is that
+    height in units of the half width of the mouth (``cut_bulge``). A leaf is removed when its bulge
+    size is below ``min_bulge_size`` and its height is below ``min_salient_height`` times the
+    typical vessel radius of the label (``typical_radius``): a short and wide bump on a vessel's
+    side goes, while a long or narrow branch stays, and so does a wide one that is tall compared
+    with the vessels of the image, a salient feature of the label. ``min_salient_height`` None
+    removes every leaf below ``min_bulge_size``. The measures are taken again on every call, from
+    the current graph.
 
-    In each call, at every node of degree three or more, the leaves with a bulge below the
-    threshold are removed, except those that reach a side of the image and point to it
-    (``border.is_border_leaf``, as in ``PruneSpurs``). A node keeps at least two edges: the leaves
-    with the largest bulge are spared for that, as in Voreen. Nodes left with two edges are then
-    merged.
-
-    With ``measure="cut"`` (2D only), the bulge size is ``cut_bulge`` instead: the leaf is cut at
-    the line between the two corners where its voxels meet the other edges' voxels at the label's
-    surface, and only the part beyond the cut counts, for its length and its radius.
-    ``corner_edges`` sets which other edges make corners: any edge ("any") or only those at the
-    leaf's junction ("junction"). With ``min_salient_height`` (cut measure only), a leaf whose
-    bulge height (length + stretch) is at least that many typical vessel radii of the label
-    (``typical_radius``) is kept whatever its bulge size: a long bulge is a salient feature of the
-    label even when it is wide. The settings found for the cut measure are ``MIN_CUT_BULGE_SIZE``
-    and ``MIN_SALIENT_HEIGHT``.
+    In each call, at every node of degree three or more, the leaves to remove are removed, except
+    those that reach a side of the image and point to it (``border.is_border_leaf``, as in
+    ``PruneSpurs``). A node keeps at least two edges: the leaves with the largest bulge size are
+    spared for that, as in Voreen. Nodes left with two edges are then merged.
     """
 
     min_bulge_size: float = MIN_BULGE_SIZE
-    measure: str = "drees"
-    corner_edges: str = "any"
-    min_salient_height: float | None = None
+    min_salient_height: float | None = MIN_SALIENT_HEIGHT
     name: str = field(default="PruneBulges", init=False, repr=False)
-    supported_ndims: tuple = field(default=(2, 3), init=False, repr=False)
+    supported_ndims: tuple = field(default=(2,), init=False, repr=False)
 
     def prepare(self, graph, context):
         pass
@@ -441,9 +378,8 @@ class PruneBulges:
         def run():
             report = []
             changed, removed = _prune_bulges(graph, context.label, context.radius_map,
-                                             self.min_bulge_size, context.keep_rings, report,
-                                             context.elongation, self.measure, self.corner_edges,
-                                             self.min_salient_height)
+                                             self.min_bulge_size, self.min_salient_height,
+                                             context.keep_rings, report, context.elongation)
             context.removed_paths.extend(removed)
             for parent, tip, value in report:
                 measured[(tip,)] = measured[_pair(parent, tip)] = (value, self.min_bulge_size)
@@ -453,21 +389,15 @@ class PruneBulges:
 
 
 def _prune_bulges(graph: nx.MultiGraph, label: np.ndarray, radius_map: np.ndarray,
-                  min_bulge_size: float, keep_rings: bool = True, report: list | None = None,
-                  elongation: float = 1.0, measure: str = "drees",
-                  corner_edges: str = "any",
-                  min_salient_height: float | None = None) -> tuple[bool, list[np.ndarray]]:
+                  min_bulge_size: float, min_salient_height: float | None,
+                  keep_rings: bool = True, report: list | None = None,
+                  elongation: float = 1.0) -> tuple[bool, list[np.ndarray]]:
     """One round of ``PruneBulges`` on the graph, in place: whether anything was removed, and the
     paths of the removed leaves outside the junctions. ``report`` receives (parent, tip, bulge
     size) for every removed leaf."""
-    if measure == "drees":
-        measures = measure_surface(graph, label)
-    elif measure == "cut":
-        maps = LeafMaps(graph, label)
-        salient_height = (min_salient_height * typical_radius(label)
-                          if min_salient_height is not None else np.inf)
-    else:
-        raise ValueError(f"measure must be 'drees' or 'cut', got {measure!r}")
+    maps = LeafMaps(graph, label)
+    salient_height = (min_salient_height * typical_radius(label)
+                      if min_salient_height is not None else np.inf)
     to_delete = []
     for node in list(graph.nodes):
         # the degree counts a loop at the node twice, as it holds two of the node's edge ends
@@ -482,15 +412,11 @@ def _prune_bulges(graph: nx.MultiGraph, label: np.ndarray, radius_map: np.ndarra
                 continue
             if is_border_leaf(graph, tip, node, data, radius_map):
                 continue
-            if measure == "drees":
-                size = bulge_size(graph, tip, node, data, measures[(min(u, v), max(u, v), key)])
-            else:
-                parts = cut_bulge(graph, tip, node, key, maps, corner_edges)
-                size = parts["bulge"]
-                if parts["length"] + parts["stretch"] >= salient_height:
-                    continue
-            if size < min_bulge_size:
-                candidates.append((size, tip, u, v, key))
+            parts = cut_bulge(graph, tip, node, key, maps)
+            if parts["length"] + parts["stretch"] >= salient_height:
+                continue
+            if parts["bulge"] < min_bulge_size:
+                candidates.append((parts["bulge"], tip, u, v, key))
         n_kept = degree - len(candidates)
         candidates.sort(key=lambda candidate: -candidate[0])
         to_delete += candidates[max(0, 2 - n_kept):]
