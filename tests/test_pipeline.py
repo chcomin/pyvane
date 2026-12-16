@@ -1,6 +1,6 @@
-"""pyvane.extract: the stages from the label in order, with the default refiner of the label's
-dimension; the refinement recorded as plain data; the checks against the label's dimension; the
-axial correction in the measures only."""
+"""pyvane.extract: the stages from the label in order (a 2D label regularized first), with the
+default refiner of the label's dimension; the refinement recorded as plain data; the checks
+against the label's dimension; the axial correction in the measures only."""
 
 import json
 from pathlib import Path
@@ -39,6 +39,10 @@ def signature(graph):
 def test_extract_runs_the_stages_with_the_default_refiner(which, label_2d, label_3d):
     label = label_2d if which == "2d" else label_3d
     result = pv.extract(label)
+    if which == "2d":                                    # 3D labels are not regularized yet
+        label = pv.segmentation.regularize_label(label)
+    assert np.array_equal(result.label.data, label.data)
+    assert result.graph.graph["regularized"] == (which == "2d")
     skeleton = skeletonize(label.data, method="lee")
     raw = build(pv.Volume(skeleton, label.spacing))
     refined = pv.refinement.default(label.ndim).run(raw, label)
@@ -60,6 +64,14 @@ def test_refinement_round_trip_through_plain_data(label_2d):
     assert [name for name, _ in record["final_steps"]] == ["MarkBorder", "SplitCrossings", "BridgeGaps"]
     with pytest.raises(ValueError, match="MyStep"):
         pv.refinement.from_dict({"repeated_steps": [["MyStep", {}]], "final_steps": []})
+
+
+def test_regularization_can_be_skipped(label_2d, label_3d):
+    result = pv.extract(label_2d, regularize=False)
+    assert np.array_equal(result.label.data, label_2d.data)
+    assert result.graph.graph["regularized"] is False
+    with pytest.raises(NotImplementedError, match="2D"):
+        pv.extract(label_3d, regularize=True)
 
 
 def test_unmeasured_extraction(label_2d):

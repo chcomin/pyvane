@@ -14,7 +14,10 @@ cited by id (E0nn).
 - **One stage, one module; one job, one function.** Reading, segmentation, skeletonization,
   graph building, refinement and measures are separate stages that can be called on their own.
   `pv.extract` chains the stages from the label to the measured graph; the segmentation stays
-  outside it, because its settings depend on the acquisition and need to be checked by eye.
+  outside it, because its settings depend on the acquisition and need to be checked by eye. The
+  regularization of a 2D label (section 5) has no settings and is the first stage of
+  `pv.extract`, which returns the regularized label so that it can be compared with the label
+  given.
 - **No defaults that depend on the acquisition.** The segmentation's settings are physical
   widths, areas and volumes, so its functions have no defaults; the evaluated values are kept
   as presets (`pyvane.presets`). The refinement's settings are in vessel radii, which carry over
@@ -43,7 +46,7 @@ cited by id (E0nn).
 | `pyvane.volume` | `Volume` (an array with its spacing and metadata), `resample_z`, `require_cubic_voxels` |
 | `pyvane.io` | `read_image` (by suffix), `read_tiff`, `read_lsm`, `read_oib`, `read_czi`; each returns a Volume |
 | `pyvane.presets` | the YAML presets; `names`, `load`, `save` |
-| `pyvane.segmentation` | `local_contrast`, `noise_level`, `sharpen_axially`, `estimate_axial_sigma`, `local_threshold`, `remove_small_components`, `fill_holes` |
+| `pyvane.segmentation` | `local_contrast`, `noise_level`, `sharpen_axially`, `estimate_axial_sigma`, `local_threshold`, `remove_small_components`, `fill_holes`, `regularize_label` |
 | `pyvane.skeletonization` | `skeletonize(label, method)` and one module per method |
 | `pyvane.graph` | `build` (the raw graph), `edit` (merging nodes of degree two, adding edges), `paths` (lengths and paths of voxels), `label_map`, `draw`, `validate` |
 | `pyvane.label_geometry` | measures of the label shared by the refinement and the metrics: the radius map, the elongation, the junction regions, the distance between two paths |
@@ -117,6 +120,46 @@ max_hole_size, axial_sigma=None, ...)` makes a boolean Volume:
 
 The settings used are written to the label's `metadata["segmentation"]`.
 
+### Label regularization
+
+`regularize_label(label)` makes a 2D label stable: a vessel segmented again with slightly
+different voxels should give the same skeleton graph. A thresholded label has a ragged outline,
+which thinning turns into spurs, and where two vessels run side by side and barely touch, a
+ladder: a row of small holes separated by thin rungs, which thins into many short edges and
+junctions. Regularization changes only voxels at the scale of the vessel's width, in four
+steps (`pyvane.segmentation.regularization` defines every term):
+
+1. **Ladder cuts.** A thin hole is a region of background enclosed by the label and at most two
+   voxels wide. Where two thin holes touch only at a corner, the label voxel between them nearer
+   the background is cut, so the holes become one slit; the same is done where such a slit
+   touches other background at a corner. A ladder whose cuts would split a piece of the label
+   (two vessels joined only by the ladder) is left uncut.
+2. **One median** of 3x3 voxels, which may not fill the cuts or the slits.
+3. **Cluster guard.** Each group of voxels the median changed (a cluster) is applied alone to
+   the label and measured by four lengths along paths inside the label: how much it shortens a
+   path (a merge), lengthens one (a break), how deep the voxels it removes reach (a deleted
+   branch), and how long a hole it closes or opens. A cluster any of whose lengths exceeds the
+   local vessel width (twice the largest distance to the background over it, before or after
+   the change), capped at twice the label's mean vessel width (its area over its skeleton's
+   length), goes back. A cap is needed because a fill between two vessels side by side is
+   measured in the region it creates, about as wide as both vessels together. A cluster that
+   would leave a piece of added voxels alone at the image side goes back too.
+4. **Diagonal fill.** A one-voxel hole with background at a corner, a notch pinched off rather
+   than a hole of the vessel, is filled; other one-voxel holes are kept as real small loops.
+
+The label's pieces are never joined or split; a short piece may be deleted whole. On 2,789 real
+2D projections of mouse cortex (label review, 2026-12-16), the guard reverted 2.2% of the
+median's clusters, the raw skeleton graphs had 24% fewer junctions, the skeleton of a projection
+rotated by 45 degrees disagreed with the unrotated one at 3.6% of its voxels instead of 6.8%, and
+a second regularization changed 0.5% of the label's voxels. The presets and the
+refinement's defaults were evaluated on labels without regularization.
+
+Regularization in 3D is not defined yet. The definitions carry over (26-connected label,
+6-connected background, a 3x3x3 median), but a background region enclosed by a 3D label is a
+cavity, not a loop of the vessels, and the 3D presets fill every cavity. The loops of a 3D
+label are tunnels, open to the background outside, which the ladder cuts and the hole length do
+not see.
+
 ## 6. Skeleton and raw graph
 
 `skeletonize(label, method)` offers Lee's thinning (`"lee"`, the default, with the end points
@@ -134,8 +177,8 @@ cluster. Nodes left with two edges are merged. The graph's conventions, which ev
   the path to the other (`graph.paths.arc_length`). Steps add edges with
   `graph.edit.add_path_edge`, which keeps both conventions.
 - `graph.graph` records `ndim`, `spacing`, `unit`, `axial_correction` and `image_shape`; the
-  refinement adds `refinement` (the refiner as plain data), `extract` adds `skeleton_method`, and
-  `measure_edges` adds `elongation` in 3D.
+  refinement adds `refinement` (the refiner as plain data), `extract` adds `regularized` and
+  `skeleton_method`, and `measure_edges` adds `elongation` in 3D.
 
 Every length along a path is computed by one function, `graph.paths.step_lengths`, with the
 voxel size or a z scale as the scale of each axis: `path_length` adds the steps in order,
@@ -262,11 +305,13 @@ groups the ids by edge, and `attribute_image` paints an edge or node attribute o
 
 ## 9. The pipeline
 
-`extract(label, spacing=None, *, skeleton_method="lee", refiner=None, measure_edges=True,
-contrast=None)` skeletonizes the label, builds the raw graph, refines it with the given refiner
-or the default of the label's dimension, and measures its edges. It returns an `Extraction`
-with the skeleton, the raw graph, the refined graph, the decisions and the removed paths. The
-graph records everything needed to repeat the run: the spacing and unit, the axial correction,
+`extract(label, spacing=None, *, regularize=None, skeleton_method="lee", refiner=None,
+measure_edges=True, contrast=None)` regularizes a 2D label (`regularize=None` does so in 2D and
+not in 3D; `False` skips it), skeletonizes the label, builds the raw graph, refines it with the
+given refiner or the default of the label's dimension, and measures its edges. It returns an
+`Extraction` with the label used (regularized or as given), the skeleton, the raw graph, the
+refined graph, the decisions and the removed paths. The graph records everything needed to
+repeat the run: the spacing and unit, the axial correction, whether the label was regularized,
 the refiner and the skeletonization method. A typical 3D run:
 
 ```python

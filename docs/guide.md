@@ -100,7 +100,15 @@ evaluated pipeline, with gap bridging added (E044, E045). There is no confocal 2
 preset = pv.presets.load("apotome_20x_2d", unit=image.unit)
 label = pv.segmentation.local_threshold(image, **preset["segmentation"])
 result = pv.extract(label)
+changed = result.label.data != label.data       # the voxels the regularization changed
 ```
+
+`pv.extract` regularizes a 2D label before thinning it (`pv.segmentation.regularize_label`):
+it smooths the outline by one 3x3 median, cuts ladders between vessels that barely touch, and
+undoes any change larger than the local vessel width, so that the pieces of the label are never
+joined or split. The regularized label is `result.label`, and its
+`metadata["regularization"]` counts what changed. `pv.extract(label, regularize=False)` uses
+the label as given; the presets and the refinement defaults were evaluated that way.
 
 ### Other objectives and records of a run
 
@@ -270,6 +278,8 @@ Z by how many times taller than wide the label is.
 
 ## Known limitations
 
+- **Regularization in 3D.** 3D labels are not regularized: the loops of a 3D label are tunnels,
+  which the ladder cuts do not detect yet.
 - **Real images.** On VessMAP's real projections, the graph finds 55-65% of the manually
   labelled junctions, and 71-81% of its junctions are in the manual labels; two annotators
   agree with each other far better (E044). Faint vessels that annotators draw are missed.
