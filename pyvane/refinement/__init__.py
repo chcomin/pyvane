@@ -8,7 +8,14 @@ from pyvane.refinement.degree_two import MergeDegreeTwo
 from pyvane.refinement.gaps import BridgeGaps
 from pyvane.refinement.hole_loops import MergeHoleLoops
 from pyvane.refinement.junctions import CollapseJunctions
-from pyvane.refinement.refiner import STEPS, Refiner, RefineResult, default, from_dict
+from pyvane.refinement.refiner import (
+    STEPS,
+    Refiner,
+    RefineResult,
+    add_edge_geometry,
+    default,
+    from_dict,
+)
 from pyvane.refinement.spurs import PruneSpurs
 from pyvane.refinement.tips import PlaceLeafTips
 from pyvane.refinement.zbridges import CutDippedZBridges
@@ -30,6 +37,7 @@ __all__ = [
     "RemoveContacts",
     "SplitCrossings",
     "Step",
+    "add_edge_geometry",
     "default",
     "from_dict",
 ]

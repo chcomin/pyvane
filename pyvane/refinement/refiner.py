@@ -12,6 +12,8 @@ from dataclasses import replace as dc_replace
 import networkx as nx
 import numpy as np
 
+from pyvane.label_geometry import junction_trims, skeleton_elongation, vessel_radius_map
+from pyvane.metrics.edges import smoothed_centerline
 from pyvane.refinement.base import Context, Decision
 from pyvane.refinement.border import MarkBorder
 from pyvane.refinement.contacts import RemoveContacts
@@ -24,6 +26,42 @@ from pyvane.refinement.spurs import PruneSpurs
 from pyvane.refinement.tips import PlaceLeafTips
 from pyvane.refinement.zbridges import CutDippedZBridges
 from pyvane.volume import as_volume, require_cubic_voxels
+
+
+def add_edge_geometry(graph: nx.MultiGraph, label) -> None:
+    """Adds to every edge of a graph, in place, the two descriptions of its geometry that the later
+    stages read. ``Refiner.run`` adds them to the graph it returns; this function is for a graph that
+    was not refined. Each edge gets:
+
+    - ``smoothed_path``: the edge's centerline from the center of node min(u, v), along its
+      skeleton path, to the center of the other node, smoothed along the path
+      (``pyvane.metrics.edges.smoothed_centerline``), an (n, ndim) array in voxel coordinates.
+      ``pyvane.metrics.measure_edges`` measures the lengths and the radius statistics on it, and
+      the measures of regions of interest and ``line_fit_tortuosity`` read it.
+    - ``junction_trim``: the numbers of voxels of ``skeleton_path`` that lie inside the junction
+      regions at its start and at its end, 0 at an end that is not a junction
+      (``pyvane.label_geometry.junction_trims``).
+
+    The label's elongation, which sets the smoothing and the height of the junction regions, is
+    measured at the graph's skeleton paths (``label_geometry.skeleton_elongation``) and recorded in
+    ``graph.graph["elongation"]``.
+
+    Args:
+        graph: The graph, changed in place.
+        label: The binary label the graph was made from, an array or a Volume.
+    """
+    label = np.asarray(as_volume(label).data, bool)
+    radius_map = vessel_radius_map(label)
+    elongation = skeleton_elongation(label, radius_map, graph)
+    _add_edge_geometry(graph, radius_map, elongation)
+    graph.graph["elongation"] = float(elongation)
+
+
+def _add_edge_geometry(graph: nx.MultiGraph, radius_map: np.ndarray, elongation: float) -> None:
+    """The method of ``add_edge_geometry``, with the label's radius map and elongation given."""
+    for u, v, key, data in graph.edges(keys=True, data=True):
+        data["smoothed_path"] = smoothed_centerline(graph, u, v, key, elongation)
+        data["junction_trim"] = junction_trims(graph, u, v, key, radius_map, elongation)
 
 
 @dataclass
@@ -148,7 +186,9 @@ class Refiner:
 
         Returns:
             The refined graph, with ``graph.graph`` also recording the refiner (``"refinement"``, as
-            ``to_dict`` gives it), the spacing, its unit, the axial correction and the image shape.
+            ``to_dict`` gives it), the spacing, its unit, the axial correction, the image shape and
+            the label's elongation (``"elongation"``, ``Context.elongation``), and each edge its
+            ``smoothed_path`` and ``junction_trim`` (``add_edge_geometry``).
         """
         vol = as_volume(label, spacing)
         self.check(vol.ndim)
@@ -182,9 +222,10 @@ class Refiner:
                 decisions += made
             if callback is not None:
                 callback(step.name, graph, made)
+        _add_edge_geometry(graph, context.radius_map, context.elongation)
         graph.graph.update({"refinement": self.to_dict(), "ndim": vol.ndim, "spacing": vol.spacing,
                             "unit": vol.unit, "axial_correction": vol.axial_correction,
-                            "image_shape": vol.shape})
+                            "image_shape": vol.shape, "elongation": float(context.elongation)})
         return RefineResult(graph, decisions, n_passes, context.removed_paths)
 
     def to_dict(self) -> dict:

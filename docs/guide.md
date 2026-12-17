@@ -242,9 +242,13 @@ Z by how many times taller than wide the label is.
 ## Measures
 
 - **Lengths and radii** are measured on a smoothed centerline (`pv.metrics.measure_edges`), in
-  the unit of the spacing.
-  Length densities are within 2% of the true ones on the Apotome stacks and 7-12% high on
-  confocal.
+  the unit of the spacing. The refinement stores the centerline on each edge (`smoothed_path`);
+  `measure_edges` only adds measures and leaves the nodes and paths as they are. A vessel end's
+  centerline stops where the skeleton stops, about one radius before the end of the label, so
+  each free end shortens its vessel by about one radius.
+  Length densities were within 2% of the true ones on the Apotome stacks and 7-12% high on
+  confocal, measured when the free ends were still continued to the end of the label; without
+  that continuation, total lengths are 0.6-3% lower on real 2D and 3D labels.
 - **Radii are too large**: the radius is the label's half-width, which is larger than the
   vessel's by 16-51% in 3D (E036) and 14-41% in 2D (E044), depending on the objective and the
   threshold. Compare radii between images of one objective and threshold, not as absolute
@@ -270,9 +274,9 @@ Z by how many times taller than wide the label is.
   ROI image.
 - **Junctions.** The region of each junction is the set of points closer to its center than its
   radius, with Z distances divided by the label's elongation
-  (`pyvane.label_geometry.inside_junction`). `measure_edges` records it on the graph: the
-  junction's `radius`, and on each edge the skeleton voxels inside the junctions (`junction_trim`)
-  and the length outside them (`length_outside_junctions`). The radius statistics of the edges
+  (`pyvane.label_geometry.inside_junction`). The refinement records on each edge the skeleton
+  voxels inside the junctions (`junction_trim`), and `measure_edges` the junction's `radius` and
+  the length of each edge outside the junctions (`length_outside_junctions`). The radius statistics of the edges
   leave the junction regions out, and `pv.graph.map_label_to_centerline(..., junctions=True)`
   assigns the label around them to the junctions.
 

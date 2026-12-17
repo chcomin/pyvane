@@ -9,6 +9,7 @@ import numpy as np
 
 from pyvane.graph.paths import cumulative_lengths, path_length
 from pyvane.metrics.edges import corrected_spacing
+from pyvane.metrics.network import smoothed_paths
 
 
 def line_fit_tortuosity(graph: nx.MultiGraph, scale: float, exclude_ends: bool = True) -> float:
@@ -24,14 +25,13 @@ def line_fit_tortuosity(graph: nx.MultiGraph, scale: float, exclude_ends: bool =
     how long the edge is.
 
     Args:
-        graph: A graph measured by ``measure_edges``.
+        graph: A refined graph, whose edges have a ``smoothed_path``.
         scale: The size of the window, in the unit of the spacing. Smaller values capture fine local
             bends; larger values only broad changes of direction.
         exclude_ends: Whether the points near the ends of an edge, where the window would extend
             beyond the edge, are left out.
     """
-    if any("smoothed_path" not in d for *_, d in graph.edges(data=True)):
-        raise ValueError("the graph's edges are not measured; run pyvane.metrics.measure_edges first")
+    smoothed_paths(graph)          # an error when the graph has no smoothed paths
     return _tortuosity(graph, scale, scale / 2**0.5, graph_reduction_func=_mean,
                        path_reduction_func=_mean, spacing=corrected_spacing(graph),
                        exclude_ends=exclude_ends, path_attr="smoothed_path")

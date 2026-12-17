@@ -12,14 +12,19 @@ from pyvane.graph import build
 from pyvane.metrics.edges import smooth_path
 from pyvane.skeletonization import skeletonize
 
-MEASURED_ATTRIBUTES = {"mean_radius", "min_radius", "max_radius", "radii", "smoothed_path",
-                       "length", "length_outside_junctions", "junction_trim", "tortuosity"}
+MEASURED_ATTRIBUTES = {"mean_radius", "min_radius", "max_radius", "radii", "length",
+                       "length_outside_junctions", "tortuosity"}
 T_SEGMENTS = [((8, 20, 5), (8, 20, 75)), ((8, 20, 40), (8, 55, 40))]
 
 
-def graph_of(img, spacing=(1.0, 1.0, 1.0)):
+def graph_of(img, spacing=(1.0, 1.0, 1.0), geometry=True):
+    """The refined graph of a label's skeleton, without the smoothed paths and junction trims that
+    the refinement adds (``add_edge_geometry``) when ``geometry`` is False."""
     graph = pyvane2_graph(skeletonize(img), img)
     graph.graph["spacing"] = spacing
+    if not geometry:
+        for *_, data in graph.edges(data=True):
+            del data["smoothed_path"], data["junction_trim"]
     return graph
 
 
@@ -41,7 +46,35 @@ def test_measure_edges_writes_its_attributes():
     for *_, data in graph.edges(data=True):
         assert MEASURED_ATTRIBUTES <= set(data)
         assert len(data["radii"]) == len(data["skeleton_path"])
-        assert np.asarray(data["smoothed_path"]).shape[1] == 3
+
+
+def test_measure_edges_adds_only_measures():
+    """Without stored smoothed paths, measure_edges computes them, gives the same measures, and
+    adds nothing but the measures; the nodes and paths are not changed."""
+    img = draw((17, 60, 80), T_SEGMENTS, 3)
+    with_geometry, without = graph_of(img), graph_of(img, geometry=False)
+    before = {(u, v, k): set(d) for u, v, k, d in without.edges(keys=True, data=True)}
+    centers = dict(without.nodes(data="center"))
+    metrics.measure_edges(with_geometry, img)
+    metrics.measure_edges(without, img)
+    for u, v, k, data in without.edges(keys=True, data=True):
+        assert set(data) == before[(u, v, k)] | MEASURED_ATTRIBUTES
+        assert data["length"] == pytest.approx(with_geometry[u][v][k]["length"])
+        assert data["mean_radius"] == pytest.approx(with_geometry[u][v][k]["mean_radius"])
+    assert dict(without.nodes(data="center")) == centers
+
+
+def test_refinement_adds_smoothed_paths_and_junction_trims():
+    img = draw((17, 60, 80), T_SEGMENTS, 3)
+    refined = pv.refinement.default(3).run(build(skeletonize(img)), pv.Volume(img, (1.0, 1.0, 1.0))).graph
+    assert "elongation" in refined.graph
+    for u, v, k, data in refined.edges(keys=True, data=True):
+        smoothed = np.asarray(data["smoothed_path"])
+        assert smoothed.shape[1] == 3
+        # from the center of node min(u, v) to the center of the other node
+        np.testing.assert_allclose(smoothed[0], refined.nodes[min(u, v)]["center"])
+        np.testing.assert_allclose(smoothed[-1], refined.nodes[max(u, v)]["center"])
+        assert len(data["junction_trim"]) == 2
 
 
 @pytest.mark.parametrize("seg", [((8, 20, 5), (8, 20, 75)),       # along x
@@ -53,8 +86,9 @@ def test_tube_length_radius_and_tortuosity(seg):
     metrics.measure_edges(graph, img)
     (_, _, data), = list(graph.edges(data=True))
     true_length = np.linalg.norm(np.subtract(seg[1], seg[0]))
-    # the label of a tube with round caps is 2 radii longer than its axis
-    assert data["length"] == pytest.approx(true_length + 6, abs=2.0)
+    # the label of a tube with round caps is 2 radii longer than its axis; its skeleton, and so the
+    # smoothed centerline, ends inside each cap, between the axis's end and the cap's end
+    assert true_length - 2.0 <= data["length"] <= true_length + 2 * 3
     # the distance to the nearest background voxel center is within a voxel of r
     assert 3.0 - 0.5 <= data["mean_radius"] <= 3.0 + 1.0
     assert data["min_radius"] <= data["mean_radius"] <= data["max_radius"]
@@ -125,9 +159,10 @@ def test_line_fit_tortuosity_without_long_enough_edges_is_nan():
 
 def test_smoothing_lowers_the_line_fit_tortuosity_of_a_straight_diagonal_tube():
     img = draw((17, 60, 80), [((8, 5, 5), (8, 35, 75))], 3)
-    graph = graph_of(img)
-    with pytest.raises(ValueError, match="measure_edges"):
+    graph = graph_of(img, geometry=False)
+    with pytest.raises(ValueError, match="add_edge_geometry"):
         metrics.line_fit_tortuosity(graph, scale=5)
+    pv.refinement.add_edge_geometry(graph, img)
     metrics.measure_edges(graph, img)
     # the same measure on the voxel path (a staircase)
     from pyvane.metrics.line_fit_tortuosity import _mean, _tortuosity

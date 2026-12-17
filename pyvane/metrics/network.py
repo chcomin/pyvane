@@ -200,10 +200,19 @@ def _inside(roi: np.ndarray, points: np.ndarray) -> np.ndarray:
     return roi[tuple(voxels.T)]
 
 
-def _smoothed_paths(graph: nx.MultiGraph) -> list[np.ndarray]:
+def _require_measured(graph: nx.MultiGraph) -> None:
+    if any("length" not in d for *_, d in graph.edges(data=True)):
+        raise ValueError("the graph's edges are not measured; run pyvane.metrics.measure_edges first")
+
+
+def smoothed_paths(graph: nx.MultiGraph) -> list[np.ndarray]:
+    """The ``smoothed_path`` of every edge, which the refinement adds; an error for a graph without
+    them (``pyvane.refinement.add_edge_geometry`` adds them to a graph that was not refined).
+    """
     paths = [d.get("smoothed_path") for *_, d in graph.edges(data=True)]
     if any(p is None for p in paths):
-        raise ValueError("the graph's edges are not measured; run pyvane.metrics.measure_edges first")
+        raise ValueError("the graph's edges have no smoothed_path, which the refinement adds; for a "
+                         "graph that was not refined, run pyvane.refinement.add_edge_geometry first")
     return paths
 
 
@@ -211,9 +220,10 @@ def _edge_lengths(graph: nx.MultiGraph, roi) -> np.ndarray:
     """The length of each edge: its ``length``, or with ``roi`` the length of the segments of its
     smoothed path whose end point lies in the region.
     """
-    paths = _smoothed_paths(graph)
+    _require_measured(graph)
     if roi is None:
         return np.array([d["length"] for *_, d in graph.edges(data=True)], float)
+    paths = smoothed_paths(graph)
     roi = _roi_mask(graph, roi)
     spacing = np.asarray(corrected_spacing(graph))
     lengths = []

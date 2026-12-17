@@ -177,8 +177,12 @@ cluster. Nodes left with two edges are merged. The graph's conventions, which ev
   the path to the other (`graph.paths.arc_length`). Steps add edges with
   `graph.edit.add_path_edge`, which keeps both conventions.
 - `graph.graph` records `ndim`, `spacing`, `unit`, `axial_correction` and `image_shape`; the
-  refinement adds `refinement` (the refiner as plain data), `extract` adds `regularized` and
-  `skeleton_method`, and `measure_edges` adds `elongation` in 3D.
+  refinement adds `refinement` (the refiner as plain data) and `elongation`, and `extract` adds
+  `regularized` and `skeleton_method`.
+- The refinement ends by adding to every edge `smoothed_path`, its centerline from center to
+  center smoothed along the path, and `junction_trim`, the numbers of its path voxels inside the
+  junction regions at its two ends (`refinement.add_edge_geometry`, which does the same for a
+  graph that was not refined). Nothing after the refinement changes the graph's nodes or paths.
 
 Every length along a path is computed by one function, `graph.paths.step_lengths`, with the
 voxel size or a z scale as the scale of each axis: `path_length` adds the steps in order,
@@ -271,17 +275,20 @@ E051) are options: each helps on some data and makes wrong cuts on other data.
 
 ## 8. Measures
 
-`measure_edges(graph, label)` measures every edge in place, in the unit of the spacing with the
-axial correction applied:
+`measure_edges(graph, label)` adds the measures of every edge, in the unit of the spacing with
+the axial correction applied, and changes nothing else in the graph:
 
-- The centerline is smoothed along the path by a Gaussian (wider in labels taller than wide),
-  since a path of voxels is a staircase whose length is 7 to 11% too long; the ends of leaf
-  edges are continued straight to the label's surface, where the skeleton stops about one radius
-  short. The smoothed centerline is `smoothed_path`, in voxel coordinates, and its length
-  `length` (E036; in 2D, E044).
+- Lengths are measured on `smoothed_path`, since a path of voxels is a staircase whose length is
+  7 to 11% too long (E036; in 2D, E044). The path runs from node center to node center, so a
+  leaf ends where the skeleton ends, about one radius before the end of the vessel in the label.
+  Earlier versions continued leaf ends straight to the label's surface; the direction of a
+  skeleton's end is unstable (an end often forks toward the corners of a blunt vessel end), and
+  the continued path no longer ended at the node, so the continuation was removed (2026-12-17).
+  A graph without `smoothed_path` is measured on smoothed paths computed on the fly and not
+  stored.
 - The radius at each point is the distance to the background within its slice; `mean_radius`,
   `min_radius` and `max_radius` leave the junction regions out. Each node gets the `radius` of
-  its junction region, and each edge `junction_trim` and `length_outside_junctions`.
+  its junction region, and each edge `length_outside_junctions`.
 - `tortuosity` is the edge's length divided by the distance between its ends.
 - A 2D graph is measured through a 3D graph of one slice.
 

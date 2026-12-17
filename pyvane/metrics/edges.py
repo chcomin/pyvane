@@ -4,14 +4,13 @@ import networkx as nx
 import numpy as np
 from scipy import ndimage as ndi
 
-from pyvane.graph.paths import index_back_along, path_length, step_lengths
+from pyvane.graph.paths import path_length, step_lengths
 from pyvane.label_geometry import (
     MAX_RADIUS,
     inplane_distance_to_background,
     inside_junction,
     is_junction,
     junction_radius,
-    junction_trims,
     skeleton_elongation,
 )
 from pyvane.volume import Volume, require_cubic_voxels
@@ -21,15 +20,15 @@ MIN_RADIUS = 0.5
 
 def measure_edges(graph: nx.MultiGraph, label) -> None:
     """Measures the length, radius and tortuosity of every edge of a refined graph, in place, in 2D
-    or 3D.
+    or 3D. It adds the measures listed below and changes nothing else in the graph.
 
-    The length is measured on a smoothed centerline rather than on the skeleton's voxels. A path of
+    The length is measured on the smoothed centerline that the refinement stores as
+    ``smoothed_path`` (``smoothed_centerline``), rather than on the skeleton's voxels: a path of
     voxels is a staircase, whose length overestimates the vessel's by 7 to 11 percent and its
-    tortuosity by 11 to 14 percent on exact masks; smoothing the coordinates along the path with a
-    Gaussian removes this. In labels that the blur along z makes taller than wide, the
-    path also wanders up and down inside the label and is smoothed more (``auto_sigma``). The
-    skeleton of a vessel that ends inside the image stops about one radius before the end of the
-    label, so the ends of leaf edges are continued in a straight line to the label's surface.
+    tortuosity by 11 to 14 percent on exact masks. For a graph that was not refined, the smoothed
+    centerline is computed here and not stored. The centerline runs from node center to node
+    center, so a leaf edge ends where the skeleton ends, about one radius before the end of the
+    vessel in the label.
 
     The radius is the distance to the background within the voxel's slice. Whatever the vessel's
     orientation, a tilted tube cuts every slice in an ellipse whose smaller half-axis is the tube's
@@ -41,36 +40,31 @@ def measure_edges(graph: nx.MultiGraph, label) -> None:
     meet, and the radius there is the blob's, not a vessel's. The radius statistics leave the
     junction regions out. The region is the one ``pyvane.label_geometry.inside_junction`` defines,
     which the refinement and the label map also use: the points closer to the junction's center
-    than its radius, with distances along z divided by the label's elongation.
+    than its radius, with distances along z divided by the label's elongation
+    (``graph.graph["elongation"]``, which the refinement records, or measured here).
 
     A 2D graph is measured by lifting it to a 3D graph of one slice.
 
     Lengths and radii are in the unit of the spacing. Each node gets ``radius``, the radius of its
     junction region (``pyvane.label_geometry.junction_radius``). Each edge gets:
 
-    - ``smoothed_path``: the smoothed centerline, an (n, ndim) array in voxel coordinates from the
-      center of node min(u, v) to the center of node max(u, v), with leaf ends extended to the
-      label's surface;
-    - ``length``: the length of ``smoothed_path``;
-    - ``length_outside_junctions``: the length of the parts of ``smoothed_path`` outside the
+    - ``length``: the length of the smoothed centerline;
+    - ``length_outside_junctions``: the length of the parts of the smoothed centerline outside the
       junction regions at its ends;
-    - ``junction_trim``: the numbers of voxels of ``skeleton_path`` that lie inside the junction
-      regions at its start and at its end, 0 at an end that is not a junction
-      (``pyvane.label_geometry.junction_trims``);
     - ``radii``: the radius at each voxel of ``skeleton_path`` (NaN outside the label);
-    - ``mean_radius``, ``min_radius``, ``max_radius``: statistics of the radius along
-      ``smoothed_path``, leaving out the points inside the junction regions;
+    - ``mean_radius``, ``min_radius``, ``max_radius``: statistics of the radius along the smoothed
+      centerline, leaving out the points inside the junction regions;
     - ``tortuosity``: ``length`` divided by the distance between the two ends (NaN for an edge from
       a node to itself).
 
     The voxel size is the label's ``corrected_spacing`` when the label is a Volume (the z spacing
     multiplied by the axial correction), and otherwise the one the graph records
     (``corrected_spacing``). The voxels themselves must be cubes before the axial correction
-    (``pyvane.volume.require_cubic_voxels``): the smoothing, the junction regions and the extension
-    of the tips work in voxels.
+    (``pyvane.volume.require_cubic_voxels``): the smoothing and the junction regions work in
+    voxels.
 
     Args:
-        graph: The refined graph (``pyvane.refinement``), changed in place.
+        graph: The refined graph (``pyvane.refinement``), to which the measures are added.
         label: The binary label the graph was made from, a Volume or an array.
     """
     if isinstance(label, Volume):
@@ -136,6 +130,17 @@ def auto_sigma(elongation: float) -> float:
     return max(1.0, 0.5 * elongation)
 
 
+
+def smoothed_centerline(graph: nx.MultiGraph, u, v, key, elongation: float = 1.0) -> np.ndarray:
+    """The smoothed centerline of an edge, which ``Refiner.run`` stores as ``smoothed_path``: the
+    points from the center of node min(u, v), along the skeleton path, to the center of the other
+    node (``edge_centerline``), smoothed along the path by a Gaussian of ``auto_sigma(elongation)``
+    points. A path of voxels is a staircase, whose length overestimates the vessel's; the smoothing
+    removes this, and smooths more the paths that wander up and down in labels taller than wide.
+    The two ends stay on the node centers.
+    """
+    return smooth_path(edge_centerline(graph, u, v, key), auto_sigma(elongation))
+
 def point_radii(points: np.ndarray, label: np.ndarray, inplane_distance: np.ndarray) -> np.ndarray:
     """The in-plane radius at each point, read at the nearest voxel; NaN for points outside the
     label.
@@ -158,60 +163,13 @@ def _radius_stats(radii: np.ndarray, outside_junctions: np.ndarray) -> tuple[flo
     return float(np.nanmean(selected)), float(np.nanmin(selected)), float(np.nanmax(selected))
 
 
-def _extend_to_label_surface(points: np.ndarray, label: np.ndarray, max_distance: float,
-                             direction_length: float = 5.0, step: float = 0.5) -> np.ndarray | None:
-    """Point where the path, continued straight beyond its last point, leaves the label or the
-    image.
-
-    The direction is that of the last ``direction_length`` voxels of the path, measured along it
-    (``pyvane.graph.paths.index_back_along``). Returns None if the path cannot be continued (no
-    direction, or the next step is already outside the label).
-
-    Args:
-        points: (n, 3) path ending at the tip to extend.
-        label: The binary image.
-        max_distance: Maximum extension (voxels).
-        direction_length: The length of the end of the path over which the direction is measured
-            (voxels).
-        step: Step of the march along the direction (voxels).
-    """
-    tip = points[-1]
-    direction = tip - points[index_back_along(points, direction_length)]
-    norm = np.linalg.norm(direction)
-    if norm < 1e-6 or max_distance <= 0:
-        return None
-    direction = direction / norm
-    shape = np.array(label.shape)
-    distance = 0.0
-    while distance + step <= max_distance:
-        voxel = np.round(tip + (distance + step) * direction).astype(int)
-        if np.any(voxel < 0) or np.any(voxel >= shape) or not label[tuple(voxel)]:
-            break
-        distance += step
-    return tip + distance * direction if distance > 0 else None
-
-
-def _extend_leaf_tips(graph: nx.MultiGraph, points: np.ndarray, first_node, last_node,
-                      label: np.ndarray, max_distance: float) -> np.ndarray:
-    """Continues the ends of the path that are leaves (degree 1) to the label surface."""
-    if graph.degree(last_node) == 1:
-        new_end = _extend_to_label_surface(points, label, max_distance)
-        if new_end is not None:
-            points = np.vstack([points, new_end[None]])
-    if graph.degree(first_node) == 1:
-        new_start = _extend_to_label_surface(points[::-1], label, max_distance)
-        if new_start is not None:
-            points = np.vstack([new_start[None], points])
-    return points
-
-
 def _measure_edge(graph: nx.MultiGraph, u, v, key, points: np.ndarray, point_radius: np.ndarray,
                   node_radius: dict, label: np.ndarray, inplane_distance: np.ndarray,
-                  elongation: float, extend_tips: bool, spacing) -> dict:
-    """The geometry of one edge, as the attributes described in ``measure_edges``.
+                  elongation: float, spacing) -> dict:
+    """The measures of one edge, as the attributes described in ``measure_edges``.
 
     Args:
-        points: The edge's smoothed path, before its leaf ends are extended.
+        points: The edge's smoothed centerline (``smoothed_path``).
         point_radius: The in-plane radius at each of ``points``, in voxels.
         node_radius: The radius of every node's junction region, in voxels
             (``label_geometry.junction_radius``).
@@ -222,22 +180,13 @@ def _measure_edge(graph: nx.MultiGraph, u, v, key, points: np.ndarray, point_rad
     # in-plane radii are distances within a z slice
     radius_scale = float(np.mean(np.asarray(spacing, float)[1:]))
 
-    def outside_junctions(pts):
-        outside = np.ones(len(pts), bool)
-        for node in {first_node, last_node}:
-            if is_junction(graph, node):
-                outside &= ~inside_junction(pts, graph.nodes[node]["center"], node_radius[node],
-                                            elongation)
-        return outside
+    outside = np.ones(len(points), bool)
+    for node in {first_node, last_node}:
+        if is_junction(graph, node):
+            outside &= ~inside_junction(points, graph.nodes[node]["center"], node_radius[node],
+                                        elongation)
+    mean_radius, min_radius, max_radius = _radius_stats(point_radius, outside)
 
-    mean_radius, min_radius, max_radius = _radius_stats(point_radius, outside_junctions(points))
-
-    # The skeleton stops about one radius before the end of a vessel
-    if extend_tips and not is_loop and np.isfinite(mean_radius):
-        points = _extend_leaf_tips(graph, points, first_node, last_node, label,
-                                   max_distance=2 * mean_radius)
-
-    outside = outside_junctions(points)
     steps = step_lengths(points, spacing)
     length = path_length(points, spacing)
     end_to_end = path_length(points[[0, -1]], spacing)
@@ -246,42 +195,37 @@ def _measure_edge(graph: nx.MultiGraph, u, v, key, points: np.ndarray, point_rad
     else:
         tortuosity = length / end_to_end
     path = np.asarray(graph[u][v][key]["skeleton_path"]).reshape(-1, 3)
-    return {"smoothed_path": points,
-            "radii": point_radii(path, label, inplane_distance) * radius_scale,
+    return {"radii": point_radii(path, label, inplane_distance) * radius_scale,
             "mean_radius": mean_radius * radius_scale,
             "min_radius": min_radius * radius_scale,
             "max_radius": max_radius * radius_scale,
             "length": length,
             "length_outside_junctions": float(steps[outside[:-1] & outside[1:]].sum()),
-            "junction_trim": junction_trims(graph, u, v, key, inplane_distance, elongation),
             "tortuosity": tortuosity}
 
 
 def _measure_edges(graph: nx.MultiGraph, label: np.ndarray, spacing=None,
-                   inplane_distance: np.ndarray | None = None, elongation: float | None = None,
-                   sigma: float | str = "auto", extend_tips: bool = True) -> None:
-    """Writes the measured geometry of every edge and the radius of every node, in place (the method
-    of ``measure_edges``).
+                   inplane_distance: np.ndarray | None = None,
+                   elongation: float | None = None) -> None:
+    """Writes the measures of every edge and the radius of every node, in place (the method of
+    ``measure_edges``).
 
     Args:
-        graph: The graph, with node ``center`` and edge ``skeleton_path`` attributes.
+        graph: The graph, with node ``center`` and edge ``skeleton_path`` attributes, and
+            ``smoothed_path`` when it was refined.
         label: The 2D or 3D binary label the graph was made from.
         spacing: The voxel size, one value per axis (None for 1 along every axis).
         inplane_distance: The distance to the background within each slice
             (``label_geometry.inplane_distance_to_background``); computed when None.
         elongation: The label's elongation (``label_geometry.label_elongation``); when None, read
-            from ``graph.graph["elongation"]`` or measured at the edge paths. In 3D it is stored in
-            ``graph.graph["elongation"]``.
-        sigma: The smoothing in points, or "auto" (``auto_sigma``).
-        extend_tips: Whether the ends of leaf edges are continued to the label's surface, by at most
-            two mean radii.
+            from ``graph.graph["elongation"]`` or measured at the edge paths.
     """
     if spacing is None:
         spacing = (1.0,) * np.ndim(label)
     if len(spacing) != np.ndim(label):
         raise ValueError(f"spacing {tuple(spacing)} does not match a {np.ndim(label)}D image")
     if np.ndim(label) == 2:
-        _measure_edges_2d(graph, label, spacing, inplane_distance, sigma, extend_tips)
+        _measure_edges_2d(graph, label, spacing, inplane_distance)
         return
     if inplane_distance is None:
         inplane_distance = inplane_distance_to_background(label)
@@ -289,25 +233,24 @@ def _measure_edges(graph: nx.MultiGraph, label: np.ndarray, spacing=None,
         elongation = graph.graph.get("elongation")
     if elongation is None:
         elongation = skeleton_elongation(label, inplane_distance, graph)
-    graph.graph["elongation"] = float(elongation)
-    if sigma == "auto":
-        sigma = auto_sigma(elongation)
-    points = {(u, v, key): smooth_path(edge_centerline(graph, u, v, key), sigma)
-              for u, v, key in graph.edges(keys=True)}
+    points = {}
+    for u, v, key, data in graph.edges(keys=True, data=True):
+        stored = data.get("smoothed_path")
+        points[(u, v, key)] = (np.asarray(stored, float) if stored is not None
+                               else smoothed_centerline(graph, u, v, key, elongation))
     point_radius = {edge: point_radii(p, label, inplane_distance) for edge, p in points.items()}
     node_radius = {node: junction_radius(graph, node, inplane_distance) for node in graph.nodes}
     for u, v, key in graph.edges(keys=True):
-        geometry = _measure_edge(graph, u, v, key, points[(u, v, key)], point_radius[(u, v, key)],
-                                 node_radius, label, inplane_distance, elongation, extend_tips,
-                                 spacing)
-        graph[u][v][key].update(geometry)
+        measures = _measure_edge(graph, u, v, key, points[(u, v, key)], point_radius[(u, v, key)],
+                                 node_radius, label, inplane_distance, elongation, spacing)
+        graph[u][v][key].update(measures)
     radius_scale = float(np.mean(np.asarray(spacing, float)[1:]))
     for node, radius in node_radius.items():
         graph.nodes[node]["radius"] = radius * radius_scale
 
 
 MEASURED_ATTRIBUTES = ("radii", "mean_radius", "min_radius", "max_radius", "length",
-                       "length_outside_junctions", "junction_trim", "tortuosity")
+                       "length_outside_junctions", "tortuosity")
 
 
 def lift_to_one_slice(graph: nx.MultiGraph) -> nx.MultiGraph:
@@ -319,23 +262,23 @@ def lift_to_one_slice(graph: nx.MultiGraph) -> nx.MultiGraph:
         lifted.add_node(node, **{**data, "center": np.r_[0, np.asarray(data["center"])]})
     for u, v, key, data in graph.edges(keys=True, data=True):
         path = np.asarray(data["skeleton_path"]).reshape(-1, 2)
-        lifted_path = np.column_stack([np.zeros(len(path), path.dtype), path])
-        lifted.add_edge(u, v, key, **{**data, "skeleton_path": lifted_path})
+        lifted_data = {**data, "skeleton_path": np.column_stack([np.zeros(len(path), path.dtype), path])}
+        if data.get("smoothed_path") is not None:
+            smoothed = np.asarray(data["smoothed_path"], float).reshape(-1, 2)
+            lifted_data["smoothed_path"] = np.column_stack([np.zeros(len(smoothed)), smoothed])
+        lifted.add_edge(u, v, key, **lifted_data)
     return lifted
 
 
-def _measure_edges_2d(graph: nx.MultiGraph, label: np.ndarray, spacing, inplane_distance, sigma,
-                      extend_tips: bool) -> None:
-    """Measures a 2D graph through a 3D graph of one slice, and copies the results back."""
+def _measure_edges_2d(graph: nx.MultiGraph, label: np.ndarray, spacing, inplane_distance) -> None:
+    """Measures a 2D graph through a 3D graph of one slice, and copies the measures back."""
     lifted = lift_to_one_slice(graph)
     if inplane_distance is not None:
         inplane_distance = np.asarray(inplane_distance)[None]
     _measure_edges(lifted, np.asarray(label)[None], (1.0, *np.asarray(spacing, float)),
-                   inplane_distance=inplane_distance, elongation=1.0, sigma=sigma,
-                   extend_tips=extend_tips)
+                   inplane_distance=inplane_distance, elongation=1.0)
     for u, v, key, data in lifted.edges(keys=True, data=True):
         target = graph[u][v][key]
-        target["smoothed_path"] = data["smoothed_path"][:, 1:]
         for name in MEASURED_ATTRIBUTES:
             target[name] = data[name]
     for node, radius in lifted.nodes(data="radius"):
