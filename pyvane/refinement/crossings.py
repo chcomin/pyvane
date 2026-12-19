@@ -10,7 +10,7 @@ import numpy as np
 from skimage.draw import line
 
 from pyvane.graph.edit import add_path_edge
-from pyvane.graph.paths import arc_length, loop_erased, oriented_points, shortest_voxel_path
+from pyvane.graph.paths import arc_length, without_retracing, oriented_points, shortest_voxel_path
 from pyvane.refinement.base import Decision
 
 CANDIDATE_REACH = 1.0     # sums of the two radii
@@ -199,7 +199,7 @@ def _split_crossings(graph: nx.MultiGraph, label: np.ndarray, edt: np.ndarray,
         # (``_join``), so the new paths do not run back over the arms' common voxels
         for a, b in pairs:
             pa, pb = _outside(a, center, big), _outside(b, center, big)
-            through = loop_erased(np.round(np.vstack([
+            through = without_retracing(np.round(np.vstack([
                 pa[::-1], _join(pa[0], center_voxel, label)[1:],
                 _join(center_voxel, pb[0], label)[1:-1], pb])).astype(int))
             add_path_edge(graph, a.outer, b.outer, through[1:-1], crossing=True)
@@ -208,7 +208,7 @@ def _split_crossings(graph: nx.MultiGraph, label: np.ndarray, edt: np.ndarray,
             pa = _outside(a, center, big)
             join = _join(center_voxel, pa[0], label)[:-1]
             joins.append(join)
-            points = loop_erased(np.round(np.vstack([join, pa])).astype(int))
+            points = without_retracing(np.round(np.vstack([join, pa])).astype(int))
             add_path_edge(graph, new_center, a.outer, points[1:-1])
         if rest:
             # the new node stands for the candidate's nodes and the joins to its arms

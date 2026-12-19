@@ -8,7 +8,7 @@ import networkx as nx
 import numpy as np
 
 from pyvane.graph.edit import edge_flags
-from pyvane.graph.paths import arc_length, cumulative_lengths, loop_erased, scalar
+from pyvane.graph.paths import arc_length, cumulative_lengths, without_retracing, scalar
 from pyvane.label_geometry import vessel_radius
 from pyvane.refinement.base import _pair, _run_and_record
 
@@ -97,8 +97,8 @@ def _collapse_junctions(
     collapse, since earlier collapses in the same pass change the graph. When a bridge is
     collapsed, u moves to the voxel halfway along the bridge (from the center of u along the
     path to the center of v), or stays if it has a self-loop; the edges of u and v are joined
-    to the new center along the bridge, without the parts that come back to a voxel
-    (``loop_erased``), so they stay on the graph's own voxels. The merged node's
+    to the new center along the bridge, without going back over the same voxels
+    (``without_retracing``), so they stay on the graph's own voxels. The merged node's
     ``skeleton_voxels`` become those of both nodes and the bridge's.
 
     Args:
@@ -172,7 +172,7 @@ def _collapse_junctions(
                     for edge_key, edge_data in list(graph[ref_node][neighbor].items()):
                         path = np.asarray(edge_data["skeleton_path"]).reshape(-1, n_dims)
                         ordered_path = path if ref_node < neighbor else path[::-1]
-                        joined = loop_erased(np.vstack([
+                        joined = without_retracing(np.vstack([
                             new_center, to_old_center[ref_node], ordered_path,
                             graph.nodes[neighbor]["center"]]))
                         new_path = joined[1:-1]

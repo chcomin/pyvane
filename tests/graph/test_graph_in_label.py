@@ -12,7 +12,7 @@ from pyvane.graph.paths import (
     arc_length,
     cumulative_lengths,
     index_back_along,
-    loop_erased,
+    without_retracing,
     path_length,
     shortest_voxel_path,
     step_lengths,
@@ -43,9 +43,27 @@ def test_shortest_voxel_path_without_a_way():
     assert shortest_voxel_path((0, 0), lambda p: p == (0, 3), lambda p: p == (0, 1)) is None
 
 
-def test_loop_erased_drops_the_part_that_comes_back():
-    points = np.array([(0, 0), (0, 1), (1, 1), (1, 2), (0, 1), (0, 2)])
-    assert loop_erased(points).tolist() == [[0, 0], [0, 1], [0, 2]]
+def test_without_retracing_drops_a_way_out_and_back():
+    # x c1 c2 n c2 c1 y: the path walks into a cluster and back out the same way
+    points = np.array([(0, 0), (0, 1), (1, 1), (2, 1), (1, 1), (0, 1), (0, 2)])
+    assert without_retracing(points).tolist() == [[0, 0], [0, 1], [0, 2]]
+
+
+def test_without_retracing_drops_a_repeated_voxel():
+    points = np.array([(0, 0), (0, 1), (0, 1), (0, 2)])
+    assert without_retracing(points).tolist() == [[0, 0], [0, 1], [0, 2]]
+
+
+def test_without_retracing_drops_a_corner_cut_back():
+    # the path overshoots and comes back diagonally: three voxels adjacent to each other
+    points = np.array([(0, 0), (0, 1), (0, 2), (1, 1), (0, 1), (0, 2), (0, 3)])
+    assert without_retracing(points).tolist() == [[0, 0], [0, 1], [0, 2], [0, 3]]
+
+
+def test_without_retracing_keeps_a_ring():
+    # a ring around a hole that closes on the voxel it started from
+    ring = [(1, 0), (0, 1), (0, 2), (1, 3), (2, 2), (2, 1), (1, 0)]
+    assert without_retracing(np.array(ring)).tolist() == [list(p) for p in ring]
 
 
 def test_cluster_removal_keeps_the_graph_on_the_skeleton():

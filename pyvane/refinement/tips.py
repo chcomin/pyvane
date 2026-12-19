@@ -8,7 +8,7 @@ import networkx as nx
 import numpy as np
 
 from pyvane.graph.edit import merge_degree_two_nodes
-from pyvane.graph.paths import arc_length, bresenham_3d, index_back_along, loop_erased
+from pyvane.graph.paths import arc_length, bresenham_3d, index_back_along, without_retracing
 from pyvane.label_geometry import inside_junction, junction_radius
 from pyvane.refinement.base import Decision
 from pyvane.refinement.projection import ProjectionGuide, cached_projection_guide, points_from
@@ -189,7 +189,7 @@ def _place_leaf_tips(graph: nx.MultiGraph, radius_map: np.ndarray, guide: Projec
             continue
         old_center = np.asarray(graph.nodes[tip]["center"], np.int32).copy()
         # the segment to a guide tip can run back over the end of the path
-        points = loop_erased(np.round(points).astype(np.int32))
+        points = without_retracing(np.round(points).astype(np.int32))
         _set_leaf_path(graph, tip, parent, key, points)
         if not np.array_equal(graph.nodes[tip]["center"], old_center):
             moves.append((tip, old_center, np.asarray(graph.nodes[tip]["center"], np.int32)))

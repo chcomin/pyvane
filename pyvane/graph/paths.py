@@ -145,21 +145,26 @@ def shortest_voxel_path(
     return None
 
 
-def loop_erased(points: np.ndarray) -> np.ndarray:
-    """The sequence of voxels without the parts that come back to a voxel already visited: when a
-    voxel appears a second time, the voxels since its first appearance are dropped. Consecutive
-    voxels that were adjacent stay adjacent.
+def without_retracing(points: np.ndarray) -> np.ndarray:
+    """The sequence of voxels without the parts where it goes back over the voxels it has just
+    visited, such as a path joined to a node center that walks into the node's cluster and back
+    out the same way.
+
+    A voxel equal to the one before it is dropped, and so is a return to a voxel visited one or two
+    voxels before, with the voxels in between: a step back (A, B, A becomes A) or a corner cut back
+    (A, B, C, A, with the three voxels adjacent to each other, becomes A). Repeated, this removes a
+    longer way out and back: x c1 c2 n c2 c1 y becomes x c1 y. Such returns enclose no voxel. A
+    return after three or more voxels, the fewest that can go around a voxel, is kept as it is, so
+    that a real loop, such as a ring closing on the voxel it started from, is never removed.
+    Consecutive voxels that were adjacent stay adjacent.
     """
     points = np.asarray(points)
-    kept, position = [], {}
+    kept = []
     for point in map(tuple, points):
-        if point in position:
-            for dropped in kept[position[point] + 1:]:
-                del position[dropped]
-            del kept[position[point] + 1:]
-        else:
-            position[point] = len(kept)
-            kept.append(point)
+        if point in kept[-3:]:
+            del kept[len(kept) - kept[::-1].index(point):]
+            continue
+        kept.append(point)
     return np.array(kept, np.int32).reshape(-1, points.shape[-1] if points.ndim == 2 else 3)
 
 

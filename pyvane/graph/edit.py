@@ -6,7 +6,7 @@ lengths, and converting to a simple graph.
 import networkx as nx
 import numpy as np
 
-from pyvane.graph.paths import arc_length, loop_erased, scalar
+from pyvane.graph.paths import arc_length, without_retracing, scalar
 
 # Flags that refinement steps set on an edge to say what its path contains: a bridge over a gap in
 # the label (``bridge``, set by ``BridgeGaps``), or a crossing with another vessel passed without a
@@ -25,8 +25,9 @@ def merge_degree_two_nodes(graph: nx.MultiGraph, keep_rings: bool = True) -> boo
     """Merges every node of degree two into a single edge, in place, until none is left.
 
     The two paths of the node are joined through the node's center, keeping the stored orientation
-    of paths, and the parts of the joined path that come back to a voxel already visited are dropped
-    (``loop_erased``). The merged edge keeps the flags of the two edges (``edge_flags``).
+    of paths; where the two paths leave the node the same way, the joined path's way into the node's
+    cluster and back is dropped (``without_retracing``). The merged edge keeps the flags of the two
+    edges (``edge_flags``).
 
     Args:
         graph: The graph, changed in place.
@@ -70,16 +71,16 @@ def merge_degree_two_nodes(graph: nx.MultiGraph, keep_rings: bool = True) -> boo
 
             ordered_path2 = path2 if n < w else path2[::-1]
 
-            # Stack into a single continuous path: u -> n -> w, without the parts that come
-            # back to a voxel (the two paths may leave n the same way)
+            # Stack into a single continuous path: u -> n -> w, without going back over the same
+            # voxels (the two paths may leave n the same way)
             n_dims = center_n.shape[1]
             chain = np.vstack([graph.nodes[u]["center"], ordered_path1.reshape(-1, n_dims),
                                center_n, ordered_path2.reshape(-1, n_dims),
                                graph.nodes[w]["center"]])
             if u == w:
-                new_path = loop_erased(chain[:-1])[1:]
+                new_path = without_retracing(chain[:-1])[1:]
             else:
-                new_path = loop_erased(chain)[1:-1]
+                new_path = without_retracing(chain)[1:-1]
 
             # paths are stored from the node of smaller index
             if u > w:
