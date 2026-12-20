@@ -16,12 +16,10 @@ from pyvane.label_geometry import junction_trims, skeleton_elongation, vessel_ra
 from pyvane.metrics.edges import smoothed_centerline
 from pyvane.refinement.base import Context, Decision
 from pyvane.refinement.border import MarkBorder
-from pyvane.refinement.contacts import RemoveContacts
 from pyvane.refinement.crossings import SplitCrossings
 from pyvane.refinement.degree_two import MergeDegreeTwo
 from pyvane.refinement.gaps import BridgeGaps
-from pyvane.refinement.hole_loops import MergeHoleLoops
-from pyvane.refinement.junctions import CollapseJunctions
+from pyvane.refinement.junctions import CollapseJunctions, MergeJunctionClusters
 from pyvane.refinement.spurs import PruneSpurs
 from pyvane.refinement.tips import PlaceLeafTips
 from pyvane.refinement.zbridges import CutDippedZBridges
@@ -102,8 +100,8 @@ class Refiner:
             from running forever; a warning is issued when it is reached.
         keep_rings: Whether isolated loops, components with no junction, are kept.
         record_decisions: Whether the decisions of the steps are kept in the result.
-        z_length_scaling: How a step along z counts in the lengths with which ``RemoveContacts`` and
-            ``CollapseJunctions`` decide whether a piece of the skeleton lies inside a vessel's body
+        z_length_scaling: How a step along z counts in the lengths with which ``CollapseJunctions``
+            decides whether a piece of the skeleton lies inside a vessel's body
             (3D only; ``Context.z_scale``). With "elongation", the length along z is divided by how
             many times taller than wide the label is, since the microscope's blur makes each
             vessel's label taller than the vessel (vasynth log E049). With "none", a step along z
@@ -184,6 +182,10 @@ class Refiner:
             callback: A function called after each call of a step as ``callback(step_name, graph,
                 decisions)``, to follow the refinement. It must not change the graph.
 
+        Before the steps run, the nodes with no edge are removed: they come from skeleton pieces of
+        a few voxels with no branch, and stand for no vessel. Each removal is recorded as a
+        decision of step "Refiner" and action "remove_isolated_node".
+
         Returns:
             The refined graph, with ``graph.graph`` also recording the refiner (``"refinement"``, as
             ``to_dict`` gives it), the spacing, its unit, the axial correction, the image shape and
@@ -198,10 +200,15 @@ class Refiner:
         if spurs:
             context.extras["spur_min_reach"] = spurs[0].min_reach
         graph = graph.copy()
+        isolated = [node for node in graph if graph.degree(node) == 0]
+        decisions = [Decision("Refiner", "remove_isolated_node", (node,),
+                              np.atleast_2d(graph.nodes[node]["center"]))
+                     for node in isolated] if self.record_decisions else []
+        graph.remove_nodes_from(isolated)
         context.measure_elongation(graph)
         for step in self.steps:
             step.prepare(graph, context)
-        decisions, n_passes, changed = [], 0, True
+        n_passes, changed = 0, True
         while changed and n_passes < self.max_passes:
             n_passes += 1
             changed = False
@@ -263,40 +270,36 @@ def from_dict(d: dict, steps: dict | None = None) -> Refiner:
 def default(ndim: int) -> Refiner:
     """pyvane's refiner for 2D images (``ndim`` 2) or 3D stacks (``ndim`` 3).
 
-    In 3D, the repeated steps are ``MergeDegreeTwo``, ``RemoveContacts``, ``PruneSpurs`` with a
-    smallest reach of 2.0, ``CollapseJunctions`` with a longest bridge of 1.0 and ``MergeHoleLoops``
-    with a largest separation of 3.0; then ``PlaceLeafTips``, ``MarkBorder`` and ``BridgeGaps`` with
-    a gap of 6 radii run once. Lengths along z are divided by the label's elongation (see
-    ``Refiner``); with that, a longest bridge of 1.0 finds the junctions that 1.5 found with lengths
-    in voxels, with fewer spurious ones (vasynth log E049).
+    In 3D, the repeated steps are ``MergeDegreeTwo``, ``PruneSpurs`` with a smallest reach of 2.0
+    and ``CollapseJunctions`` with a longest bridge of 1.0; then ``PlaceLeafTips``, ``MarkBorder``
+    and ``BridgeGaps`` with a gap of 6 radii run once. Lengths along z are divided by the label's
+    elongation (see ``Refiner``); with that, a longest bridge of 1.0 finds the junctions that 1.5
+    found with lengths in voxels, with fewer spurious ones (vasynth log E049).
 
-    In 2D, the steps are the same with a smallest reach of 2.5 for ``PruneSpurs`` and a longest
-    bridge of 0.75 for ``CollapseJunctions``, followed by ``MarkBorder`` and ``BridgeGaps``. A
-    longer bridge merges junctions whose regions do not overlap, and the merged node then lies
-    away from where the vessels branch (vasynth log E057).
-    ``SplitCrossings`` is not included because it also splits real junctions where the label is
-    noisy; it can be added before ``BridgeGaps`` with ``default(2).insert(SplitCrossings(),
-    before="BridgeGaps")``, the order in which it was evaluated.
+    In 2D, the repeated steps are ``MergeDegreeTwo`` and ``PruneSpurs`` with a smallest reach of
+    2.5, followed by ``MarkBorder`` and ``BridgeGaps``. No junctions are merged: on real 2D
+    projections, short edges between junctions are as often crossings, touching vessels or close
+    real junctions as junctions split by the thinning. ``MergeJunctionClusters`` merges the
+    junctions joined by the shortest edges; it can be added, to be run once after the pruning,
+    with ``default(2).insert(MergeJunctionClusters(), before="BridgeGaps")``. ``SplitCrossings`` is
+    not included because it also splits real junctions where the label is noisy; it can be added
+    the same way, the order in which it was evaluated. Holes in the label, around which the
+    skeleton makes loops, are left to the label regularization (``pyvane.segmentation``).
 
     The settings were chosen on synthetic stacks and images with a known vessel graph, and checked
     on real ones (vasynth logs E033 to E057).
     """
     if ndim == 3:
-        return Refiner(repeated_steps=(MergeDegreeTwo(), RemoveContacts(),
-                                       PruneSpurs(min_reach=2.0),
-                                       CollapseJunctions(max_bridge_length=1.0),
-                                       MergeHoleLoops(max_separation=3.0)),
+        return Refiner(repeated_steps=(MergeDegreeTwo(), PruneSpurs(min_reach=2.0),
+                                       CollapseJunctions(max_bridge_length=1.0)),
                        final_steps=(PlaceLeafTips(), MarkBorder(), BridgeGaps(max_gap=6.0)))
     if ndim == 2:
-        return Refiner(repeated_steps=(MergeDegreeTwo(), RemoveContacts(),
-                                       PruneSpurs(min_reach=2.5),
-                                       CollapseJunctions(max_bridge_length=0.75),
-                                       MergeHoleLoops(max_separation=3.0)),
+        return Refiner(repeated_steps=(MergeDegreeTwo(), PruneSpurs(min_reach=2.5)),
                        final_steps=(MarkBorder(), BridgeGaps(max_gap=6.0)))
     raise ValueError(f"ndim must be 2 or 3, got {ndim}")
 
 
 # pyvane's steps by name, for ``from_dict``
-STEPS = {cls.__name__: cls for cls in (MergeDegreeTwo, RemoveContacts, PruneSpurs,
-                                       CollapseJunctions, MergeHoleLoops, PlaceLeafTips,
-                                       MarkBorder, SplitCrossings, BridgeGaps, CutDippedZBridges)}
+STEPS = {cls.__name__: cls for cls in (MergeDegreeTwo, PruneSpurs, CollapseJunctions,
+                                       MergeJunctionClusters, PlaceLeafTips, MarkBorder,
+                                       SplitCrossings, BridgeGaps, CutDippedZBridges)}

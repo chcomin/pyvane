@@ -11,7 +11,7 @@ from pyvane.graph import build
 from pyvane.graph.validate import check_graph, find_repeated_voxels, find_touching_edges
 from pyvane.skeletonization import skeletonize
 
-STEPS = ["MergeDegreeTwo", "RemoveContacts", "PruneSpurs", "CollapseJunctions", "MergeHoleLoops"]
+STEPS = ["MergeDegreeTwo", "PruneSpurs"]
 
 
 def _raw():
@@ -89,6 +89,31 @@ def test_find_repeated_voxels():
     g.add_edge(0, 0, skeleton_path=np.array([[0, 1, 1], [0, 0, 1], [1, 0, 1]]))               # ring: valid
     assert sorted(edge for edge, _ in find_repeated_voxels(g)) == [(1, 2, 0), (2, 3, 0),
                                                                     (3, 4, 0)]
+
+
+def _loop_node(path, cluster):
+    """Node 0 at (5, 5) with the given cluster voxels and one self-loop along ``path``."""
+    graph = nx.MultiGraph()
+    graph.add_node(0, center=np.array([5, 5]), skeleton_voxels=np.array([[5, 5], *cluster]))
+    graph.add_edge(0, 0, skeleton_path=np.array(path))
+    return graph
+
+
+# a ring around (2, 5) whose two ends leave the center through the cluster voxels (4, 5), (3, 5)
+STEM_AND_RING = [[4, 5], [3, 5], [2, 4], [1, 5], [2, 6], [3, 5], [4, 5]]
+
+
+def test_a_self_loop_may_share_its_start_inside_the_cluster():
+    assert not find_repeated_voxels(_loop_node(STEM_AND_RING, cluster=[[4, 5], [3, 5]]))
+    # one voxel outside the cluster, touching it at two voxels: the loop encloses nothing
+    one_voxel = [[4, 5], [3, 4], [4, 5]]
+    assert not find_repeated_voxels(_loop_node(one_voxel, cluster=[[4, 5], [2, 5]]))
+
+
+def test_a_shared_start_outside_the_cluster_or_a_third_visit_is_reported():
+    assert find_repeated_voxels(_loop_node(STEM_AND_RING, cluster=[[4, 5]]))
+    third_visit = [[4, 5], [3, 5], [2, 4], [3, 5], [2, 6], [3, 5], [4, 5]]
+    assert find_repeated_voxels(_loop_node(third_visit, cluster=[[4, 5], [3, 5]]))
 
 
 def _two_edge_graph(path_a, path_b, centers, crossing=False):

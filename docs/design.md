@@ -191,8 +191,8 @@ node centers. `graph.validate.check_graph` lists the violations of the conventio
 voxels outside the label on edges that are not bridges, and two edges that share voxels or run
 in neighbouring voxels outside the junctions of their nodes (`find_touching_edges`). A junction
 there is the junction region of its node or the cluster of skeleton voxels the node stands for
-(`skeleton_voxels`), which a node made by `CollapseJunctions` or `SplitCrossings` extends with
-the nodes and paths it replaces.
+(`skeleton_voxels`), which a node made by `CollapseJunctions`, `MergeJunctionClusters` or
+`SplitCrossings` extends with the nodes and paths it replaces.
 
 ## 7. Refinement
 
@@ -215,7 +215,9 @@ one voxel), or one voxel with `Refiner(z_length_scaling="none")`.
 A `Refiner` holds two lists. `repeated_steps` run in order and repeat until a whole pass leaves
 the graph unchanged (at most `max_passes`), because one step can create work for another;
 `final_steps` then run once. `Refiner.run(graph, label, contrast=None)` refines a copy of the
-graph after checking every step's dimension and the label's voxels, and returns a `RefineResult`
+graph after checking every step's dimension and the label's voxels, first removing the nodes with
+no edge (skeleton pieces of a few voxels with no branch, recorded as `remove_isolated_node`
+decisions of step `"Refiner"`), and returns a `RefineResult`
 with the graph, the decisions, the number of passes and the skeleton paths of the edges it
 removed (without their parts inside junction regions), which the visual checks draw. Variants
 are made without patching: `replace(step)`, `without(StepClass)`, `insert(step, before=name)`
@@ -224,20 +226,18 @@ and `add_final(*steps)`. `to_dict` and `from_dict` turn a refiner into plain dat
 A `Decision` records `step`, `action`, the `nodes` involved, a `location` (a center, or the
 removed path), and for the deciding actions the `value` the step measured and the `threshold`
 it compared it with, so the margin shows which decisions a small change of the setting would
-flip. The actions are `remove_contact`, `remove_leaf`, `merge_junctions`, `merge_hole_loop`,
-`open_hole_loop`, `move_leaf_tip`, `join_tips`, `split_crossing` and `cut_z_bridge`; the changes
-that follow from them have their own actions without a value (`merge_degree_two`, `merge_edge`,
-`move_edge`, `remove_edge`, `remove_isolated_node`).
+flip. The actions are `remove_leaf`, `merge_junctions`, `move_leaf_tip`, `join_tips`,
+`split_crossing` and `cut_z_bridge`; the changes that follow from them have their own actions
+without a value (`merge_degree_two`, `merge_edge`, `move_edge`, `remove_edge`).
 
 ### The steps
 
 | step | setting (3D / 2D default) | dimensions | what it does |
 |---|---|---|---|
 | `MergeDegreeTwo` | none | 2D, 3D | merges the two edges of every node of degree two |
-| `RemoveContacts` | none | 2D, 3D | removes a short, thin edge between two junctions where two vessels touch |
 | `PruneSpurs` | `min_reach` (2.0 / 2.5 radii) | 2D, 3D | removes a leaf branch that reaches less than `min_reach` radii out of its parent vessel within the plane; in 3D, keeps a leaf whose tip matches a tip of the graph of the label's projection along z |
-| `CollapseJunctions` | `max_bridge_length` (1.0 / 0.75) | 2D, 3D | merges two junctions joined by an edge shorter than the setting times the sum of their radii; the node is marked `merged=True` |
-| `MergeHoleLoops` | `max_separation` (3.0 label widths) | 2D, 3D | merges the two paths the skeleton makes around a hole in the label |
+| `CollapseJunctions` | `max_bridge_length` (1.0) | 3D | merges two junctions joined by an edge shorter than the setting times the sum of their radii; the node is marked `merged=True` |
+| `MergeJunctionClusters` | `max_link_length` (1 + sqrt 2 voxels) | 2D | merges each cluster of junctions joined by edges no longer than the setting, from node center to node center, into one node marked `merged=True`; junctions made by a merge are not linked again |
 | `PlaceLeafTips` | none | 3D | cuts the part of a leaf's end that climbs off the vessel's axis along z and moves the tip to the matching tip of the projection's graph; a leaf left with nothing outside its parent's junction region is removed (a spur along z) |
 | `MarkBorder` | none | 2D, 3D | marks the leaf tips cut by a side of the image (`border=True`), moves them to the side, and gives each edge its `border_fraction` |
 | `BridgeGaps` | `max_gap` (6 tip radii) | 2D, 3D | joins two leaf tips facing each other across a gap; the edge is marked `bridge=True` (and `crossing=True` when it passes another edge) |
@@ -246,10 +246,19 @@ that follow from them have their own actions without a value (`merge_degree_two`
 
 The defaults (`refinement.default(ndim)`):
 
-- 3D: `MergeDegreeTwo`, `RemoveContacts`, `PruneSpurs(2.0)`, `CollapseJunctions(1.0)`,
-  `MergeHoleLoops(3.0)` repeated; then `PlaceLeafTips`, `MarkBorder`, `BridgeGaps(6.0)`.
-- 2D: the same repeated steps with `PruneSpurs(2.5)` and `CollapseJunctions(0.75)`; then
-  `MarkBorder`, `BridgeGaps(6.0)`.
+- 3D: `MergeDegreeTwo`, `PruneSpurs(2.0)`, `CollapseJunctions(1.0)` repeated; then
+  `PlaceLeafTips`, `MarkBorder`, `BridgeGaps(6.0)`.
+- 2D: `MergeDegreeTwo`, `PruneSpurs(2.5)` repeated; then `MarkBorder`, `BridgeGaps(6.0)`.
+
+`RemoveContacts` and `MergeHoleLoops` were removed (2026-12): on real 2D projections the contacts
+they removed were mostly real vessel segments, and the loops they merged or deleted were often
+real; the holes in the label are left to the label regularization (in 3D, still to be
+done). In 2D, `CollapseJunctions` was replaced by `MergeJunctionClusters`, which is an option:
+the junction radius it used is too noisy at the scale of a junction, and the short edges between
+junctions are as often crossings, touching vessels or close real junctions as junctions split
+by the thinning. Its link length of 1 + sqrt 2 voxels keeps the clusters almost always pairs;
+longer links make clusters of three or more junctions steadily more common, with no length at
+which they suddenly appear. The evidence below was measured with the earlier defaults.
 
 Evidence: the spur reach (E033), lengths along z divided by the elongation with a junction
 reach of 1.0 in 3D (E049), a junction reach of 0.75 in 2D, which keeps merged nodes at the branch
@@ -264,8 +273,8 @@ E051) are options: each helps on some data and makes wrong cuts on other data.
   size.
 - **Junction regions** (`label_geometry.inside_junction`, `junction_radius`, `junction_trims`):
   the points closer to a junction's center than its in-plane radius, with distances along z
-  divided by the label's elongation. `RemoveContacts`, the removed paths, the edge measures and
-  the label map use this one definition (E055).
+  divided by the label's elongation. The removed paths, the edge measures and the label map use
+  this one definition (E055).
 - **Directions of branch ends** are taken over a length measured along the path, in radii
   (`graph.paths.index_back_along`; E056).
 - **Paths stay in the label.** Clusters, merged junctions and split crossings are joined

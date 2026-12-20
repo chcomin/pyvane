@@ -26,24 +26,10 @@ def _t_with_stub_2d(scale):
     return _tubes((17, 60, 80), segments, 3, scale)[8 * scale]
 
 
-def _tube_with_hole(scale):
-    img = _tubes((17, 40, 80), [((8, 20, 5), (8, 20, 75))], 4, scale)
-    img[:, 19 * scale:22 * scale, 36 * scale:46 * scale] = False
-    return img
-
-
 def _two_close_bifurcations(scale):
     """Branches leave a vessel on opposite sides, 4 voxels apart (a Y-Y pair)."""
     segments = [((8, 35, 5), (8, 35, 85)), ((8, 35, 42), (8, 5, 20)), ((8, 35, 46), (8, 65, 20))]
     return _tubes((17, 70, 90), segments, 3, scale)
-
-
-def _h_bridge(scale, gap):
-    """Two parallel tubes (radius 4) whose surfaces are ``gap`` voxels apart, joined by a thin
-    bridge."""
-    y0, y1 = 12, 12 + 8 + gap
-    img = _tubes((17, 40, 80), [((8, y0, 5), (8, y0, 75)), ((8, y1, 5), (8, y1, 75))], 4, scale)
-    return img | _tubes((17, 40, 80), [((8, y0, 40), (8, y1, 40))], 1.5, scale)
 
 
 def _counts(graph):
@@ -67,16 +53,12 @@ def _expected(branch_points, leaves, multi_pairs, components):
             "components": components}
 
 
-# (phantom, knobs, expected counts): each knob at its default and off, and the contact rule
+# (phantom, knobs, expected counts): each knob at its default and off
 CASES = [
     (_t_with_stub_2d, {}, _expected(1, 3, 0, 1)),
     (_t_with_stub_2d, {"min_reach": 0.0}, _expected(2, 4, 0, 1)),
-    (_tube_with_hole, {}, _expected(0, 2, 0, 1)),
-    (_tube_with_hole, {"max_separation": 0.0}, _expected(2, 2, 1, 1)),
     (_two_close_bifurcations, {}, _expected(1, 4, 0, 1)),
     (_two_close_bifurcations, {"max_bridge_length": 0.0}, _expected(2, 4, 0, 1)),
-    (lambda scale: _h_bridge(scale, gap=2), {}, _expected(0, 4, 0, 2)),     # removed
-    (lambda scale: _h_bridge(scale, gap=12), {}, _expected(2, 4, 0, 1)),    # too long: kept
 ]
 
 

@@ -69,7 +69,8 @@ class Report:
               annotate_leaves: bool = False) -> dict[str, dict[str, GraphResult]]:
         """Graphs of every variant of a sample for several values of one step's knob
         (``pipeline.with_knob``; ``OFF`` leaves the step out), the other steps as in the
-        default refiner of the variant's dimension.
+        default refiner of the variant's dimension. Variants of a dimension the step does not
+        work in are skipped.
 
         The counts of the column of ``expected_value`` ("default": the value in the default
         refiner of that dimension, ``OFF`` if it has no such step) are compared with the
@@ -82,6 +83,8 @@ class Report:
         """
         by_variant = {}
         for variant, label in sample.labels().items():
+            if label.ndim not in step_class().supported_ndims:
+                continue
             default = _knob_value(step_of(ref.default(label.ndim), step_class), knob)
             target = default if expected_value == "default" else expected_value
             sweep = knob_sweep(label, step_class, knob, values)

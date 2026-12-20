@@ -1,14 +1,15 @@
 # %% [markdown]
-# # CollapseJunctions: split junctions
+# # CollapseJunctions: split junctions (3D)
 #
-# Rule (`CollapseJunctions(reach)`, `refinement.collapse_internal_bridges`): two junctions
+# Rule (`CollapseJunctions(reach)`, `refinement.junctions`): two junctions
 # (degree >= 3) joined by an edge shorter than `reach` times the sum of their radii are merged
 # into one node,
 # placed at their midpoint. The thinning often splits a crossing or a junction of several
 # branches into two junctions joined by a short edge.
 #
-# Sweep: off (the step left out), 0.75, 1.5 (default in 2D and 3D), 3. The other steps are
-# those of the default refiner of the dimension.
+# Sweep: off (the step left out), 0.75, 1.5, 3 (default 1.0). The other steps are those of the
+# default 3D refiner. The step works in 3D only, so the 2D variants are skipped; in 2D, junctions
+# are merged by the option `MergeJunctionClusters`.
 # Figures: see `README.md` for the legend. In 3D, the bottom row is the XZ projection.
 
 # %%

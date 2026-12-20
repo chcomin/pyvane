@@ -13,10 +13,8 @@ from conftest import pyvane2_refiner
 from pyvane.graph.edit import merge_degree_two_nodes, set_edge_lengths, to_simple_graph
 from pyvane.graph.paths import bresenham_3d
 from pyvane.graph.validate import find_inconsistent_edges
-from pyvane.refinement.contacts import _remove_contacts
-from pyvane.refinement.junctions import _collapse_junctions
+from pyvane.refinement.junctions import _collapse_junctions, _merge_junction_clusters
 from pyvane.refinement.spurs import _prune_leaves
-from pyvane.refinement.hole_loops import _merge_hole_loops
 
 
 def _line(c0, c1):
@@ -92,11 +90,18 @@ def test_other_heuristics_random(seed):
     merge_degree_two_nodes(g)
     assert not find_inconsistent_edges(g)
     # the distance transform also serves as the radius map here
-    _remove_contacts(g, edt)
     _prune_leaves(g, edt)
-    _merge_hole_loops(g, edt, edt, elongation=1.0)
     assert not find_inconsistent_edges(g)
     to_simple_graph(g)
+    assert not find_inconsistent_edges(g)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_merge_junction_clusters_random(seed):
+    # links far longer than the step's default, so that the random graphs have clusters to merge
+    g, _ = random_graph(seed)
+    merge_degree_two_nodes(g)
+    _merge_junction_clusters(g, max_link_length=8.0)
     assert not find_inconsistent_edges(g)
 
 

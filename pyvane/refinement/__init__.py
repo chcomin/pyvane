@@ -2,12 +2,10 @@
 
 from pyvane.refinement.base import Context, Decision, Step
 from pyvane.refinement.border import MarkBorder
-from pyvane.refinement.contacts import RemoveContacts
 from pyvane.refinement.crossings import SplitCrossings
 from pyvane.refinement.degree_two import MergeDegreeTwo
 from pyvane.refinement.gaps import BridgeGaps
-from pyvane.refinement.hole_loops import MergeHoleLoops
-from pyvane.refinement.junctions import CollapseJunctions
+from pyvane.refinement.junctions import CollapseJunctions, MergeJunctionClusters
 from pyvane.refinement.refiner import (
     STEPS,
     Refiner,
@@ -29,12 +27,11 @@ __all__ = [
     "Decision",
     "MarkBorder",
     "MergeDegreeTwo",
-    "MergeHoleLoops",
+    "MergeJunctionClusters",
     "PlaceLeafTips",
     "PruneSpurs",
     "RefineResult",
     "Refiner",
-    "RemoveContacts",
     "SplitCrossings",
     "Step",
     "add_edge_geometry",

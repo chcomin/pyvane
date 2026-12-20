@@ -23,6 +23,11 @@ def find_repeated_voxels(graph: nx.MultiGraph) -> list[tuple[tuple, str]]:
     same center (length 0). Gaps (non-adjacent consecutive voxels) are checked by
     ``find_inconsistent_edges``.
 
+    One repetition is allowed, on a self-loop: the voxels its two ends share next to the center
+    inside the node's cluster (``self_loop_shared_start``). Both ends of the loop enter the
+    cluster and are joined to the center through it; where the cluster is too thin for two
+    separate ways, the ways share their first voxels from the center.
+
     Args:
         graph: Graph with node ``center`` and edge ``path`` attributes.
 
@@ -34,11 +39,37 @@ def find_repeated_voxels(graph: nx.MultiGraph) -> list[tuple[tuple, str]]:
         a, b = min(u, v), max(u, v)
         center_a = np.atleast_2d(graph.nodes[a]["center"])
         path = np.asarray(data["skeleton_path"]).reshape(-1, center_a.shape[1])
-        ends = [center_a] if a == b else [center_a, np.atleast_2d(graph.nodes[b]["center"])]
+        if a == b:
+            path = path[:len(path) - self_loop_shared_start(graph, a, path)]   # one way only
+            ends = [center_a]
+        else:
+            ends = [center_a, np.atleast_2d(graph.nodes[b]["center"])]
         voxels = np.vstack([ends[0], path, *ends[1:]])
         if len(np.unique(voxels, axis=0)) < len(voxels):
             problems.append(((a, b, key), "path repeats a voxel"))
     return problems
+
+
+def self_loop_shared_start(graph: nx.MultiGraph, node, path: np.ndarray) -> int:
+    """The number of voxels that the two ends of a self-loop of ``node`` share next to the
+    center, inside the node's cluster (``skeleton_voxels``): the path leaves the center through
+    these voxels and comes back through them in reverse order. 0 when the two ends leave the
+    center by different voxels, or when the node has no ``skeleton_voxels``.
+
+    Args:
+        graph: Graph with node ``center`` and, for the cluster, ``skeleton_voxels``.
+        node: The node of the self-loop.
+        path: The voxels of the loop's path, an (n, ndim) array.
+    """
+    cluster = {tuple(voxel) for voxel in
+               np.atleast_2d(graph.nodes[node].get("skeleton_voxels", np.zeros((0, path.shape[1]))))
+               .tolist()}
+    shared = 0
+    while (shared < (len(path) - 1) / 2
+           and np.array_equal(path[shared], path[len(path) - 1 - shared])
+           and tuple(path[shared].tolist()) in cluster):
+        shared += 1
+    return shared
 
 
 def find_touching_edges(graph: nx.MultiGraph, label: np.ndarray) -> list[tuple[tuple, str]]:

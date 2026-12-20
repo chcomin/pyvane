@@ -1,12 +1,10 @@
 """Measures of the shape of a binary vessel label that the refinement and the measures share: the
-vessel radius map, the elongation of the label along z, the regions of the junctions, and the
-distance between two paths in units of the label's width.
+vessel radius map, the elongation of the label along z and the regions of the junctions.
 """
 
 import networkx as nx
 import numpy as np
 from scipy import ndimage as ndi
-from scipy.spatial import cKDTree
 
 # Cap for distance values (voxels), so that a label touching no background gives finite radii
 MAX_RADIUS = 1e3
@@ -179,46 +177,3 @@ def junction_trims(graph: nx.MultiGraph, u, v, key, radius_map: np.ndarray,
         return int(outside[0]) if len(outside) else len(points)
 
     return trimmed(first, path), trimmed(last, path[::-1])
-
-
-def paths_separation(path_a: np.ndarray, path_b: np.ndarray, inplane_distance: np.ndarray,
-                     elongation: float) -> float:
-    """The largest distance from a point of either path to the other path, in local label widths, as
-    ``paths_close`` measures it; 0 when a path is empty.
-    """
-    if len(path_a) == 0 or len(path_b) == 0:
-        return 0.0
-    scale = np.ones(inplane_distance.ndim)
-    if inplane_distance.ndim == 3:
-        scale[0] = 1.0 / elongation
-    largest = 0.0
-    for path, other_path in ((path_a, path_b), (path_b, path_a)):
-        distances, _ = cKDTree(other_path * scale).query(path * scale)
-        inplane_radii = np.minimum(inplane_distance[tuple(np.asarray(path, int).T)], MAX_RADIUS)
-        largest = max(largest, float(np.max(distances / (2.0 * inplane_radii + 1.0))))
-    return largest
-
-
-def paths_close(path_a: np.ndarray, path_b: np.ndarray, inplane_distance: np.ndarray,
-                elongation: float, width: float = 1.0) -> bool:
-    """Whether two paths stay within ``width`` local label widths of each other along their whole
-    length.
-
-    The local label width at a point is twice its distance to the background plus one voxel, the
-    distance being taken within the point's slice in 3D (``inplane_distance``) and in the plane in
-    2D. In 3D, distances along z are divided by ``elongation``, so that the extent the blur adds to
-    the label along z does not count.
-    """
-    if len(path_a) == 0 or len(path_b) == 0:
-        return True
-    scale = np.ones(inplane_distance.ndim)
-    if inplane_distance.ndim == 3:
-        scale[0] = 1.0 / elongation
-    for path, other_path in ((path_a, path_b), (path_b, path_a)):
-        distances, _ = cKDTree(other_path * scale).query(path * scale)
-        inplane_radii = np.minimum(inplane_distance[tuple(np.asarray(path, int).T)], MAX_RADIUS)
-        label_widths = 2.0 * inplane_radii + 1.0
-        if np.any(distances > width * label_widths):
-            return False
-    return True
-

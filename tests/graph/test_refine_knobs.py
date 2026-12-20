@@ -1,5 +1,5 @@
-"""Tests of the refinement knobs (leaves, split junctions, tunnels; pyvane 2's refinement,
-``conftest.pyvane2_refiner``) and of to_simple_graph."""
+"""Tests of the refinement knobs (leaves, split junctions; pyvane 2's refinement,
+``conftest.pyvane2_refiner``), of the loops the refinement keeps, and of to_simple_graph."""
 
 import networkx as nx
 import numpy as np
@@ -33,49 +33,24 @@ def _tube_with_hole(hole_width):
 
 
 @pytest.mark.parametrize("hole_width, two_d", [(3, False), (5, False), (3, True)])
-def test_tunnel_around_a_hole_is_merged(hole_width, two_d):
+def test_the_two_paths_around_a_hole_are_kept(hole_width, two_d):
+    # holes in the label are left to the label regularization: the refinement keeps both paths
     img = _tube_with_hole(hole_width)
     if two_d:
         img = img[8]
-    assert _counts(_refine(img, max_separation=0.0))["multi_pairs"] == 1
-    merged = _refine(img)
-    assert _counts(merged) == {"branch_points": 0, "leaves": 2, "multi_pairs": 0}
-    assert check_graph(merged, img) == []
-
-
-def test_real_loop_is_kept_and_merged_only_with_a_wide_tunnel_width():
-    # two vessels 20 voxels apart (4 label widths) join the same two junctions
-    segments = [((8, 25, 5), (8, 25, 25)), ((8, 25, 65), (8, 25, 85)),
-                ((8, 25, 25), (8, 15, 45)), ((8, 15, 45), (8, 25, 65)),
-                ((8, 25, 25), (8, 35, 45)), ((8, 35, 45), (8, 25, 65))]
-    img = draw((17, 50, 90), segments, 2)
-    assert _counts(_refine(img))["multi_pairs"] == 1
-    assert _counts(_refine(img, max_separation=6.0))["multi_pairs"] == 0
-
-
-def test_self_loop_around_a_hole_becomes_a_leaf_to_its_far_point():
-    # a T whose branch ends just past a hole: its skeleton is a self-loop around the hole
-    img = draw((17, 60, 80), [((8, 20, 5), (8, 20, 75)), ((8, 20, 40), (8, 50, 40))], 4)
-    img[:, 40:45, 39:42] = False
-    condensed = build(skeletonize(img))
-    assert any(u == v for u, v in condensed.edges())
     graph = _refine(img)
-    assert _counts(graph) == {"branch_points": 1, "leaves": 3, "multi_pairs": 0}
-    assert not any(u == v for u, v in graph.edges())
-    branch_tip = max((graph.nodes[n]["center"] for n in graph if graph.degree(n) == 1),
-                     key=lambda c: c[1])
-    assert branch_tip[1] >= 45                  # past the hole, not cut at it
+    assert _counts(graph) == {"branch_points": 2, "leaves": 2, "multi_pairs": 1}
     assert check_graph(graph, img) == []
 
 
-def test_a_component_made_of_one_tight_self_loop_is_kept():
-    # a small closed ring of tubes: one node with a self-loop whose halves are close
+def test_a_component_made_of_one_ring_is_kept():
+    # a small closed ring of tubes: one node with a self-loop
     corners = [(8, 12, 12), (8, 12, 26), (8, 26, 26), (8, 26, 12)]
     img = draw((17, 40, 40), list(zip(corners, corners[1:] + corners[:1])), 3)
     condensed = build(skeletonize(img))
     assert [u == v for u, v in condensed.edges()] == [True]
     graph = _refine(img)
-    assert graph.number_of_edges() == 1 and _counts(graph)["leaves"] == 2
+    assert [u == v for u, v in graph.edges()] == [True]
     assert check_graph(graph, img) == []
 
 
@@ -107,7 +82,7 @@ def test_callback_reports_the_steps_of_the_knobs():
     img = _tube_with_hole(3)
     steps = []
     _refine(img, callback=lambda step, *rest: steps.append(step))
-    assert steps[:5] == ["MergeDegreeTwo", "RemoveContacts", "PruneSpurs", "CollapseJunctions", "MergeHoleLoops"]
+    assert steps[:3] == ["MergeDegreeTwo", "PruneSpurs", "CollapseJunctions"]
     steps.clear()
     _refine(img, min_reach=0.0, callback=lambda step, *rest: steps.append(step))
     assert "PruneSpurs" not in steps
@@ -115,7 +90,7 @@ def test_callback_reports_the_steps_of_the_knobs():
 
 def test_to_simple_graph_keeps_the_longest_of_parallel_edges_and_no_loops():
     img = _tube_with_hole(3)
-    graph = _refine(img, max_separation=0.0)
+    graph = _refine(img)
     lengths = sorted(d["skeleton_length_vox"] for u, v, d in graph.edges(data=True) if u != v
                      and graph.number_of_edges(u, v) > 1)
     to_simple_graph(graph)

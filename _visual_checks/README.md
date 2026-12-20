@@ -7,16 +7,16 @@ vessels.
 
 Each figure sweeps one step's knob in the default refiner of the label's dimension
 (`refinement.default(ndim)`): the step is replaced by one with that knob value, "off" leaves it
-out, and a step the default lacks (the 2D options) is added at the end. The labels have unit
+out, and a step the default lacks (the 2D options) is added at the end; variants of a dimension
+the step does not work in are skipped. The labels have unit
 spacing, so lengths are in voxels.
 
 | Notebook | What it checks |
 |---|---|
 | `01_spur_reach` | `PruneSpurs`: branch lengths, projection guide, branches near a face, branches along z; `PlaceLeafTips` at vessel ends |
-| `02_junction_reach` | `CollapseJunctions`: branch pairs, crossings, thick vessels, crossings at different depths |
-| `03_tunnel_width` | `MergeHoleLoops`: holes along z and y, real loops, rings |
+| `02_junction_reach` | `CollapseJunctions` (3D): branch pairs, crossings, thick vessels, crossings at different depths |
 | `04_border` | `MarkBorder`: vessels cut by or touching the XY faces, `border`, `border_fraction` |
-| `05_fixed_steps` | `RemoveContacts` (thin bridges) and `keep_rings` |
+| `05_fixed_steps` | `keep_rings` |
 | `06_gap_bridging` | `BridgeGaps`: breaks of several lengths, tips that do not face each other, breaks across depths |
 | `07_crossings` | `SplitCrossings` (2D): crossings at 90, 60 and 30 degrees, real junctions, a thin vessel over a thick one |
 

@@ -22,18 +22,19 @@ class Decision:
 
     When a step decides by comparing a measurement with its setting, the decision records the
     measured value and the threshold it was compared with, in the same units: a leaf's reach out
-    of its parent vessel in parent radii for ``PruneSpurs``; a bridge's smallest radius over the
-    smaller junction radius for ``RemoveContacts``; a bridge's length over the sum of the two
-    junction radii for ``CollapseJunctions``; the largest distance between two paths in label
-    widths for ``MergeHoleLoops``; a gap in radii of the larger tip for ``BridgeGaps``; the bend of
+    of its parent vessel in parent radii for ``PruneSpurs``; a bridge's length over the sum of the
+    two junction radii for ``CollapseJunctions``; the length in voxels of the longest link of the
+    cluster, or of the link itself, for ``MergeJunctionClusters``; a gap in radii of the larger tip
+    for ``BridgeGaps``; the bend of
     two lines in degrees for ``SplitCrossings``; and the relative dip of the image contrast for
     ``CutDippedZBridges``. Changes that follow from another decision rather than from a
     measurement, such as merging the node that a removed branch leaves with two edges, have
     their own action and NaN as value and threshold. So do the changes of ``MergeDegreeTwo``,
-    ``PlaceLeafTips`` and ``MarkBorder``, which measure nothing.
+    ``PlaceLeafTips`` and ``MarkBorder``, which measure nothing, and the removal of the nodes with
+    no edge that ``Refiner.run`` makes before the steps (step "Refiner").
 
     Args:
-        step: The name of the step, for example "PruneSpurs".
+        step: The name of the step, for example "PruneSpurs", or "Refiner".
         action: What was done, for example "remove_leaf" or "merge_junctions".
         nodes: The ids of the nodes involved, as they were before the change.
         location: Coordinates of the change, one row per point: a node center, or a removed path.
@@ -90,8 +91,8 @@ class Context:
 
     @property
     def z_scale(self) -> float:
-        """How many voxels a step along z counts in the lengths with which ``RemoveContacts`` and
-        ``CollapseJunctions`` decide whether a piece of the skeleton lies inside a vessel's body.
+        """How many voxels a step along z counts in the lengths with which ``CollapseJunctions``
+        decides whether a piece of the skeleton lies inside a vessel's body.
 
         The microscope's blur makes the label of a vessel taller than wide. With
         ``z_length_scaling`` set to "elongation", a length along z is therefore measured relative to

@@ -63,10 +63,8 @@ def projection_guide(label: np.ndarray, min_reach: float = 1.0,
                      direction_length: float = 3.0) -> ProjectionGuide:
     """The projection guide of a 3D label (``ProjectionGuide``).
 
-    The projection is thinned with scikit-image's method and its graph refined with the 2D steps and
-    the settings pyvane used before it had settings per dimension: spurs pruned with ``min_reach``,
-    junctions collapsed at 1.5, holes merged at a width of 3, and the image's sides marked. The
-    guide holds the tips of that graph.
+    The projection is thinned with scikit-image's method and its graph refined: spurs pruned with
+    ``min_reach`` and the image's sides marked. The guide holds the tips of that graph.
 
     Args:
         label: The 3D binary label, indexed (z, y, x).
@@ -77,10 +75,7 @@ def projection_guide(label: np.ndarray, min_reach: float = 1.0,
     # Imported here: the refiner imports the steps, which import this module
     from pyvane.graph.build import build
     from pyvane.refinement.border import MarkBorder
-    from pyvane.refinement.contacts import RemoveContacts
     from pyvane.refinement.degree_two import MergeDegreeTwo
-    from pyvane.refinement.hole_loops import MergeHoleLoops
-    from pyvane.refinement.junctions import CollapseJunctions
     from pyvane.refinement.refiner import Refiner
     from pyvane.refinement.spurs import PruneSpurs
     from pyvane.skeletonization import skeletonize
@@ -88,10 +83,7 @@ def projection_guide(label: np.ndarray, min_reach: float = 1.0,
     projection = np.asarray(label, bool).any(axis=0)
     skeleton_2d = skeletonize(projection, method="skimage")
     edt_2d = distance_transform_edt(projection)
-    refiner = Refiner(repeated_steps=(MergeDegreeTwo(), RemoveContacts(),
-                                      PruneSpurs(min_reach=min_reach),
-                                      CollapseJunctions(max_bridge_length=1.5),
-                                      MergeHoleLoops(max_separation=3.0)),
+    refiner = Refiner(repeated_steps=(MergeDegreeTwo(), PruneSpurs(min_reach=min_reach)),
                       final_steps=(MarkBorder(),), record_decisions=False)
     graph_2d = refiner.run(build(skeleton_2d), projection).graph
     positions, directions = [], []

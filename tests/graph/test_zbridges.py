@@ -42,7 +42,7 @@ def test_the_bridge_is_a_steep_interior_edge_and_is_cut():
 def test_step_cuts_the_bridge_and_records_the_dip():
     label, contrast = _stacked_vessels()
     graph = build(skeletonize(label))
-    refiner = ref.default(3).insert(ref.CutDippedZBridges(min_dip=0.5), before="RemoveContacts")
+    refiner = ref.default(3).insert(ref.CutDippedZBridges(min_dip=0.5), before="PruneSpurs")
     result = refiner.run(graph, label, contrast=contrast)
     cuts = [d for d in result.decisions if d.action == "cut_z_bridge"]
     assert len(cuts) == 1
@@ -55,7 +55,7 @@ def test_step_keeps_the_bridge_without_a_dip():
     label, _ = _stacked_vessels()
     graph = build(skeletonize(label))
     flat = np.where(label, 10.0, 0.0).astype(np.float32)
-    refiner = ref.default(3).insert(ref.CutDippedZBridges(min_dip=0.5), before="RemoveContacts")
+    refiner = ref.default(3).insert(ref.CutDippedZBridges(min_dip=0.5), before="PruneSpurs")
     result = refiner.run(graph, label, contrast=flat)
     assert not [d for d in result.decisions if d.action == "cut_z_bridge"]
 
@@ -63,13 +63,13 @@ def test_step_keeps_the_bridge_without_a_dip():
 def test_step_needs_the_contrast_and_3d():
     label, _ = _stacked_vessels()
     graph = build(skeletonize(label))
-    refiner = ref.default(3).insert(ref.CutDippedZBridges(), before="RemoveContacts")
+    refiner = ref.default(3).insert(ref.CutDippedZBridges(), before="PruneSpurs")
     with pytest.raises(ValueError, match="contrast"):
         refiner.run(graph, label)
     with pytest.raises(ValueError):
-        ref.default(2).insert(ref.CutDippedZBridges(), before="RemoveContacts").check(2)
+        ref.default(2).insert(ref.CutDippedZBridges(), before="PruneSpurs").check(2)
 
 
 def test_step_round_trips_through_a_dict():
-    refiner = ref.default(3).insert(ref.CutDippedZBridges(min_dip=0.4), before="RemoveContacts")
+    refiner = ref.default(3).insert(ref.CutDippedZBridges(min_dip=0.4), before="PruneSpurs")
     assert ref.from_dict(refiner.to_dict()) == refiner

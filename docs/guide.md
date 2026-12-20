@@ -181,8 +181,10 @@ class. Raising or lowering one moves the errors as below.
 
 ### Refinement (`pv.refinement`)
 
-Every step compares a length with the local vessel radius (the distance to the background
-within the vessel's slice), so its setting is in radii and works at any voxel size. In 3D, the
+Every step but `MergeJunctionClusters` compares a length with the local vessel radius (the
+distance to the background within the vessel's slice), so its setting is in radii and works at
+any voxel size. The numbers below were measured with earlier defaults, which also had
+`RemoveContacts` and `MergeHoleLoops` (removed in 2026-12) and, in 2D, `CollapseJunctions`. In 3D, the
 steps that judge whether a piece of the skeleton stays inside a vessel divide its length along
 Z by how many times taller than wide the label is.
 
@@ -192,20 +194,23 @@ Z by how many times taller than wide the label is.
   kept, many more spurs (dense 10x in 3D: from 2.5 to 1.0, about 280 more spurs per field). In
   2D, 3 removes more spurs for a few more missed junctions and ends (E044). In 3D a branch whose
   end matches an end of the graph of the label's projection along Z is kept.
-- **`CollapseJunctions(max_bridge_length)`**: two junctions closer than `max_bridge_length`
-  times the sum of their radii become one (3D 1.0, 2D 0.75). The merged node is placed halfway
+- **`CollapseJunctions(max_bridge_length)`** (3D): two junctions closer than `max_bridge_length`
+  times the sum of their radii become one (1.0). The merged node is placed halfway
   between them, and their other edges run together from it to where the two junctions were:
   the longer the merged edge, the farther the node lies from where the vessels branch. Higher:
   fewer junctions split in two, more close real junctions merged, and merged nodes away from the
-  branch points. In 2D, 0.75 instead of 1.5 puts the nodes where the vessels branch and lowers
-  both the missed and the extra junctions (by up to 3 per field on confocal projections), for
-  up to 3 more extra ends on dense 10x (E057). In 3D, 1.5 instead of 1.0 gives about 4 more
-  missed and 7 fewer extra junctions per dense 10x field (E049), and 0.75 about 2 more false
-  loops (E057).
-- **`MergeHoleLoops(max_separation)`**: two paths between the same junctions that stay within
-  `max_separation` label widths of each other are merged, as the two sides of a hole in the
-  label (3.0). Above 3 it changes little; lower adds false loops. It also merges real tight
-  loops (see the limitations).
+  branch points. In 3D, 1.5 instead of 1.0 gives about 4 more missed and 7 fewer extra
+  junctions per dense 10x field (E049), and 0.75 about 2 more false loops (E057).
+- **`MergeJunctionClusters(max_link_length)`** (2D option): junctions joined by an edge no
+  longer than `max_link_length` voxels, from node center to node center (1 + sqrt 2: a single
+  path voxel, reached by straight steps or by one straight and one diagonal step), are linked,
+  and each group of linked junctions becomes one node, placed at the middle of their voxels.
+  Add it with `pv.refinement.default(2).insert(pv.refinement.MergeJunctionClusters(),
+  before="BridgeGaps")`, which runs it once, after the pruning. It is off by default: on real
+  projections, many of the merged pairs are junctions split by the thinning or vessels crossing,
+  but others are two vessels touching or two real junctions close together. At the default, the
+  groups are almost all pairs; longer links make groups of three or more junctions, whose merge
+  compounds errors, steadily more common.
 - **`BridgeGaps(max_gap)`**: two vessel ends that face each other across a gap of at most
   `max_gap` radii of the larger end, each pointing at the other within 45 degrees, are joined
   (6, in 3D and 2D). Higher: more breaks closed, more false joins. On real stacks and
@@ -222,7 +227,7 @@ Z by how many times taller than wide the label is.
   that runs mostly along Z, along which the image contrast dips by at least `min_dip` (0.5) of
   the smaller peak beside the dip, is cut: the blur between two vessels stacked in Z. Add it
   with `pv.refinement.default(3).insert(pv.refinement.CutDippedZBridges(),
-  before="RemoveContacts")`, and pass `pv.extract(label, refiner=..., contrast=...)` the
+  before="PruneSpurs")`, and pass `pv.extract(label, refiner=..., contrast=...)` the
   contrast the label was thresholded on (`pv.segmentation.local_contrast` of the resampled
   stack, then `pv.segmentation.sharpen_axially` if the label was sharpened). On vasynth's dense
   10x and confocal stacks it removes about 20 false junctions and 10 false loops per field for
@@ -231,9 +236,8 @@ Z by how many times taller than wide the label is.
   depths, but on a dense 10x stack several cuts split real vessels diving along Z whose
   brightness varies along them: check its cuts (`result.decisions`, action "cut_z_bridge") on
   your data before relying on it. Lower `min_dip`: more cuts, more split vessels.
-- `RemoveContacts`, `MergeDegreeTwo`, `PlaceLeafTips` (3D) and `MarkBorder` have no setting of
-  their own: a thin short bridge between two vessels is removed, nodes with two edges are
-  merged, vessel ends are moved to where the vessel ends, and ends on the image's sides are
+- `MergeDegreeTwo`, `PlaceLeafTips` (3D) and `MarkBorder` have no setting of their own: nodes
+  with two edges are merged, vessel ends are moved to where the vessel ends, and ends on the image's sides are
   flagged (`border=True`). `PlaceLeafTips` also removes a leaf that climbs along Z off the
   vessel's axis and is left with nothing outside its junction once that part is cut: a spur of
   the blur that the pruning kept. On confocal stacks this removes about 26 false vessel ends per
@@ -291,9 +295,10 @@ Z by how many times taller than wide the label is.
   bottom face whose reach in the image plane is short is removed: its skeleton stops before
   the face, and it cannot be told from the spurs that the blur along Z grows on vessels lying
   near the face.
-- **Tight real loops.** `MergeHoleLoops` at a separation of 3 merges two thin vessels that join
-  the same junctions up to 3 label widths apart (18 voxels for vessels of radius 2), as if they
-  were the two sides of a hole.
+- **Holes in the label.** The refinement keeps every loop of the skeleton. Where the label has a
+  hole, the skeleton goes around it, and the graph has two edges between the same junctions or
+  an edge from a junction to itself. In 2D the label regularization fills most small holes; 3D
+  labels are not regularized yet, so these loops stay in 3D graphs.
 - **Edges of the image.** A vessel leaving the image at a steep angle may not be flagged as a
   border end, and a vessel running along an edge may have one end flagged.
 - **Gaps in tall labels.** In labels much taller than wide (confocal), vessel ends are left a

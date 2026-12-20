@@ -3,6 +3,7 @@ z lengths, the variations of a refiner, and the decisions it records."""
 
 from pathlib import Path
 
+import networkx as nx
 import numpy as np
 import pytest
 from conftest import pyvane2_refiner
@@ -12,6 +13,7 @@ import pyvane as pv
 from pyvane import metrics
 from pyvane import refinement as ref
 from pyvane.graph import build
+from pyvane.graph.edit import add_path_edge
 from pyvane.skeletonization import skeletonize
 
 HERE = Path(__file__).parent
@@ -93,19 +95,20 @@ def test_arc_length_with_scaled_z_steps():
 def test_variations_and_decisions(draw):
     label = next(labels_3d(draw))
     graph = build(skeletonize(label, method="lee"))
-    refiner = ref.default(3).replace(ref.PruneSpurs(min_reach=3.0)).without(ref.MergeHoleLoops)
-    assert [s.name for s in refiner.repeated_steps] == ["MergeDegreeTwo", "RemoveContacts", "PruneSpurs", "CollapseJunctions"]
+    refiner = ref.default(3).replace(ref.PruneSpurs(min_reach=3.0)).without(ref.CollapseJunctions)
+    assert [s.name for s in refiner.repeated_steps] == ["MergeDegreeTwo", "PruneSpurs"]
     result = refiner.run(graph, label, spacing=(1.0, 1.0, 1.0))
     assert result.n_passes >= 1
     assert all(isinstance(d, ref.Decision) and d.step in {s.name for s in refiner.steps}
                for d in result.decisions)
     assert graph.number_of_nodes() >= result.graph.number_of_nodes()       # the input is not changed
-    assert result.graph.graph["refinement"]["repeated_steps"][2] == ["PruneSpurs", {"min_reach": 3.0}]
+    assert result.graph.graph["refinement"]["repeated_steps"][1] == ["PruneSpurs", {"min_reach": 3.0}]
 
 
-MEASURED = {("PruneSpurs", "remove_leaf"), ("PruneSpurs", "remove_edge"), ("RemoveContacts", "remove_contact"),
+MEASURED = {("PruneSpurs", "remove_leaf"), ("PruneSpurs", "remove_edge"),
             ("CollapseJunctions", "merge_junctions"), ("CollapseJunctions", "remove_edge"),
-            ("MergeHoleLoops", "merge_hole_loop"), ("BridgeGaps", "join_tips")}
+            ("MergeJunctionClusters", "merge_junctions"), ("MergeJunctionClusters", "remove_edge"),
+            ("BridgeGaps", "join_tips")}
 
 
 @pytest.mark.parametrize("path", IMAGES_2D, ids=lambda p: p.name)
@@ -114,16 +117,31 @@ def test_decisions_carry_their_measured_value(path):
     consequences (degree-2 merges after a leaf removal, edges moved onto a merged junction)
     have their own actions and no value."""
     label = label_2d(path)
-    result = ref.default(2).run(build(skeletonize(label, method="lee")), label)
+    refiner = ref.default(2).insert(ref.MergeJunctionClusters(), before="BridgeGaps")
+    result = refiner.run(build(skeletonize(label, method="lee")), label)
     for d in result.decisions:
         if d.action in ("merge_degree_two", "merge_edge", "move_edge") or d.step == "MergeDegreeTwo":
             assert np.isnan(d.value)
         if not np.isfinite(d.value):
             continue
         assert (d.step, d.action) in MEASURED
-        if d.step in ("MergeHoleLoops", "BridgeGaps"):          # at most the threshold
+        if d.step in ("MergeJunctionClusters", "BridgeGaps"):          # at most the threshold
             assert d.value <= d.threshold
         else:
             assert d.value < d.threshold
     leaves = [d for d in result.decisions if (d.step, d.action) == ("PruneSpurs", "remove_leaf")]
     assert all(np.isfinite(d.value) and d.threshold == 2.5 for d in leaves)
+
+
+def test_nodes_with_no_edge_are_removed_before_the_steps():
+    graph = nx.MultiGraph()
+    graph.add_node(0, center=np.array([5, 5]), skeleton_voxels=np.array([[5, 5]]))
+    graph.add_node(1, center=np.array([5, 15]), skeleton_voxels=np.array([[5, 15]]))
+    graph.add_node(2, center=np.array([12, 12]), skeleton_voxels=np.array([[12, 12], [12, 13]]))
+    add_path_edge(graph, 0, 1, np.array([[5, x] for x in range(6, 15)]))
+    label = np.zeros((20, 20), bool)
+    label[4:7, 4:17] = label[12, 12:14] = True
+    result = ref.default(2).run(graph, label)
+    assert 2 not in result.graph and list(result.graph.edges(0)) == [(0, 1)]
+    (decision,) = [d for d in result.decisions if d.step == "Refiner"]
+    assert decision.action == "remove_isolated_node" and decision.nodes == (2,)
