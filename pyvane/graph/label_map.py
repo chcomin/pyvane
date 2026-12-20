@@ -27,8 +27,11 @@ def map_label_to_centerline(
 
     Every voxel of every edge's skeleton path is given its own id and used as a seed of a watershed
     of the label's distance transform (flooding from the centerline outwards to the label's
-    surface), so each label voxel receives the id of the centerline voxel it is closest to through
-    the label: a geodesic Voronoi partition of the label. The label around a branch the refinement
+    surface), so each label voxel receives the id of a centerline voxel it is reached from without
+    going deeper into the label: roughly the centerline voxel whose cross-section it lies in. Unlike
+    the nearest centerline voxel, this keeps a thin branch from taking voxels of the thicker vessel
+    it leaves, and puts the boundary between two regions where the label is thinnest between their
+    paths. The outside of the image counts as background. The label around a branch the refinement
     removed goes, like every other voxel, to the nearest centerline that remains. With
     ``junctions``, the voxels around each junction (a node of degree three or more) get the
     junction's id instead: the junction's center and the path voxels inside the junction regions
@@ -57,7 +60,10 @@ def map_label_to_centerline(
         ``node_of_id``, which maps an id to its junction node (empty without ``junctions``).
     """
     label = np.asarray(as_volume(label).data, bool)
-    distance_to_background = distance_transform_edt(label)
+    # the outside of the image counts as background: otherwise the label voxels on the image's side
+    # look deep, and that deep part, holding no path, goes to whichever region reaches it first
+    inside = tuple(slice(1, -1) for _ in range(label.ndim))
+    distance_to_background = distance_transform_edt(np.pad(label, 1))[inside]
     markers = np.zeros(label.shape, np.int32)
 
     def seed(voxel: tuple, seed_id: int) -> bool:

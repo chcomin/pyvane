@@ -315,7 +315,8 @@ averaged along each edge and over the edges longer than `scale` / sqrt(2) (NaN w
 The paths are resampled one in-plane voxel apart in physical units first.
 
 `graph.map_label_to_centerline(graph, label, junctions=False)` gives every label voxel the id of
-the nearest centerline voxel through the label (a watershed from the centerlines); with
+a centerline voxel it is reached from without going deeper into the label (a watershed of the
+distance to the background from the centerlines, the image's outside counting as background); with
 `junctions`, the voxels of the junction regions go to the junction. `centerline_map_to_edges`
 groups the ids by edge, and `attribute_image` paints an edge or node attribute on the label.
 
