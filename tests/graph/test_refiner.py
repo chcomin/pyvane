@@ -134,8 +134,11 @@ def test_decisions_carry_their_measured_value(path):
             assert d.value <= d.threshold
         else:
             assert d.value < d.threshold
+    # a leaf with two corners is judged by its bulge size against 2.5; one with one corner, by its
+    # length, and a stub, by 0, against the salient height
     leaves = [d for d in result.decisions if (d.step, d.action) == ("PruneBulges", "remove_leaf")]
-    assert all(np.isfinite(d.value) and d.threshold == 2.5 for d in leaves)
+    assert leaves and all(np.isfinite(d.value) for d in leaves)
+    assert all(d.threshold == 2.5 or 0 < d.threshold < np.inf for d in leaves)
 
 
 def test_nodes_with_no_edge_are_removed_before_the_steps():

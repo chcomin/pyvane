@@ -1,5 +1,6 @@
 """The refinement step ``PruneBulges``, which removes the leaf branches that bulge only a little
-out of the label where they meet the other branches (2D only).
+out of the label where they meet the other branches, and records the bulges as spurious label
+voxels (2D only).
 
 The idea, a bulge size measured in units of the leaf's own radius, is that of Drees et al. (2021)
 and Voreen; the way the leaf is cut from its junction, measured and compared with the vessels of
@@ -28,7 +29,8 @@ from pyvane.refinement.border import is_border_leaf
 # bulge size. A bulge size of 2.5 is needed to remove the teeth that a staircase surface grows when
 # a label is upsampled 2x; the height keeps most of the short real branches that this size alone
 # would remove. On 74 leaves of real 2D labels judged by eye, the pair removed 12 of 56 real
-# branches, most of them just below the height, and kept 2 of 18 spurs.
+# branches, most of them just below the height, and kept 2 of 18 spurs. A leaf with one corner,
+# whose mouth is too narrow to measure, is judged by its length against the same height.
 MIN_BULGE_SIZE = 2.5
 MIN_SALIENT_HEIGHT = 1.5
 # Added to a distance between voxel centers that ends at a surface voxel, since the label's surface
@@ -45,7 +47,9 @@ def _surface_voxels(label: np.ndarray) -> np.ndarray:
 class LeafMaps:
     """The images ``cut_bulge`` needs, made once per refinement call: the label, its surface
     voxels, the image of edge ids of the label map (``pyvane.graph.label_map``), the id of each
-    edge (u, v, key) with u < v, and the bounding box of each id."""
+    edge (u, v, key) with u < v, the bounding box of each id, and ``path_index``, the image of the
+    index, in its edge's skeleton path, of the centerline voxel each label voxel was given to (-1
+    outside the label and where no path was reached)."""
 
     def __init__(self, graph: nx.MultiGraph, label: np.ndarray):
         self.label = np.asarray(label, bool)
@@ -54,6 +58,10 @@ class LeafMaps:
         self.id_of_edge = {edge: edge_id for edge_id, edge in edge_of_id.items()}
         self.surface = _surface_voxels(self.label)
         self.boxes = ndi.find_objects(self.edge_image)
+        index_of_id = np.full(max(int(labeled.max()), max(centerline_of_id, default=0)) + 1, -1, np.int64)
+        for centerline_id, centerline in centerline_of_id.items():
+            index_of_id[centerline_id] = centerline["path_index"]
+        self.path_index = index_of_id[labeled]
 
 
 def typical_radius(label: np.ndarray) -> float:
@@ -146,6 +154,95 @@ def _distance_from_line(region: np.ndarray, corners: np.ndarray) -> np.ndarray:
     return _nearest_inside(region, line)[0]
 
 
+FULL_NEIGHBORHOOD = np.ones((3, 3), bool)
+
+
+def leaf_outline(leaf: np.ndarray, other: np.ndarray, at_surface: np.ndarray,
+                 tip_center: np.ndarray) -> tuple[str, np.ndarray, np.ndarray]:
+    """The structure of a leaf's outline, its corners and its main run (2D).
+
+    The leaf's surface voxels (``at_surface``, the label's surface and the image's sides) that touch
+    a voxel of another edge's region (``other``, full neighborhood) are the candidate corner
+    voxels; they form corner groups by full connectivity. The other surface voxels are the leaf's
+    free surface, the part of its outline that faces the background, split into runs by full
+    connectivity. The main run is the largest run; of runs of the same size, the one with a voxel
+    nearest the tip's center. The corner groups that the main run touches (full neighborhood) are
+    the ends of the leaf's outline, and in each of them the corner is the voxel nearest the main
+    run, where the outline leaves the other regions; the group's other voxels can run far along
+    the label's surface between the leaf and another region. Groups the main run does not touch,
+    and the other runs, belong to nothing that sticks out of the label.
+
+    The structure is "two corners", "one corner" (the two ends of the outline meet in one group, at
+    a mouth too narrow to measure), "no corner" (the main run touches no group) or "no free
+    surface" (the leaf's region lies inside the label). A main run that touches three groups or
+    more has not been seen on real labels and raises an error.
+
+    Args:
+        leaf: The mask of the leaf's region in the label map.
+        other: The mask of the other edges' regions.
+        at_surface: The mask of the label's surface voxels and the voxels on the image's sides.
+        tip_center: The tip's center, in the coordinates of the masks.
+
+    Returns:
+        The structure, the corners (an (n, 2) array of voxel coordinates, n = 2, 1 or 0) and the
+        mask of the main run.
+    """
+    corner_voxels = ndi.binary_dilation(other, FULL_NEIGHBORHOOD) & leaf & at_surface
+    free_surface = leaf & at_surface & ~corner_voxels
+    runs, n_runs = ndi.label(free_surface, FULL_NEIGHBORHOOD)
+    if not n_runs:
+        return "no free surface", np.zeros((0, 2)), free_surface
+    sizes = np.bincount(runs.ravel())[1:]
+    largest = np.flatnonzero(sizes == sizes.max()) + 1
+    to_tip = [np.linalg.norm(np.argwhere(runs == run) - tip_center, axis=1).min() for run in largest]
+    main_run = runs == largest[int(np.argmin(to_tip))]
+    groups, _ = ndi.label(corner_voxels, FULL_NEIGHBORHOOD)
+    attached = sorted(set(np.unique(groups[ndi.binary_dilation(main_run, FULL_NEIGHBORHOOD)
+                                           & corner_voxels]).tolist()) - {0})
+    if len(attached) > 2:
+        raise ValueError(f"the main run of a leaf's outline touches {len(attached)} corner groups")
+    toward_run = cKDTree(np.argwhere(main_run))
+    corners = []
+    for group in attached:
+        voxels = np.argwhere(groups == group)
+        corners.append(voxels[int(np.argmin(toward_run.query(voxels)[0]))])
+    structure = ("no corner", "one corner", "two corners")[len(attached)]
+    return structure, np.array(corners, float).reshape(-1, 2), main_run
+
+
+# The structures of a leaf's outline with nothing sticking out of the label (``leaf_outline``)
+STUBS = ("no free surface", "no corner")
+
+
+def bulge_region(leaf: np.ndarray, corners: np.ndarray, main_run: np.ndarray,
+                 parent_center: np.ndarray) -> np.ndarray:
+    """The region of a leaf with two corners that lies beyond its mouth (2D): the leaf's voxels
+    enclosed by the mouth, the segment between the corners, and the main run of its outline, the
+    main run included.
+
+    The region is made of the pieces (full neighborhood) of the leaf's voxels beyond the line
+    through the corners, on the side away from the parent's center, that hold voxels of the main
+    run. The voxels the segment passes through, those whose centers lie within half a diagonal of
+    it, are left out and stay in the label, as the outline's new stretch between the corners: so a
+    mouth along a staircase outline cuts nothing, and a strip of the leaf that runs along the
+    segment is not taken. Empty when the parent's center lies on the line. Coordinates are those
+    of the masks.
+    """
+    direction = corners[1] - corners[0]
+    positions = np.indices(leaf.shape).transpose(1, 2, 0)
+
+    def across(points):
+        return direction[0] * (points[..., 1] - corners[0][1]) - direction[1] * (points[..., 0] - corners[0][0])
+    parent_side = np.sign(across(np.asarray(parent_center, float)))
+    if parent_side == 0:
+        return np.zeros(leaf.shape, bool)
+    on_segment = _distance_to_segment(positions.reshape(-1, 2), corners[0], corners[1]).reshape(
+        leaf.shape) <= np.sqrt(2) / 2
+    beyond = leaf & (-parent_side * across(positions) > 0) & ~on_segment
+    pieces, _ = ndi.label(beyond, FULL_NEIGHBORHOOD)
+    return np.isin(pieces, list(set(np.unique(pieces[main_run]).tolist()) - {0}))
+
+
 def _point_mask(voxels: np.ndarray, shape) -> np.ndarray:
     """The mask of the given voxels that lie inside an image of ``shape``."""
     mask = np.zeros(shape, bool)
@@ -158,16 +255,15 @@ def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps) -> dict:
     """The bulge size of the leaf from ``parent`` to ``tip``, with the leaf cut at the mouth of the
     bulge (2D only), and its parts.
 
-    - Corners: the leaf's voxels (label map) that lie on the label's surface or on the image's side
-      and touch (full neighborhood) a voxel of another edge, any edge of the graph (taking only the
-      edges at ``parent`` loses the corners of about a fifth of the leaves, where the label map
-      gives the leaf's surroundings to a neighboring vessel). Touching voxels are grouped into
-      corners by full connectivity, and each corner is placed at its voxels' mean. A corner lies on one side of the
-      leaf, given by the leaf's direction at its nearest centerline point; on each side the corner
-      nearest the parent node is used.
-    - Cut point: with a corner on each side, the first point where the leaf's centerline, from the
-      parent node to the tip, crosses the line through the two corners. With a single corner, the
-      centerline point nearest it; with none, the parent node.
+    - Corners and structure: those of the leaf's outline (``leaf_outline``), its region being the
+      leaf's voxels in the label map and the other regions those of every other edge of the graph
+      (taking only the edges at ``parent`` loses the corners of about a fifth of the leaves, where
+      the label map gives the leaf's surroundings to a neighboring vessel). A leaf with no free
+      surface or no corner is a stub: nothing of it sticks out of the label, and nothing more is
+      measured.
+    - Cut point: with two corners, the first point where the leaf's centerline, from the parent
+      node to the tip, crosses the line through the two corners. With one corner, the centerline
+      point nearest it.
     - The centerline is the leaf's path from the parent node to the tip, smoothed along its length
       as for the edge lengths (``metrics.edges.smooth_path``, ``LENGTH_SIGMA`` points) so that its
       voxel staircase does not lengthen it; the cut point is found on it.
@@ -200,11 +296,15 @@ def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps) -> dict:
       surface voxels, all the leaf's path points are used (and the tip only when no path point
       has any).
     - bulge = (length + stretch) / radius; -1 if the leaf has no surface voxels.
+    - cut: the label voxels that are spurious when the leaf is removed. With two corners, the region
+      beyond the mouth (``bulge_region``); with one corner, the leaf's voxels that the label map
+      gives to centerline voxels beyond the cut point; none for a stub, which does not stick out.
 
-    Returns a dictionary with ``bulge`` and its parts: ``corners`` (the corners used),
-    ``cut_point``, ``cut_segment`` (the index of the segment of the centerline, counted from the
-    parent node, that holds the cut point, or that ends nearest the line when the centerline does
-    not cross it), ``crossed`` (whether it crosses), ``length``, ``stretch`` and ``radius``.
+    Returns a dictionary with ``bulge`` and its parts: ``structure`` (``leaf_outline``),
+    ``corners`` (the corners used), ``cut_point``, ``cut_segment`` (the index of the segment of the
+    centerline, counted from the parent node, that holds the cut point, or that ends nearest the
+    line when the centerline does not cross it), ``crossed`` (whether it crosses), ``length``,
+    ``stretch``, ``radius`` and ``cut`` (an (n, 2) array of voxel coordinates).
     """
     ndim = len(graph.nodes[tip]["center"])
     if ndim != 2:
@@ -216,8 +316,9 @@ def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps) -> dict:
     tip_center = np.asarray(graph.nodes[tip]["center"], float)
     parent_center = np.asarray(graph.nodes[parent]["center"], float)
     polyline = smooth_path(np.vstack([parent_center[None], path, tip_center[None]]), LENGTH_SIGMA)
-    result = {"corners": np.zeros((0, 2)), "cut_point": parent_center, "cut_segment": 0, "length": 0.0,
-              "stretch": 0.0, "radius": np.nan, "bulge": -1.0, "crossed": False}
+    result = {"structure": "no free surface", "corners": np.zeros((0, 2)), "cut_point": parent_center,
+              "cut_segment": 0, "length": 0.0, "stretch": 0.0, "radius": np.nan, "bulge": -1.0,
+              "crossed": False, "cut": np.zeros((0, 2), int)}
 
     edge = (min(parent, tip), max(parent, tip), key)
     leaf_id = maps.id_of_edge.get(edge)
@@ -228,28 +329,14 @@ def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps) -> dict:
     ids = maps.edge_image[box]
     leaf = ids == leaf_id
     other = (ids != 0) & ~leaf
-    touches = ndi.binary_dilation(other, np.ones((3, 3), bool)) & leaf
     image_side = np.zeros(maps.label.shape, bool)
     image_side[[0, -1], :] = image_side[:, [0, -1]] = True
     at_surface = (maps.surface | image_side)[box]
-    corner_voxels = touches & at_surface
-    groups, n_groups = ndi.label(corner_voxels, np.ones((3, 3), int))
-    corners = np.array(ndi.center_of_mass(corner_voxels, groups, range(1, n_groups + 1))).reshape(-1, 2) + offset
-
-    # one corner per side of the leaf, the one nearest the parent node
-    chosen = {}
-    if len(corners):
-        nearest = cKDTree(polyline).query(corners)[1]
-        for corner, index in zip(corners, nearest):
-            tangent = polyline[min(index + 1, len(polyline) - 1)] - polyline[max(index - 1, 0)]
-            offset_vector = corner - polyline[index]
-            side = np.sign(tangent[0] * offset_vector[1] - tangent[1] * offset_vector[0])
-            side = side if side != 0 else 1.0
-            if side not in chosen or (np.linalg.norm(corner - parent_center)
-                                      < np.linalg.norm(chosen[side] - parent_center)):
-                chosen[side] = corner
-    corners = np.array(list(chosen.values())).reshape(-1, 2)
-    result["corners"] = corners
+    structure, corners, main_run = leaf_outline(leaf, other, at_surface, tip_center - offset)
+    corners = corners + offset
+    result.update(structure=structure, corners=corners)
+    if structure in STUBS:
+        return result
 
     surface_voxels = np.argwhere(leaf & maps.surface[box]) + offset
     points = np.vstack([path, tip_center[None]])
@@ -281,12 +368,10 @@ def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps) -> dict:
         # the cut: segment index and fraction along it on the polyline
         if len(corners) == 2:
             segment, fraction = crossing
-        elif len(corners) == 1:
+        else:
             nearest_vertex = int(np.argmin(np.linalg.norm(polyline - corners[0], axis=1)))
             segment = min(nearest_vertex, len(polyline) - 2)
             fraction = 1.0 if nearest_vertex == len(polyline) - 1 else 0.0
-        else:
-            segment, fraction = 0, 0.0
         cut_point = polyline[segment] + fraction * (polyline[segment + 1] - polyline[segment])
         steps = np.linalg.norm(np.diff(polyline, axis=0), axis=1)
         length = float(np.linalg.norm(polyline[segment + 1] - cut_point) + steps[segment + 1:].sum())
@@ -295,6 +380,16 @@ def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps) -> dict:
         # path points beyond the cut: path index i is polyline index i + 1, beyond when i + 1 >
         # segment
         bulge_side_points = np.arange(1, len(points) + 1) > segment
+
+    if len(corners) == 2:
+        cut = bulge_region(leaf, corners - offset, main_run, parent_center - offset)
+    else:
+        # the voxels given to centerline voxels beyond the cut point; a path index counted from
+        # the parent is the polyline index less one
+        stored_index = maps.path_index[box]
+        from_parent = stored_index if parent < tip else len(path) - 1 - stored_index
+        cut = leaf & (stored_index >= 0) & (from_parent + 1 > segment + fraction)
+    result["cut"] = np.argwhere(cut) + offset
 
     # the leaf's surface voxels given to the nearest leaf point (path points and tip)
     if not len(surface_voxels):
@@ -353,23 +448,40 @@ def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps) -> dict:
 @dataclass(frozen=True)
 class PruneBulges:
     """Removes the leaf branches that bulge only a little out of the label where they meet the
-    other branches (2D only).
+    other branches, and records the bulge as spurious label voxels (2D only).
 
-    A leaf is measured from its mouth, the line between the two corners where its part of the label
-    meets the other branches' parts on the label's surface: its height is how far it reaches beyond
-    that line, along its centerline and then on to the label's end, and its bulge size is that
-    height in units of the half width of the mouth (``cut_bulge``). A leaf is removed when its bulge
-    size is below ``min_bulge_size`` and its height is below ``min_salient_height`` times the
-    typical vessel radius of the label (``typical_radius``): a short and wide bump on a vessel's
-    side goes, while a long or narrow branch stays, and so does a wide one that is tall compared
-    with the vessels of the image, a salient feature of the label. ``min_salient_height`` None
-    removes every leaf below ``min_bulge_size``. The measures are taken again on every call, from
-    the current graph.
+    A leaf is judged by the outline of its part of the label (``leaf_outline``):
+
+    - With two corners, it is measured from its mouth, the line between the corners: its height
+      is how far it reaches beyond that line, along its centerline and then on to the label's end,
+      and its bulge size is that height in units of the half width of the mouth (``cut_bulge``).
+      It is removed when its bulge size is below ``min_bulge_size`` and its height is below
+      ``min_salient_height`` times the typical vessel radius of the label (``typical_radius``): a
+      short and wide bump on a vessel's side goes, while a long or narrow branch stays, and so does
+      a wide one that is tall compared with the vessels of the image, a salient feature of the
+      label. The region beyond the mouth is the leaf's spurious part (``bulge_region``).
+    - With one corner, the mouth is too narrow to measure, and the leaf is judged by its length
+      from the cut point, the centerline point nearest the corner: it is removed when that length
+      is below the same salient height, and the leaf's region beyond the cut point is its spurious
+      part.
+    - With no free surface or no corner, nothing of the leaf sticks out of the label: it is a stub,
+      and it is removed whatever its length, with no spurious part.
+
+    The spurious parts are added to ``Context.removed_voxels``, and each leaf's part to the
+    ``remove_leaf`` decision of its tip (``Decision.removed_voxels``); the label is not changed, so
+    the later rounds judge the leaves on the label as given.
+
+    ``min_salient_height`` None judges the leaves with two corners by their bulge size alone and
+    removes every leaf with one corner. The measures are taken again on every call, from the
+    current graph.
 
     In each call, at every node of degree three or more, the leaves to remove are removed, except
     those that reach a side of the image and point to it (``border.is_border_leaf``, as in
-    ``PruneSpurs``). A node keeps at least two edges: the leaves with the largest bulge size are
-    spared for that, as in Voreen. Nodes left with two edges are then merged.
+    ``PruneSpurs``). A node keeps at least two edges: the leaves whose measure comes nearest the
+    value that would keep them (the measure divided by its threshold) are spared for that, as in
+    Voreen. Nodes left with two edges are then merged. Each removed leaf's decision records its
+    measure and threshold: the bulge size and ``min_bulge_size`` with two corners, the length and
+    the salient height with one corner, 0 and the salient height for a stub.
     """
 
     min_bulge_size: float = MIN_BULGE_SIZE
@@ -385,24 +497,39 @@ class PruneBulges:
 
         def run():
             report = []
-            changed, removed = _prune_bulges(graph, context.label, context.radius_map,
-                                             self.min_bulge_size, self.min_salient_height,
-                                             context.keep_rings, report, context.elongation)
+            changed, removed, cut = _prune_bulges(graph, context.label, context.radius_map,
+                                                  self.min_bulge_size, self.min_salient_height,
+                                                  context.keep_rings, report, context.elongation)
             context.removed_paths.extend(removed)
-            for parent, tip, value in report:
-                measured[(tip,)] = measured[_pair(parent, tip)] = (value, self.min_bulge_size)
+            context.removed_voxels |= cut
+            # the voxels go with the removal of the tip, recorded even when the parent is merged
+            for parent, tip, value, threshold, voxels in report:
+                measured[(tip,)] = (value, threshold, voxels)
+                measured[_pair(parent, tip)] = (value, threshold)
             return changed
         return _run_and_record(self.name, graph, run, "remove_leaf", "remove_edge", "remove_leaf",
                                measured, unmeasured=("merge_degree_two", "merge_edge"))
 
 
+def _judge_leaf(parts: dict, min_bulge_size: float, salient_height: float) -> tuple[bool, float, float]:
+    """Whether ``PruneBulges`` removes a leaf measured by ``cut_bulge``, with the measure it was
+    judged by and that measure's threshold."""
+    if parts["structure"] in STUBS:
+        return True, 0.0, salient_height
+    if parts["structure"] == "one corner":
+        return parts["length"] < salient_height, parts["length"], salient_height
+    if parts["length"] + parts["stretch"] >= salient_height:
+        return False, parts["bulge"], min_bulge_size
+    return parts["bulge"] < min_bulge_size, parts["bulge"], min_bulge_size
+
+
 def _prune_bulges(graph: nx.MultiGraph, label: np.ndarray, radius_map: np.ndarray,
                   min_bulge_size: float, min_salient_height: float | None,
                   keep_rings: bool = True, report: list | None = None,
-                  elongation: float = 1.0) -> tuple[bool, list[np.ndarray]]:
-    """One round of ``PruneBulges`` on the graph, in place: whether anything was removed, and the
-    paths of the removed leaves outside the junctions. ``report`` receives (parent, tip, bulge
-    size) for every removed leaf."""
+                  elongation: float = 1.0) -> tuple[bool, list[np.ndarray], np.ndarray]:
+    """One round of ``PruneBulges`` on the graph, in place: whether anything was removed, the
+    paths of the removed leaves outside the junctions, and the mask of their spurious label voxels.
+    ``report`` receives (parent, tip, measure, threshold, spurious voxels) for every removed leaf."""
     maps = LeafMaps(graph, label)
     salient_height = (min_salient_height * typical_radius(label)
                       if min_salient_height is not None else np.inf)
@@ -413,7 +540,7 @@ def _prune_bulges(graph: nx.MultiGraph, label: np.ndarray, radius_map: np.ndarra
         if degree <= 2:
             continue
         incident = list(graph.edges(node, keys=True, data=True))
-        candidates = []          # (bulge size, tip, u, v, key)
+        candidates = []          # (measure over threshold, measure, threshold, cut, tip, u, v, key)
         for u, v, key, data in incident:
             tip = v if u == node else u
             if tip == node or graph.degree(tip) != 1:
@@ -421,26 +548,28 @@ def _prune_bulges(graph: nx.MultiGraph, label: np.ndarray, radius_map: np.ndarra
             if is_border_leaf(graph, tip, node, data, radius_map):
                 continue
             parts = cut_bulge(graph, tip, node, key, maps)
-            if parts["length"] + parts["stretch"] >= salient_height:
-                continue
-            if parts["bulge"] < min_bulge_size:
-                candidates.append((parts["bulge"], tip, u, v, key))
+            removed, value, threshold = _judge_leaf(parts, min_bulge_size, salient_height)
+            if removed:
+                nearness = value / threshold if np.isfinite(threshold) else 0.0
+                candidates.append((nearness, value, threshold, parts["cut"], tip, u, v, key))
         n_kept = degree - len(candidates)
         candidates.sort(key=lambda candidate: -candidate[0])
         to_delete += candidates[max(0, 2 - n_kept):]
     removed_paths = []
-    for size, tip, u, v, key in to_delete:
+    cut = np.zeros(label.shape, bool)
+    for _, value, threshold, voxels, tip, u, v, key in to_delete:
         if not graph.has_edge(u, v, key):
             continue
         parent = u if tip == v else v
         if report is not None:
-            report.append((parent, tip, size))
+            report.append((parent, tip, value, threshold, np.asarray(voxels, int).reshape(-1, 2)))
         removed = removed_path(graph, u, v, key, radius_map, elongation)
         if len(removed):
             removed_paths.append(removed)
+        cut[tuple(np.asarray(voxels, int).reshape(-1, 2).T)] = True
         graph.remove_edge(u, v, key)
         if graph.degree(tip) == 0:
             graph.remove_node(tip)
     if to_delete:
         merge_degree_two_nodes(graph, keep_rings=keep_rings)
-    return bool(to_delete), removed_paths
+    return bool(to_delete), removed_paths, cut

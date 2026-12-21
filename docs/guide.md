@@ -188,11 +188,17 @@ any voxel size. The numbers below were measured with earlier defaults, which als
 steps that judge whether a piece of the skeleton stays inside a vessel divide its length along
 Z by how many times taller than wide the label is.
 
-- **`PruneBulges(min_bulge_size, min_salient_height)`** (2D): a side branch is measured from its
-  mouth, the line between the two corners where its part of the label meets the other branches'
-  parts. Its height is how far the label reaches beyond the mouth, and its bulge size that height
-  over the mouth's half width. It is removed if its bulge size is below `min_bulge_size` (2.5)
-  and its height below `min_salient_height` (1.5) times the typical vessel radius of the image.
+- **`PruneBulges(min_bulge_size, min_salient_height)`** (2D): a side branch is judged by the
+  outline of its part of the label. The outline's free surface, the part facing the background,
+  ends at corners, where it meets the other branches' parts. With two corners, the branch is
+  measured from its mouth, the segment between them: its height is how far the label reaches
+  beyond the mouth, and its bulge size that height over the mouth's half width. It is removed if
+  its bulge size is below `min_bulge_size` (2.5) and its height below `min_salient_height` (1.5)
+  times the typical vessel radius of the image. With one corner, the mouth is too narrow to
+  measure, and the branch is removed if its length from the corner is below that height. A branch
+  with no free surface lies inside the label and is always removed. A removed branch's part of
+  the label beyond its mouth, or beyond the corner, is recorded as spurious
+  (`Extraction.removed_voxels`); the label itself is not changed.
   Below 2.5, the teeth of the staircase surface of a label upsampled 2x are kept as branches;
   the height keeps short, wide branches that stand out of the image's vessels. On 74 leaves of
   real labels judged by eye, 12 of 56 real branches were removed (most just below the height)

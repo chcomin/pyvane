@@ -223,3 +223,117 @@ def test_prune_bulges_keeps_a_wide_bulge_that_is_tall_compared_with_the_vessels(
             build(skeletonize(label)), label).graph
         tips = [graph.nodes[n]["center"] for n in graph.nodes if graph.degree(n) == 1]
         assert any(t[0] < 85 for t in tips) == kept
+
+
+def _masks(rows):
+    """Leaf, other-region and background masks from strings: "L" a voxel of the leaf, "o" a voxel
+    of another edge, "." background."""
+    grid = np.array([list(r) for r in rows])
+    return grid == "L", grid == "o"
+
+
+def _outline(rows, tip):
+    from pyvane.refinement.bulges import _surface_voxels, leaf_outline
+    leaf, other = _masks(rows)
+    return leaf_outline(leaf, other, _surface_voxels(leaf | other), np.asarray(tip, float))
+
+
+def test_leaf_outline_structures():
+    # a bump on a vessel: its outline leaves the vessel at two corners, one on each side
+    structure, corners, main_run = _outline([".......",
+                                             "..LLL..",
+                                             "..LLL..",
+                                             "..LLL..",
+                                             "ooLLLoo",
+                                             "ooooooo"], (1, 3))
+    assert structure == "two corners"
+    assert sorted(map(tuple, corners.astype(int))) == [(3, 2), (3, 4)]
+    assert main_run.sum() == 5
+    # a leaf inside the label: no free surface
+    assert _outline(["ooooo", "ooLoo", "ooooo"], (1, 2))[0] == "no free surface"
+    # a leaf that meets no other region: its free surface touches no corner
+    assert _outline(["....", ".LL.", "...."], (1, 1))[0] == "no corner"
+
+
+def test_leaf_outline_one_corner_where_the_two_ends_meet():
+    # a branch one voxel wide leaving a vessel diagonally: the voxels where it leaves the vessel
+    # touch each other, so the two ends of its outline are one corner group
+    structure, corners, _ = _outline(["....L",
+                                      "...L.",
+                                      "oLL..",
+                                      "oo..."], (0, 4))
+    assert structure == "one corner" and len(corners) == 1
+
+
+def test_leaf_outline_main_run_is_the_largest_and_corners_face_it():
+    # a run of one voxel on the left is set apart by a corner group; the main run is the larger
+    # one, and the corners of the groups it touches are their voxels nearest it
+    structure, corners, main_run = _outline(["........",
+                                             "L.LLLL..",
+                                             "LoLLLL..",
+                                             "LoLLLLoo",
+                                             "oooooooo"], (1, 4))
+    assert structure == "two corners"
+    assert main_run[1, 3] and not main_run[1, 0]
+
+
+# a crop of a real 2D label with a stub on the rim of a hole, whose outline has one corner
+_ONE_CORNER_CROP = ["################",
+                    "################",
+                    "################",
+                    "################",
+                    "##..###.########",
+                    "###......#######",
+                    "#####....#######",
+                    "######..########",
+                    "##..##..########",
+                    "........########",
+                    "........########",
+                    ".####..########.",
+                    "##############..",
+                    "#############...",
+                    "############....",
+                    "############...."]
+
+
+def test_a_short_leaf_with_one_corner_is_removed_with_its_voxels_beyond_the_cut_point():
+    label = np.array([[c == "#" for c in row] for row in _ONE_CORNER_CROP])
+    parts = [p for tip, p in _cut_bulges(label).items() if p["structure"] == "one corner"]
+    assert len(parts) == 1
+    (stub,) = parts
+    assert 0 < stub["length"] < 3 and len(stub["cut"])
+    result = Refiner(repeated_steps=(MergeDegreeTwo(), PruneBulges()), final_steps=()).run(
+        build(skeletonize(label)), label)
+    removed = [d for d in result.decisions if d.step == "PruneBulges" and d.action == "remove_leaf"]
+    assert any(d.value == pytest.approx(stub["length"]) and d.threshold > d.value for d in removed)
+    # the stub's voxels beyond the cut point are recorded as spurious, and only label voxels are
+    assert result.removed_voxels[tuple(np.asarray(stub["cut"]).T)].all()
+    assert not (result.removed_voxels & ~label).any()
+
+
+def test_a_removed_bump_records_the_label_beyond_its_mouth():
+    label = _loop_with_bump(10)
+    given = label.copy()
+    refiner = Refiner(repeated_steps=(MergeDegreeTwo(), PruneBulges(3.0, None)), final_steps=())
+    result = refiner.run(build(skeletonize(label)), label)
+    # the bump rises from the vessel's surface at row 56; all of it above is recorded
+    assert np.array_equal(result.removed_voxels[:55, 78:93], label[:55, 78:93]) and label[50, 85]
+    # nothing of the vessel is, and the label given is not changed
+    assert not result.removed_voxels[57:64].any()
+    assert np.array_equal(label, given)
+    # each voxel is recorded by the removal of the leaf it belonged to: here, the bump's tip
+    recorded = [d for d in result.decisions if len(d.removed_voxels)]
+    assert all((d.step, d.action) == ("PruneBulges", "remove_leaf") for d in recorded)
+    union = np.zeros(label.shape, bool)
+    for d in recorded:
+        union[tuple(d.removed_voxels.T)] = True
+    assert np.array_equal(union, result.removed_voxels)
+    (bump,) = [d for d in recorded if d.removed_voxels[:, 0].min() < 55]
+    assert bump.location[0, 0] < 56
+
+
+def test_a_kept_leaf_records_no_voxels():
+    label = _t_junction(30)
+    result = Refiner(repeated_steps=(MergeDegreeTwo(), PruneBulges()), final_steps=()).run(
+        build(skeletonize(label)), label)
+    assert not result.removed_voxels.any()

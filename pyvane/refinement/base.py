@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from dataclasses import replace as dc_replace
 from typing import Protocol, runtime_checkable
 
@@ -40,6 +40,9 @@ class Decision:
         location: Coordinates of the change, one row per point: a node center, or a removed path.
         value: The measured value, or NaN.
         threshold: The threshold the value was compared with, or NaN.
+        removed_voxels: The coordinates of the label voxels the decision found to be a spurious
+            part of the label, one row per voxel: those of a leaf removed by ``PruneBulges``
+            (``Context.removed_voxels``), and none for the other decisions.
     """
 
     step: str
@@ -48,6 +51,7 @@ class Decision:
     location: np.ndarray
     value: float = float("nan")
     threshold: float = float("nan")
+    removed_voxels: np.ndarray = field(default_factory=lambda: np.zeros((0, 0), int))
 
 
 class Context:
@@ -59,7 +63,11 @@ class Context:
     computed the first time they are used and then kept: the distance of each label voxel to the
     background (``distance_to_background``) and the vessel radius map (``radius_map``). A step keeps
     what it alone needs, such as the projection guide of ``PruneSpurs``, in the dictionary
-    ``extras``, and adds the paths of the edges it removes to ``removed_paths``.
+    ``extras``, and adds the paths of the edges it removes to ``removed_paths``. A step that finds a
+    spurious part of the label along with an edge it removes, as ``PruneBulges`` does, marks those
+    voxels in ``removed_voxels`` and records them in the decision that removed the edge
+    (``Decision.removed_voxels``). The label itself is never changed, so that no step judges the
+    graph on a label shaped by the earlier steps' decisions.
     """
 
     def __init__(self, label: np.ndarray, spacing: tuple, contrast: np.ndarray | None = None,
@@ -73,6 +81,7 @@ class Context:
         self.extras: dict = {}
         self.elongation = 1.0
         self.removed_paths: list[np.ndarray] = []
+        self.removed_voxels = np.zeros(self.label.shape, bool)
         self._distance_to_background = None
         self._radius_map = None
 
@@ -166,7 +175,8 @@ def _run_and_record(step: str, graph: nx.MultiGraph, run: Callable[[], bool], no
     nothing.
 
     ``run`` may fill ``measured``, which maps the nodes of a decision (one node, or the sorted pair
-    of an edge's nodes) to the value the step measured and the threshold it used. Removed nodes and
+    of an edge's nodes) to the value the step measured and the threshold it used, and optionally
+    the decision's removed voxels. Removed nodes and
     edges with no measurement are changes the step made as a consequence of its decisions, such as
     merging the node that a removed branch leaves with two edges; they get the actions given in
     ``unmeasured``, when given.
@@ -182,7 +192,10 @@ def _run_and_record(step: str, graph: nx.MultiGraph, run: Callable[[], bool], no
     out = []
     for d in decisions:
         if d.nodes in measured:
-            d = dc_replace(d, value=measured[d.nodes][0], threshold=measured[d.nodes][1])
+            value, threshold, *removed_voxels = measured[d.nodes]
+            d = dc_replace(d, value=value, threshold=threshold)
+            if removed_voxels:
+                d = dc_replace(d, removed_voxels=removed_voxels[0])
         elif unmeasured is not None and d.action in (node_action, edge_action):
             d = dc_replace(d, action=unmeasured[0] if d.action == node_action else unmeasured[1])
         out.append(d)

@@ -35,6 +35,9 @@ class Extraction:
         decisions: The changes the refinement made (``pyvane.refinement.Decision``).
         removed_paths: The skeleton paths of the edges the refinement removed
             (``RefineResult.removed_paths``).
+        removed_voxels: The mask of the label voxels the refinement found to be spurious parts of
+            the label along with the edges it removed (``RefineResult.removed_voxels``). ``label``
+            includes them.
     """
 
     label: Volume
@@ -43,6 +46,7 @@ class Extraction:
     graph: nx.MultiGraph
     decisions: list[Decision]
     removed_paths: list[np.ndarray]
+    removed_voxels: np.ndarray
 
 
 def extract(label, spacing=None, *, regularize: bool | None = None, skeleton_method: str = "lee",
@@ -100,4 +104,5 @@ def extract(label, spacing=None, *, regularize: bool | None = None, skeleton_met
         edge_measures.measure_edges(graph, label)
     graph.graph["regularized"] = bool(regularize)
     graph.graph["skeleton_method"] = skeleton_method
-    return Extraction(label, skeleton, raw_graph, graph, result.decisions, result.removed_paths)
+    return Extraction(label, skeleton, raw_graph, graph, result.decisions, result.removed_paths,
+                      result.removed_voxels)

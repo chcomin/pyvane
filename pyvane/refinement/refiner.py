@@ -73,12 +73,16 @@ class RefineResult:
         n_passes: The number of passes over the repeated steps.
         removed_paths: The skeleton paths of the edges the steps removed, without their parts
             inside the junctions at their ends, which remain in the graph.
+        removed_voxels: The mask of the label voxels that the steps found to be spurious parts
+            of the label, along with the edges they removed (``Context.removed_voxels``): the union
+            of the decisions' ``removed_voxels``. The label itself is not changed.
     """
 
     graph: nx.MultiGraph
     decisions: list[Decision]
     n_passes: int
     removed_paths: list[np.ndarray]
+    removed_voxels: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -234,7 +238,8 @@ class Refiner:
         graph.graph.update({"refinement": self.to_dict(), "ndim": vol.ndim, "spacing": vol.spacing,
                             "unit": vol.unit, "axial_correction": vol.axial_correction,
                             "image_shape": vol.shape, "elongation": float(context.elongation)})
-        return RefineResult(graph, decisions, n_passes, context.removed_paths)
+        return RefineResult(graph, decisions, n_passes, context.removed_paths,
+                            context.removed_voxels)
 
     def to_dict(self) -> dict:
         """The refiner as plain data that can be saved as JSON: the name and setting of each step,
