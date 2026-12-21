@@ -4,7 +4,7 @@ import pytest
 
 from pyvane.graph.build import build
 from pyvane.refinement import MergeDegreeTwo, PruneBulges, Refiner
-from pyvane.refinement.bulges import LeafMaps, cut_bulge
+from pyvane.refinement.bulges import LeafMaps, corner_region, cut_bulge
 from pyvane.refinement.projection import junction_leaves
 from pyvane.skeletonization.lee import skeletonize
 
@@ -296,7 +296,7 @@ _ONE_CORNER_CROP = ["################",
                     "############...."]
 
 
-def test_a_short_leaf_with_one_corner_is_removed_with_its_voxels_beyond_the_cut_point():
+def test_a_short_leaf_with_one_corner_is_removed_with_its_voxels_beyond_the_corner():
     label = np.array([[c == "#" for c in row] for row in _ONE_CORNER_CROP])
     parts = [p for tip, p in _cut_bulges(label).items() if p["structure"] == "one corner"]
     assert len(parts) == 1
@@ -306,9 +306,30 @@ def test_a_short_leaf_with_one_corner_is_removed_with_its_voxels_beyond_the_cut_
         build(skeletonize(label)), label)
     removed = [d for d in result.decisions if d.step == "PruneBulges" and d.action == "remove_leaf"]
     assert any(d.value == pytest.approx(stub["length"]) and d.threshold > d.value for d in removed)
-    # the stub's voxels beyond the cut point are recorded as spurious, and only label voxels are
+    # the stub's voxels beyond its corner are recorded as spurious, and only label voxels are
     assert result.removed_voxels[tuple(np.asarray(stub["cut"]).T)].all()
     assert not (result.removed_voxels & ~label).any()
+
+
+def test_corner_region_keeps_the_pieces_at_the_tip_beyond_the_line():
+    """The line through the corner (row 2) runs across the leaf; of the two pieces beyond it, only
+    the one at the tip is the leaf's: the other is the far side of a hole's rim."""
+    leaf, _ = _masks(["LLLLLLLLL",
+                      "LLLLLLLLL",
+                      "LLLLLLLLL",
+                      "LLL....LL",
+                      "LLL....LL",
+                      "LL.....LL"])
+    main_run = np.zeros(leaf.shape, bool)
+    main_run[3:, 2] = main_run[3:, 7] = True
+    corner, toward_tip = np.array([2.0, 0.0]), np.array([1.0, 0.0])
+    region = corner_region(leaf, corner, toward_tip, main_run, np.array([3, 1]))
+    expected = np.zeros(leaf.shape, bool)
+    expected[3:5, :3] = expected[5, :2] = True
+    assert np.array_equal(region, expected)
+    # the line's voxels stay; with the tip away from every piece, nothing is cut
+    assert not region[2].any()
+    assert not corner_region(leaf, corner, toward_tip, main_run, np.array([0, 4])).any()
 
 
 def test_a_removed_bump_records_the_label_beyond_its_mouth():

@@ -47,9 +47,7 @@ def _surface_voxels(label: np.ndarray) -> np.ndarray:
 class LeafMaps:
     """The images ``cut_bulge`` needs, made once per refinement call: the label, its surface
     voxels, the image of edge ids of the label map (``pyvane.graph.label_map``), the id of each
-    edge (u, v, key) with u < v, the bounding box of each id, and ``path_index``, the image of the
-    index, in its edge's skeleton path, of the centerline voxel each label voxel was given to (-1
-    outside the label and where no path was reached)."""
+    edge (u, v, key) with u < v, and the bounding box of each id."""
 
     def __init__(self, graph: nx.MultiGraph, label: np.ndarray):
         self.label = np.asarray(label, bool)
@@ -58,10 +56,6 @@ class LeafMaps:
         self.id_of_edge = {edge: edge_id for edge_id, edge in edge_of_id.items()}
         self.surface = _surface_voxels(self.label)
         self.boxes = ndi.find_objects(self.edge_image)
-        index_of_id = np.full(max(int(labeled.max()), max(centerline_of_id, default=0)) + 1, -1, np.int64)
-        for centerline_id, centerline in centerline_of_id.items():
-            index_of_id[centerline_id] = centerline["path_index"]
-        self.path_index = index_of_id[labeled]
 
 
 def typical_radius(label: np.ndarray) -> float:
@@ -243,6 +237,30 @@ def bulge_region(leaf: np.ndarray, corners: np.ndarray, main_run: np.ndarray,
     return np.isin(pieces, list(set(np.unique(pieces[main_run]).tolist()) - {0}))
 
 
+def corner_region(leaf: np.ndarray, corner: np.ndarray, toward_tip: np.ndarray, main_run: np.ndarray,
+                  tip_voxel: np.ndarray) -> np.ndarray:
+    """The region of a leaf with one corner that lies beyond the corner (2D): as ``bulge_region``,
+    with the line through the corner across the leaf's centerline in place of the mouth.
+
+    The line goes through the corner, perpendicular to ``toward_tip``, the centerline's direction
+    at the cut point. The region is made of the pieces (full neighborhood) of the leaf's voxels
+    beyond it, on the tip's side, that hold voxels of the main run and touch the tip voxel (the
+    tip voxel included). The voxels whose centers lie within half a diagonal of the line stay in
+    the label, as the outline's new stretch at the corner. The pieces away from the tip are left:
+    where the leaf's outline is the rim of a hole in the label, they are the rim's far side, a
+    part of the vessels around the hole rather than of the leaf. Empty when ``toward_tip`` is
+    zero. Coordinates are those of the masks.
+    """
+    length = np.linalg.norm(toward_tip)
+    if length == 0:
+        return np.zeros(leaf.shape, bool)
+    along = (np.indices(leaf.shape).transpose(1, 2, 0) - corner) @ (toward_tip / length)
+    pieces, _ = ndi.label(leaf & (along > np.sqrt(2) / 2), FULL_NEIGHBORHOOD)
+    near_tip = ndi.binary_dilation(_point_mask(np.asarray(tip_voxel, int)[None], leaf.shape), FULL_NEIGHBORHOOD)
+    kept = set(np.unique(pieces[main_run]).tolist()) & set(np.unique(pieces[near_tip]).tolist())
+    return np.isin(pieces, list(kept - {0}))
+
+
 def _point_mask(voxels: np.ndarray, shape) -> np.ndarray:
     """The mask of the given voxels that lie inside an image of ``shape``."""
     mask = np.zeros(shape, bool)
@@ -297,8 +315,9 @@ def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps) -> dict:
       has any).
     - bulge = (length + stretch) / radius; -1 if the leaf has no surface voxels.
     - cut: the label voxels that are spurious when the leaf is removed. With two corners, the region
-      beyond the mouth (``bulge_region``); with one corner, the leaf's voxels that the label map
-      gives to centerline voxels beyond the cut point; none for a stub, which does not stick out.
+      beyond the mouth (``bulge_region``); with one corner, the region beyond the line through the
+      corner across the centerline at the cut point, on the tip's side (``corner_region``); none
+      for a stub, which does not stick out.
 
     Returns a dictionary with ``bulge`` and its parts: ``structure`` (``leaf_outline``),
     ``corners`` (the corners used), ``cut_point``, ``cut_segment`` (the index of the segment of the
@@ -384,11 +403,10 @@ def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps) -> dict:
     if len(corners) == 2:
         cut = bulge_region(leaf, corners - offset, main_run, parent_center - offset)
     else:
-        # the voxels given to centerline voxels beyond the cut point; a path index counted from
-        # the parent is the polyline index less one
-        stored_index = maps.path_index[box]
-        from_parent = stored_index if parent < tip else len(path) - 1 - stored_index
-        cut = leaf & (stored_index >= 0) & (from_parent + 1 > segment + fraction)
+        # the centerline's direction at the cut point, a vertex: between its neighbors
+        toward_tip = polyline[min(nearest_vertex + 1, len(polyline) - 1)] - polyline[max(nearest_vertex - 1, 0)]
+        cut = corner_region(leaf, corners[0] - offset, toward_tip, main_run,
+                            np.round(tip_center).astype(int) - offset)
     result["cut"] = np.argwhere(cut) + offset
 
     # the leaf's surface voxels given to the nearest leaf point (path points and tip)
@@ -462,8 +480,8 @@ class PruneBulges:
       label. The region beyond the mouth is the leaf's spurious part (``bulge_region``).
     - With one corner, the mouth is too narrow to measure, and the leaf is judged by its length
       from the cut point, the centerline point nearest the corner: it is removed when that length
-      is below the same salient height, and the leaf's region beyond the cut point is its spurious
-      part.
+      is below the same salient height. Its spurious part is its region beyond the line through
+      the corner across the centerline, on the tip's side (``corner_region``).
     - With no free surface or no corner, nothing of the leaf sticks out of the label: it is a stub,
       and it is removed whatever its length, with no spurious part.
 
