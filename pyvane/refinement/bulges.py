@@ -208,57 +208,63 @@ def leaf_outline(leaf: np.ndarray, other: np.ndarray, at_surface: np.ndarray,
 STUBS = ("no free surface", "no corner")
 
 
-def bulge_region(leaf: np.ndarray, corners: np.ndarray, main_run: np.ndarray,
-                 parent_center: np.ndarray) -> np.ndarray:
-    """The region of a leaf with two corners that lies beyond its mouth (2D): the leaf's voxels
-    enclosed by the mouth, the segment between the corners, and the main run of its outline, the
-    main run included.
+def _beyond_wall(leaf: np.ndarray, other: np.ndarray, wall: np.ndarray, main_run: np.ndarray) -> np.ndarray:
+    """The leaf's voxels that a wall across it separates from the other branches (2D), the main run
+    of the outline included.
 
-    The region is made of the pieces (full neighborhood) of the leaf's voxels beyond the line
-    through the corners, on the side away from the parent's center, that hold voxels of the main
-    run. The voxels the segment passes through, those whose centers lie within half a diagonal of
-    it, are left out and stay in the label, as the outline's new stretch between the corners: so a
-    mouth along a staircase outline cuts nothing, and a strip of the leaf that runs along the
-    segment is not taken. Empty when the parent's center lies on the line. Coordinates are those
-    of the masks.
+    The wall's voxels stay in the label, as the outline's new stretch. The leaf's other voxels form
+    pieces (full neighborhood). The pieces that touch another edge's region (``other``, full
+    neighborhood) away from the wall are on the parent's side, where the leaf meets the other
+    branches; the other regions' voxels next to the wall are left out, since those at a corner
+    also touch the voxels beside the corner beyond the wall. The result is made of the pieces that
+    hold voxels of the main run and are not on the parent's side; the main run can go on past a
+    corner, on the parent's side. A branch that winds back over the wall's line is taken whole,
+    and nothing is taken when the part beyond the wall touches another branch, as the rim of a
+    hole in the label does.
     """
-    direction = corners[1] - corners[0]
-    positions = np.indices(leaf.shape).transpose(1, 2, 0)
-
-    def across(points):
-        return direction[0] * (points[..., 1] - corners[0][1]) - direction[1] * (points[..., 0] - corners[0][0])
-    parent_side = np.sign(across(np.asarray(parent_center, float)))
-    if parent_side == 0:
-        return np.zeros(leaf.shape, bool)
-    on_segment = _distance_to_segment(positions.reshape(-1, 2), corners[0], corners[1]).reshape(
-        leaf.shape) <= np.sqrt(2) / 2
-    beyond = leaf & (-parent_side * across(positions) > 0) & ~on_segment
-    pieces, _ = ndi.label(beyond, FULL_NEIGHBORHOOD)
-    return np.isin(pieces, list(set(np.unique(pieces[main_run]).tolist()) - {0}))
+    pieces, _ = ndi.label(leaf & ~wall, FULL_NEIGHBORHOOD)
+    away_from_wall = other & ~ndi.binary_dilation(wall, FULL_NEIGHBORHOOD)
+    parent_side = set(np.unique(pieces[ndi.binary_dilation(away_from_wall, FULL_NEIGHBORHOOD)]).tolist())
+    with_main_run = set(np.unique(pieces[main_run]).tolist())
+    return np.isin(pieces, list(with_main_run - parent_side - {0}))
 
 
-def corner_region(leaf: np.ndarray, corner: np.ndarray, toward_tip: np.ndarray, main_run: np.ndarray,
-                  tip_voxel: np.ndarray) -> np.ndarray:
-    """The region of a leaf with one corner that lies beyond the corner (2D): as ``bulge_region``,
-    with the line through the corner across the leaf's centerline in place of the mouth.
+def bulge_region(leaf: np.ndarray, other: np.ndarray, corners: np.ndarray,
+                 main_run: np.ndarray) -> np.ndarray:
+    """The region of a leaf with two corners that lies beyond its mouth (2D): the leaf's voxels that
+    the mouth, the segment between the corners, separates from the other branches
+    (``_beyond_wall``).
 
-    The line goes through the corner, perpendicular to ``toward_tip``, the centerline's direction
-    at the cut point. The region is made of the pieces (full neighborhood) of the leaf's voxels
-    beyond it, on the tip's side, that hold voxels of the main run and touch the tip voxel (the
-    tip voxel included). The voxels whose centers lie within half a diagonal of the line stay in
-    the label, as the outline's new stretch at the corner. The pieces away from the tip are left:
-    where the leaf's outline is the rim of a hole in the label, they are the rim's far side, a
-    part of the vessels around the hole rather than of the leaf. Empty when ``toward_tip`` is
-    zero. Coordinates are those of the masks.
+    The wall is made of the voxels whose centers lie within half a diagonal of the segment,
+    so a mouth along a staircase outline cuts nothing, and no path through full neighbors crosses
+    it. Coordinates are those of the masks.
+    """
+    positions = np.indices(leaf.shape).transpose(1, 2, 0).reshape(-1, 2)
+    wall = _distance_to_segment(positions, corners[0], corners[1]).reshape(leaf.shape) <= np.sqrt(2) / 2
+    return _beyond_wall(leaf, other, wall, main_run)
+
+
+def corner_region(leaf: np.ndarray, other: np.ndarray, corner: np.ndarray, toward_tip: np.ndarray,
+                  main_run: np.ndarray) -> np.ndarray:
+    """The region of a leaf with one corner that lies beyond the corner (2D): the leaf's voxels that
+    a wall through the corner, across the leaf's centerline, separates from the other branches
+    (``_beyond_wall``).
+
+    The wall lies along the line through the corner perpendicular to ``toward_tip``, the
+    centerline's direction at the cut point. Of the leaf's voxels whose centers lie within half a
+    diagonal of the line, it is the piece (full neighborhood) that holds the corner: a band that
+    narrow is connected along the line, so it crosses the leaf from the corner whatever the line's
+    direction, even through a neck one voxel wide, and it ends where the leaf does. The leaf's
+    voxels along the line elsewhere, such as across a hole in the label, are not part of it.
+    Empty when ``toward_tip`` is zero. Coordinates are those of the masks.
     """
     length = np.linalg.norm(toward_tip)
     if length == 0:
         return np.zeros(leaf.shape, bool)
-    along = (np.indices(leaf.shape).transpose(1, 2, 0) - corner) @ (toward_tip / length)
-    pieces, _ = ndi.label(leaf & (along > np.sqrt(2) / 2), FULL_NEIGHBORHOOD)
-    near_tip = ndi.binary_dilation(_point_mask(np.asarray(tip_voxel, int)[None], leaf.shape), FULL_NEIGHBORHOOD)
-    kept = set(np.unique(pieces[main_run]).tolist()) & set(np.unique(pieces[near_tip]).tolist())
-    return np.isin(pieces, list(kept - {0}))
+    across = (np.indices(leaf.shape).transpose(1, 2, 0) - corner) @ (toward_tip / length)
+    band, _ = ndi.label(leaf & (np.abs(across) <= np.sqrt(2) / 2), FULL_NEIGHBORHOOD)
+    wall = band == band[tuple(np.round(corner).astype(int))]
+    return _beyond_wall(leaf, other, wall, main_run)
 
 
 def _point_mask(voxels: np.ndarray, shape) -> np.ndarray:
@@ -315,9 +321,9 @@ def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps) -> dict:
       has any).
     - bulge = (length + stretch) / radius; -1 if the leaf has no surface voxels.
     - cut: the label voxels that are spurious when the leaf is removed. With two corners, the region
-      beyond the mouth (``bulge_region``); with one corner, the region beyond the line through the
-      corner across the centerline at the cut point, on the tip's side (``corner_region``); none
-      for a stub, which does not stick out.
+      beyond the mouth (``bulge_region``); with one corner, the region beyond a wall through the
+      corner across the centerline at the cut point (``corner_region``); none for a stub, which
+      does not stick out.
 
     Returns a dictionary with ``bulge`` and its parts: ``structure`` (``leaf_outline``),
     ``corners`` (the corners used), ``cut_point``, ``cut_segment`` (the index of the segment of the
@@ -401,12 +407,11 @@ def cut_bulge(graph: nx.MultiGraph, tip, parent, key, maps: LeafMaps) -> dict:
         bulge_side_points = np.arange(1, len(points) + 1) > segment
 
     if len(corners) == 2:
-        cut = bulge_region(leaf, corners - offset, main_run, parent_center - offset)
+        cut = bulge_region(leaf, other, corners - offset, main_run)
     else:
         # the centerline's direction at the cut point, a vertex: between its neighbors
         toward_tip = polyline[min(nearest_vertex + 1, len(polyline) - 1)] - polyline[max(nearest_vertex - 1, 0)]
-        cut = corner_region(leaf, corners[0] - offset, toward_tip, main_run,
-                            np.round(tip_center).astype(int) - offset)
+        cut = corner_region(leaf, other, corners[0] - offset, toward_tip, main_run)
     result["cut"] = np.argwhere(cut) + offset
 
     # the leaf's surface voxels given to the nearest leaf point (path points and tip)
@@ -480,8 +485,8 @@ class PruneBulges:
       label. The region beyond the mouth is the leaf's spurious part (``bulge_region``).
     - With one corner, the mouth is too narrow to measure, and the leaf is judged by its length
       from the cut point, the centerline point nearest the corner: it is removed when that length
-      is below the same salient height. Its spurious part is its region beyond the line through
-      the corner across the centerline, on the tip's side (``corner_region``).
+      is below the same salient height. Its spurious part is its region beyond a wall through
+      the corner across the centerline (``corner_region``).
     - With no free surface or no corner, nothing of the leaf sticks out of the label: it is a stub,
       and it is removed whatever its length, with no spurious part.
 

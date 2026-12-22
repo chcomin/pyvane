@@ -4,7 +4,7 @@ import pytest
 
 from pyvane.graph.build import build
 from pyvane.refinement import MergeDegreeTwo, PruneBulges, Refiner
-from pyvane.refinement.bulges import LeafMaps, corner_region, cut_bulge
+from pyvane.refinement.bulges import LeafMaps, bulge_region, corner_region, cut_bulge
 from pyvane.refinement.projection import junction_leaves
 from pyvane.skeletonization.lee import skeletonize
 
@@ -311,25 +311,51 @@ def test_a_short_leaf_with_one_corner_is_removed_with_its_voxels_beyond_the_corn
     assert not (result.removed_voxels & ~label).any()
 
 
-def test_corner_region_keeps_the_pieces_at_the_tip_beyond_the_line():
-    """The line through the corner (row 2) runs across the leaf; of the two pieces beyond it, only
-    the one at the tip is the leaf's: the other is the far side of a hole's rim."""
-    leaf, _ = _masks(["LLLLLLLLL",
-                      "LLLLLLLLL",
-                      "LLLLLLLLL",
-                      "LLL....LL",
-                      "LLL....LL",
-                      "LL.....LL"])
+def test_bulge_region_takes_a_branch_that_winds_back_over_the_mouth_line():
+    """The mouth runs along row 5 between the corners; the branch beyond it winds back below the
+    row, where the line through the corners would leave it. The leaf's voxels below the mouth,
+    which meet the parent's vessel (row 7), stay, and so does the mouth."""
+    leaf, other = _masks([".........",
+                          ".LLLLLLL.",
+                          ".LLLLLLL.",
+                          ".LLL..LL.",
+                          ".LLL..LL.",
+                          ".LLL..LL.",
+                          "oLLLo.LL.",
+                          "ooooo.LL.",
+                          "......LL."])
     main_run = np.zeros(leaf.shape, bool)
-    main_run[3:, 2] = main_run[3:, 7] = True
-    corner, toward_tip = np.array([2.0, 0.0]), np.array([1.0, 0.0])
-    region = corner_region(leaf, corner, toward_tip, main_run, np.array([3, 1]))
-    expected = np.zeros(leaf.shape, bool)
-    expected[3:5, :3] = expected[5, :2] = True
+    main_run[1, 1:8] = True
+    region = bulge_region(leaf, other, np.array([[5.0, 1.0], [5.0, 3.0]]), main_run)
+    expected = leaf.copy()
+    expected[5, 1:4] = expected[6, 1:4] = False
     assert np.array_equal(region, expected)
-    # the line's voxels stay; with the tip away from every piece, nothing is cut
-    assert not region[2].any()
-    assert not corner_region(leaf, corner, toward_tip, main_run, np.array([0, 4])).any()
+    # beyond the mouth, a part that touches another branch is not taken
+    other[8, 8] = True
+    assert not bulge_region(leaf, other, np.array([[5.0, 1.0], [5.0, 3.0]]), main_run).any()
+
+
+def test_corner_region_takes_a_branch_that_winds_back_over_the_line():
+    """The wall runs along row 2 from the corner (2, 1) and ends where the leaf does, at column 2;
+    the branch beyond it winds back above the row, where the line would leave it. The leaf's
+    voxels above the wall, which meet the parent's vessel (row 0), stay, and so does the wall."""
+    leaf, other = _masks(["oooo......",
+                          "oLLo..LL..",
+                          "oLLo..LL..",
+                          ".LL...LL..",
+                          ".LLLLLLL..",
+                          ".........."])
+    main_run = np.zeros(leaf.shape, bool)
+    main_run[4, 1:8] = True
+    corner, toward_tip = np.array([2.0, 1.0]), np.array([1.0, 0.0])
+    region = corner_region(leaf, other, corner, toward_tip, main_run)
+    expected = leaf.copy()
+    expected[1:3, 1:3] = False
+    assert np.array_equal(region, expected)
+    # beyond the wall, a part that touches another branch, as the far side of a hole's rim does,
+    # is not taken
+    other[0, 6] = True
+    assert not corner_region(leaf, other, corner, toward_tip, main_run).any()
 
 
 def test_a_removed_bump_records_the_label_beyond_its_mouth():
