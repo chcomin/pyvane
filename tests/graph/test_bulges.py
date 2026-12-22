@@ -326,13 +326,36 @@ def test_bulge_region_takes_a_branch_that_winds_back_over_the_mouth_line():
                           "......LL."])
     main_run = np.zeros(leaf.shape, bool)
     main_run[1, 1:8] = True
-    region = bulge_region(leaf, other, np.array([[5.0, 1.0], [5.0, 3.0]]), main_run)
+    no_path = np.zeros(leaf.shape, bool)
+    region = bulge_region(leaf, other, np.array([[5.0, 1.0], [5.0, 3.0]]), main_run, no_path)
     expected = leaf.copy()
     expected[5, 1:4] = expected[6, 1:4] = False
     assert np.array_equal(region, expected)
     # beyond the mouth, a part that touches another branch is not taken
     other[8, 8] = True
-    assert not bulge_region(leaf, other, np.array([[5.0, 1.0], [5.0, 3.0]]), main_run).any()
+    assert not bulge_region(leaf, other, np.array([[5.0, 1.0], [5.0, 3.0]]), main_run, no_path).any()
+
+
+def test_bulge_region_takes_the_pieces_the_path_goes_into():
+    """Beyond the mouth (row 3) the label bulges out twice; the leaf's path (column 8) goes into the
+    bulge on the right, and only that one is taken. Without a path beyond the mouth, both are."""
+    leaf, other = _masks(["ooooooooooo",
+                          "LLLLLLLLLLL",
+                          "LLLLLLLLLLL",
+                          "LLLLLLLLLLL",
+                          ".LLL...LLL.",
+                          ".LLL...LLL."])
+    main_run = np.zeros(leaf.shape, bool)
+    main_run[5, 1:4] = main_run[5, 7:10] = True
+    corners = np.array([[3.0, 0.0], [3.0, 10.0]])
+    path_voxels = np.zeros(leaf.shape, bool)
+    path_voxels[1:6, 8] = True
+    expected = np.zeros(leaf.shape, bool)
+    expected[4:6, 7:10] = True
+    assert np.array_equal(bulge_region(leaf, other, corners, main_run, path_voxels), expected)
+    path_voxels[3:6] = False
+    expected[4:6, 1:4] = True
+    assert np.array_equal(bulge_region(leaf, other, corners, main_run, path_voxels), expected)
 
 
 def test_bulge_region_does_not_depend_on_where_the_coordinates_start():
@@ -345,12 +368,13 @@ def test_bulge_region_does_not_depend_on_where_the_coordinates_start():
     main_run = np.zeros(leaf.shape, bool)
     main_run[1, 1:15] = True
     corners = np.array([[6.0, 1.0], [4.0, 15.0]])
-    region = bulge_region(leaf, other, corners, main_run)
+    region = bulge_region(leaf, other, corners, main_run, np.zeros(leaf.shape, bool))
     assert not region[5, 3] and not region[5, 13]
     for pad in range(1, 6):
         def padded(mask):
             return np.pad(mask, ((pad, 0), (pad, 0)))
-        assert np.array_equal(bulge_region(padded(leaf), padded(other), corners + pad, padded(main_run))[pad:, pad:],
+        assert np.array_equal(bulge_region(padded(leaf), padded(other), corners + pad, padded(main_run),
+                                           np.zeros(padded(leaf).shape, bool))[pad:, pad:],
                               region)
 
 
@@ -366,15 +390,16 @@ def test_corner_region_takes_a_branch_that_winds_back_over_the_line():
                           ".........."])
     main_run = np.zeros(leaf.shape, bool)
     main_run[4, 1:8] = True
+    no_path = np.zeros(leaf.shape, bool)
     corner, toward_tip = np.array([2.0, 1.0]), np.array([1.0, 0.0])
-    region = corner_region(leaf, other, corner, toward_tip, main_run)
+    region = corner_region(leaf, other, corner, toward_tip, main_run, no_path)
     expected = leaf.copy()
     expected[1:3, 1:3] = False
     assert np.array_equal(region, expected)
     # beyond the wall, a part that touches another branch, as the far side of a hole's rim does,
     # is not taken
     other[0, 6] = True
-    assert not corner_region(leaf, other, corner, toward_tip, main_run).any()
+    assert not corner_region(leaf, other, corner, toward_tip, main_run, no_path).any()
 
 
 def test_a_removed_bump_records_the_label_beyond_its_mouth():
