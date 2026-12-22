@@ -150,6 +150,12 @@ def _distance_from_line(region: np.ndarray, corners: np.ndarray) -> np.ndarray:
 
 FULL_NEIGHBORHOOD = np.ones((3, 3), bool)
 
+# How far from a wall's line or segment a voxel's center may lie to be part of the wall: half a
+# diagonal, so that no path through full neighbors crosses the wall. A voxel exactly half a
+# diagonal away is part of it; the small excess keeps float rounding, which depends on where the
+# coordinates start, from deciding those ties.
+WALL_HALF_WIDTH = np.sqrt(2) / 2 + 1e-9
+
 
 def leaf_outline(leaf: np.ndarray, other: np.ndarray, at_surface: np.ndarray,
                  tip_center: np.ndarray) -> tuple[str, np.ndarray, np.ndarray]:
@@ -240,7 +246,7 @@ def bulge_region(leaf: np.ndarray, other: np.ndarray, corners: np.ndarray,
     it. Coordinates are those of the masks.
     """
     positions = np.indices(leaf.shape).transpose(1, 2, 0).reshape(-1, 2)
-    wall = _distance_to_segment(positions, corners[0], corners[1]).reshape(leaf.shape) <= np.sqrt(2) / 2
+    wall = _distance_to_segment(positions, corners[0], corners[1]).reshape(leaf.shape) <= WALL_HALF_WIDTH
     return _beyond_wall(leaf, other, wall, main_run)
 
 
@@ -262,7 +268,7 @@ def corner_region(leaf: np.ndarray, other: np.ndarray, corner: np.ndarray, towar
     if length == 0:
         return np.zeros(leaf.shape, bool)
     across = (np.indices(leaf.shape).transpose(1, 2, 0) - corner) @ (toward_tip / length)
-    band, _ = ndi.label(leaf & (np.abs(across) <= np.sqrt(2) / 2), FULL_NEIGHBORHOOD)
+    band, _ = ndi.label(leaf & (np.abs(across) <= WALL_HALF_WIDTH), FULL_NEIGHBORHOOD)
     wall = band == band[tuple(np.round(corner).astype(int))]
     return _beyond_wall(leaf, other, wall, main_run)
 

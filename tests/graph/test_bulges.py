@@ -335,6 +335,25 @@ def test_bulge_region_takes_a_branch_that_winds_back_over_the_mouth_line():
     assert not bulge_region(leaf, other, np.array([[5.0, 1.0], [5.0, 3.0]]), main_run).any()
 
 
+def test_bulge_region_does_not_depend_on_where_the_coordinates_start():
+    """Voxels exactly half a diagonal from the mouth segment, such as (5, 3) here, are part of the
+    wall, wherever the masks' coordinates start."""
+    leaf = np.zeros((8, 16), bool)
+    leaf[1:7, 1:15] = True
+    other = np.zeros(leaf.shape, bool)
+    other[7] = True
+    main_run = np.zeros(leaf.shape, bool)
+    main_run[1, 1:15] = True
+    corners = np.array([[6.0, 1.0], [4.0, 15.0]])
+    region = bulge_region(leaf, other, corners, main_run)
+    assert not region[5, 3] and not region[5, 13]
+    for pad in range(1, 6):
+        def padded(mask):
+            return np.pad(mask, ((pad, 0), (pad, 0)))
+        assert np.array_equal(bulge_region(padded(leaf), padded(other), corners + pad, padded(main_run))[pad:, pad:],
+                              region)
+
+
 def test_corner_region_takes_a_branch_that_winds_back_over_the_line():
     """The wall runs along row 2 from the corner (2, 1) and ends where the leaf does, at column 2;
     the branch beyond it winds back above the row, where the line would leave it. The leaf's
