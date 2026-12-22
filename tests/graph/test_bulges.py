@@ -50,24 +50,26 @@ def _cut_bulges(label):
     return found
 
 
-def test_bulge_of_a_bump_is_its_height_over_its_radius():
-    # the bump's mouth is its own width, 2 * (3 + 0.5) at the vessel's surface, and its label
-    # reaches bump_height - 0.5 beyond the corners' voxel centers; the corner spur of the loop is
-    # a bump of its own, much smaller
+def test_bulge_depth_of_a_bump_is_its_height_beyond_the_vessel():
+    # the corners lie on row 55, beside the vessel's top row 56, and the bump's label ends on row
+    # 56 - height: the depth counts from the wall's voxel centers to that row's outer surface; the
+    # corner spur of the loop is a small, blunt bulge of its own
+    sizes = []
     for height in (6, 10, 18):
         parts = _cut_bulges(_loop_with_bump(height))
         (bump,) = [p for tip, p in parts.items() if tip[0] < 60]
         (corner,) = [p for tip, p in parts.items() if tip[0] > 140]
-        assert bump["radius"] == pytest.approx(3.5)
-        assert bump["length"] + bump["stretch"] == pytest.approx(height - 0.5, abs=0.5)
-        assert bump["bulge"] == pytest.approx((height - 0.5) / 3.5, abs=0.15)
+        assert bump["depth"] == pytest.approx(55 - (56 - height) + 0.5)
+        assert bump["bulge"] == pytest.approx(2 * (bump["depth"] - 0.5) ** 2 / bump["area"])
+        sizes.append(bump["bulge"])
         assert corner["bulge"] < 1
+    assert sizes == sorted(sizes)
 
 
 def test_prune_bulges_removes_the_small_bumps_and_records_their_size():
-    label = _loop_with_bump(10)            # bulge size 9.5 / 3.5, about 2.7
+    label = _loop_with_bump(10)            # bulge size about 3.1
     raw = build(skeletonize(label))
-    for threshold, bump_kept in ((1.5, True), (3.0, False)):
+    for threshold, bump_kept in ((1.5, True), (4.0, False)):
         refiner = Refiner(repeated_steps=(MergeDegreeTwo(), PruneBulges(threshold, None)),
                           final_steps=())
         result = refiner.run(raw.copy(), label)
@@ -95,18 +97,17 @@ def test_cut_bulge_of_a_branch_is_measured_beyond_the_vessel_wall():
     assert len(branch["corners"]) == 2
     # the corners are where the branch meets the vessel's wall, on each side of the branch
     assert all(abs(c[0] - 86) <= 2 for c in branch["corners"])
-    assert abs(branch["cut_point"][0] - 86) <= 2
-    # the length from the cut to the tip plus the tip stretch is the branch's height above the wall
-    assert branch["length"] + branch["stretch"] == pytest.approx(90 - 4 - (90 - 30 - 3), abs=2)
-    # the radius is the branch's, not inflated by the junction
-    assert branch["radius"] == pytest.approx(3, abs=1)
-    assert branch["bulge"] == pytest.approx((86 - 57) / 3, rel=0.2)
+    # the depth is the branch's height above the wall
+    assert branch["depth"] == pytest.approx(86 - 57, abs=2)
+    # a band 7 voxels wide and n deep has a bulge size of 2n / 7; the branch's round end makes it
+    # a little more
+    assert branch["bulge"] == pytest.approx(2 * (86 - 57) / 7, rel=0.15)
 
 
 def test_cut_bulge_grows_with_the_branch_and_ranks_a_bump_below_a_branch():
     short = [p for t, p in _cut_bulges(_t_junction(8)).items() if t[0] < 85][0]["bulge"]
     long = [p for t, p in _cut_bulges(_t_junction(20)).items() if t[0] < 85][0]["bulge"]
-    assert short < 2 < long
+    assert short < 3 < long
 
 
 def test_prune_bulges_keeps_the_branch_and_removes_the_bump():
@@ -130,27 +131,27 @@ def test_the_bulge_is_2d_only():
         cut_bulge(graph, 1, 0, 0, None)
 
 
-def test_cut_bulge_without_crossing_is_measured_from_the_cut_line():
-    # the branch's centerline is cut short inside the vessel, so it never crosses the line between
-    # the corners: the bulge is then the label's reach beyond that line
+def test_cut_bulge_does_not_depend_on_where_the_path_ends():
+    # the branch's centerline cut short inside the vessel, so it never reaches the mouth, or
+    # extended to the end of the branch's label: the bulge is the label's, and stays the same
     label = _t_junction(30)
     graph = Refiner(repeated_steps=(MergeDegreeTwo(),), final_steps=(),
                     record_decisions=False).run(build(skeletonize(label)), label).graph
     (tip, parent, data), = [leaf for leaf in junction_leaves(graph)
                             if graph.nodes[leaf[0]]["center"][0] < 80]
     key = next(k for k, d in graph[tip][parent].items() if d is data)
+    as_found = cut_bulge(graph, tip, parent, key, LeafMaps(graph, label))
     path = np.asarray(data["skeleton_path"]).reshape(-1, 2)
-    kept = path[path[:, 0] >= 87]        # the parent is at row 88, inside the vessel
-    data["skeleton_path"] = kept if parent < tip else kept[::-1]
-    graph.nodes[tip]["center"] = np.array([86, 60])
-    parts = cut_bulge(graph, tip, parent, key, LeafMaps(graph, label))
-    assert not parts["crossed"]
-    assert parts["length"] == 0
-    # the corners lie on the vessel's wall, near row 85; the branch's label ends at row 57
-    assert parts["stretch"] == pytest.approx(85 - 57 + 0.5, abs=2)
-    # no centerline point lies beyond the line: the radius is the half width of the bulge's mouth,
-    # the branch's radius
-    assert parts["radius"] == pytest.approx(3.5, abs=0.6)
+    from_parent = path if parent < tip else path[::-1]
+    end = int(graph.nodes[tip]["center"][0])
+    short = from_parent[from_parent[:, 0] >= 87]          # the parent is at row 88, inside the vessel
+    extended = np.vstack([from_parent, [(row, 60) for row in range(end, 57, -1)]])
+    for new_path, new_tip in ((short, (86, 60)), (extended, (57, 60))):
+        data["skeleton_path"] = new_path if parent < tip else new_path[::-1]
+        graph.nodes[tip]["center"] = np.array(new_tip)
+        parts = cut_bulge(graph, tip, parent, key, LeafMaps(graph, label))
+        assert parts["depth"] == as_found["depth"] and parts["area"] == as_found["area"]
+        assert np.array_equal(parts["cut"], as_found["cut"])
 
 
 def test_nearest_inside_goes_around_the_background():
@@ -171,39 +172,6 @@ def test_nearest_inside_goes_around_the_background():
     assert nearest[0, 6] == 0
 
 
-def test_cut_bulge_stretch_counts_only_the_label_beyond_the_tip():
-    # the branch's centerline is extended to the end of its label, so the tip lies on the surface:
-    # nothing of the label goes on beyond it, and the voxels beside the tip must not count
-    label = _t_junction(30)
-    graph = Refiner(repeated_steps=(MergeDegreeTwo(),), final_steps=(),
-                    record_decisions=False).run(build(skeletonize(label)), label).graph
-    (tip, parent, data), = [leaf for leaf in junction_leaves(graph)
-                            if graph.nodes[leaf[0]]["center"][0] < 80]
-    key = next(k for k, d in graph[tip][parent].items() if d is data)
-    path = np.asarray(data["skeleton_path"]).reshape(-1, 2)
-    from_parent = path if parent < tip else path[::-1]
-    end = int(graph.nodes[tip]["center"][0])
-    extended = np.vstack([from_parent, [(row, 60) for row in range(end, 57, -1)]])
-    data["skeleton_path"] = extended if parent < tip else extended[::-1]
-    graph.nodes[tip]["center"] = np.array([57, 60])          # the label's top row
-    parts = cut_bulge(graph, tip, parent, key, LeafMaps(graph, label))
-    assert parts["stretch"] == pytest.approx(0.5)
-
-
-def test_cut_bulge_stretch_ignores_voxels_nearer_the_line_than_the_tip():
-    # the voxels given to the tip include some beside it; the top of the bulge must be one beyond
-    # it (no farther from the tip than from the cut line), here straight ahead at the label's end
-    label = _t_junction(30)
-    graph = Refiner(repeated_steps=(MergeDegreeTwo(),), final_steps=(),
-                    record_decisions=False).run(build(skeletonize(label)), label).graph
-    (tip, parent, data), = [leaf for leaf in junction_leaves(graph)
-                            if graph.nodes[leaf[0]]["center"][0] < 80]
-    key = next(k for k, d in graph[tip][parent].items() if d is data)
-    parts = cut_bulge(graph, tip, parent, key, LeafMaps(graph, label))
-    # with the tip at row 61 and the label's end at row 57, the top is straight beyond the tip
-    assert parts["stretch"] == pytest.approx(61 - 57 + 0.5, abs=0.6)
-
-
 def test_typical_radius_of_a_strip_is_its_half_width():
     from pyvane.refinement.bulges import typical_radius
     strip = np.zeros((40, 200), bool)
@@ -212,13 +180,12 @@ def test_typical_radius_of_a_strip_is_its_half_width():
     assert typical_radius(np.zeros((5, 5), bool)) == 0
 
 
-def test_prune_bulges_keeps_a_wide_bulge_that_is_tall_compared_with_the_vessels():
-    # a short, wide branch (radius 7) on a vessel of radius 4: its bulge size is low (about 1.3),
-    # but its height (about 9.5) is more than 1.5 typical radii of the label (about 5)
-    from pyvane.refinement.bulges import MIN_BULGE_SIZE, MIN_SALIENT_HEIGHT
-    label = _t_junction(10, branch_radius=7)
-    for salient, kept in ((None, False), (MIN_SALIENT_HEIGHT, True)):
-        step = PruneBulges(MIN_BULGE_SIZE, min_salient_height=salient)
+def test_prune_bulges_keeps_a_wide_bulge_that_is_deep_compared_with_the_vessels():
+    # a short, wide branch (radius 9) on a vessel of radius 4: its bulge size is low (about 1.2),
+    # but its depth (about 7.5) is more than the typical radius of the label (about 5.5)
+    label = _t_junction(8, branch_radius=9)
+    for salient, kept in ((None, False), (PruneBulges().min_salient_height, True)):
+        step = PruneBulges(min_salient_height=salient)
         graph = Refiner(repeated_steps=(MergeDegreeTwo(), step), final_steps=()).run(
             build(skeletonize(label)), label).graph
         tips = [graph.nodes[n]["center"] for n in graph.nodes if graph.degree(n) == 1]
@@ -296,18 +263,27 @@ _ONE_CORNER_CROP = ["################",
                     "############...."]
 
 
-def test_a_short_leaf_with_one_corner_is_removed_with_its_voxels_beyond_the_corner():
+def test_a_small_leaf_with_one_corner_is_measured_beyond_its_corner():
+    from pyvane.refinement.bulges import _judge_leaf
+    defaults = PruneBulges()
     label = np.array([[c == "#" for c in row] for row in _ONE_CORNER_CROP])
-    parts = [p for tip, p in _cut_bulges(label).items() if p["structure"] == "one corner"]
-    assert len(parts) == 1
-    (stub,) = parts
-    assert 0 < stub["length"] < 3 and len(stub["cut"])
+    parts = _cut_bulges(label)
+    (stub,) = [p for p in parts.values() if p["structure"] == "one corner"]
+    assert 0 < stub["area"] < defaults.min_bulge_voxels and len(stub["cut"]) == stub["area"]
+    assert _judge_leaf(stub, defaults.min_bulge_size, np.inf, defaults.min_bulge_voxels) == (
+        True, stub["area"], defaults.min_bulge_voxels)
+    # the stub shares its node, of degree three, with a smaller leaf (tip at (8, 1)): the node keeps
+    # two edges, so the leaf farther below the smallest bulge goes and the stub is spared; only the
+    # removed leaf's voxels beyond its mouth are recorded, and only label voxels are
+    sibling = parts[(8, 1)]
+    assert sibling["area"] < stub["area"]
     result = Refiner(repeated_steps=(MergeDegreeTwo(), PruneBulges()), final_steps=()).run(
         build(skeletonize(label)), label)
-    removed = [d for d in result.decisions if d.step == "PruneBulges" and d.action == "remove_leaf"]
-    assert any(d.value == pytest.approx(stub["length"]) and d.threshold > d.value for d in removed)
-    # the stub's voxels beyond its corner are recorded as spurious, and only label voxels are
-    assert result.removed_voxels[tuple(np.asarray(stub["cut"]).T)].all()
+    tips = [tuple(int(c) for c in result.graph.nodes[n]["center"]) for n in result.graph.nodes
+            if result.graph.degree(n) == 1]
+    assert (8, 5) in tips and (8, 1) not in tips
+    assert result.removed_voxels[tuple(np.asarray(sibling["cut"]).T)].all()
+    assert not result.removed_voxels[tuple(np.asarray(stub["cut"]).T)].any()
     assert not (result.removed_voxels & ~label).any()
 
 
@@ -405,7 +381,7 @@ def test_corner_region_takes_a_branch_that_winds_back_over_the_line():
 def test_a_removed_bump_records_the_label_beyond_its_mouth():
     label = _loop_with_bump(10)
     given = label.copy()
-    refiner = Refiner(repeated_steps=(MergeDegreeTwo(), PruneBulges(3.0, None)), final_steps=())
+    refiner = Refiner(repeated_steps=(MergeDegreeTwo(), PruneBulges(4.0, None)), final_steps=())
     result = refiner.run(build(skeletonize(label)), label)
     # the bump rises from the vessel's surface at row 56; all of it above is recorded
     assert np.array_equal(result.removed_voxels[:55, 78:93], label[:55, 78:93]) and label[50, 85]
