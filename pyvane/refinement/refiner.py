@@ -296,8 +296,8 @@ def default(ndim: int) -> Refiner:
     skeleton makes loops, are left to the label regularization (``pyvane.segmentation``).
 
     The settings were chosen on synthetic stacks and images with a known vessel graph, and checked
-    on real ones (vasynth logs E033 to E057); those of ``PruneBulges`` on real 2D labels, by eye and
-    by the stability of the graph under rotation and upsampling.
+    on real ones (vasynth logs E033 to E057); those of ``PruneBulges`` by eye on real 2D labels
+    (``docs/prune_bulges.md``).
     """
     if ndim == 3:
         return Refiner(repeated_steps=(MergeDegreeTwo(), PruneSpurs(min_reach=2.0),

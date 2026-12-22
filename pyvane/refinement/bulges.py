@@ -4,7 +4,8 @@ voxels (2D only).
 
 The idea, judging a leaf by the shape of its part of the label rather than by its length, is that
 of Drees et al. (2021) and Voreen; the way the leaf is cut from its junction, measured and compared
-with the vessels of the image is pyvane's (``cut_bulge``)."""
+with the vessels of the image is pyvane's (``cut_bulge``). Every definition, the reasons for the
+choices and the corner cases are in ``docs/prune_bulges.md``."""
 
 from __future__ import annotations
 

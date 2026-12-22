@@ -203,7 +203,8 @@ Z by how many times taller than wide the label is.
   removed branch's bulge is recorded as spurious (`Extraction.removed_voxels`); the label itself
   is not changed. The thresholds were set by eye on leaves drawn at random from 2,919 real 2D
   projections: bulges below 1.27 were clear removals, those from 1.27 to 1.5 likely removals, and
-  those above 1.5 likely branches.
+  those above 1.5 likely branches. Every definition, corner case and dropped alternative is in
+  [prune_bulges.md](prune_bulges.md).
 - **`PruneSpurs(min_reach)`**: a side branch is removed if it reaches less than `min_reach`
   radii out of its parent vessel, in the image plane (3D 2.0; was the 2D default with 2.5). The critical setting: a
   step of 0.5 moves the spurs by 22-58% (E033). Lower: more short real branches and junctions

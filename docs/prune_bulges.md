@@ -1,0 +1,446 @@
+# PruneBulges
+
+`PruneBulges` (2D only, `pyvane/refinement/bulges.py`) removes the leaf branches of the graph that
+the skeleton grew into small bumps of the label, and records the part of the label each removed
+leaf stood for as spurious. It is a repeated step of the 2D default refiner, after
+`MergeDegreeTwo`.
+
+This document gives every definition the step uses, the rule it applies, the reasons for each
+choice, the corner cases and how they are handled, and the alternatives that were tried and
+dropped. Many choices look arbitrary out of context; each one below says what it fixes.
+
+Contents:
+
+1. [The idea in short](#1-the-idea-in-short)
+2. [Vocabulary](#2-vocabulary)
+3. [Step by step](#3-step-by-step)
+4. [The rule](#4-the-rule)
+5. [What happens around a node](#5-what-happens-around-a-node)
+6. [Corner cases](#6-corner-cases)
+7. [Alternatives that were dropped](#7-alternatives-that-were-dropped)
+8. [Known limitations](#8-known-limitations)
+9. [Numbers on real projections](#9-numbers-on-real-projections)
+10. [Code map](#10-code-map)
+11. [Where the evidence lives](#11-where-the-evidence-lives)
+
+## 1. The idea in short
+
+A thinning grows a branch into every bump of the label's outline, including the teeth of a
+staircase surface. A leaf is judged by the shape of its own part of the label beyond the place
+where it leaves the other branches, not by the length of its skeleton path, which depends on
+where the thinning happened to stop.
+
+1. The label is split among the graph's edges (the label map). The leaf's part is its **region**.
+2. The region's outline faces the background along its **free surface**, which ends at
+   **corners**, where it meets the other edges' regions.
+3. A **wall** at the leaf's **mouth** (the segment between the two corners, or a line through a
+   single corner) separates the region into the part on the parent's side and the **bulge** (the
+   **cut**) beyond.
+4. The bulge's **depth** (how far it goes beyond the wall, measured inside it) and **area** (its
+   voxel count) decide: tiny bulges go, deep ones stay, and the rest go when they are blunt
+   (**bulge size** below 1.5).
+5. The bulge of a removed leaf is recorded as spurious (`removed_voxels`); the label itself is
+   never changed.
+
+The idea of judging a leaf by its part of the label comes from Drees et al. (2021) and Voreen;
+the outline, the walls, the measures and the thresholds are pyvane's.
+
+## 2. Vocabulary
+
+All neighborhoods are 2D. **Face neighbors** share an edge (4-neighborhood); **full neighbors**
+share an edge or a corner (8-neighborhood). Connected pieces are taken with full neighbors unless
+said otherwise.
+
+| Term | Definition |
+|---|---|
+| **Leaf** | An edge of the graph with an end of degree 1 (the **tip**) and the other of degree 3 or more (the **parent**). |
+| **Border leaf** | A leaf whose tip reaches a side of the image and whose end points to it (`border.is_border_leaf`: within 2 vessel radii + 1 voxel of the side, the last 3 tip radii within 60° of the side's normal). It may be a vessel cut by the image, so it is never judged. |
+| **Label map** | `map_label_to_centerline` + `centerline_map_to_edges`: every label voxel gets the id of the edge whose centerline reaches it by a watershed of the label's distance transform, flooding outwards from the skeleton voxels. Region boundaries fall where the label is thinnest between two paths, and a thin branch does not take voxels of the thick vessel it leaves. The image's outside counts as background. |
+| **Leaf region** (`leaf`) | The leaf's voxels in the label map. |
+| **Other regions** (`other`) | The voxels of every other edge in the label map, not only the edges at the parent. |
+| **Surface voxels** | Label voxels with a face neighbor in the background (`_surface_voxels`). For this, the outside of the image counts as label. |
+| **At surface** (`at_surface`) | The surface voxels plus the voxels on the image's four sides, so a region cut by a side has an outline there. |
+| **Candidate corner voxels** | The leaf region's at-surface voxels that have a full neighbor in another region. |
+| **Corner groups** | The connected pieces of the candidate corner voxels. A group can be long: a strip of the leaf region running along the label's surface beside another region. |
+| **Free surface** | The leaf region's at-surface voxels that are not candidate corner voxels: the part of its outline that faces the background. |
+| **Runs** | The connected pieces of the free surface. |
+| **Main run** | The largest run. Among runs of the same size, the one with a voxel nearest the tip's center. |
+| **Corner** | In each corner group the main run touches (full neighborhood), the group's voxel nearest the main run: where the outline leaves the other regions. |
+| **Structure** | From the number of corner groups the main run touches: 2, "two corners"; 1, "one corner" (both ends of the outline meet in one group, a mouth too narrow to measure); 0, "no corner". With no free surface at all, "no free surface". Three or more groups raises an error; it was never seen on real labels. |
+| **Stub** | A leaf whose structure is "no free surface" or "no corner": nothing of it sticks out of the label. |
+| **Mouth** | With two corners, the segment between them. |
+| **Wall** | A band of voxels across the leaf at its mouth. **Mouth wall**: the voxels whose centers lie within `WALL_HALF_WIDTH` of the mouth segment (two corners). **Corner wall**: of the leaf's voxels whose centers lie within `WALL_HALF_WIDTH` of the line through the corner perpendicular to the leaf's centerline direction there, the connected piece holding the corner (one corner). |
+| **`WALL_HALF_WIDTH`** | √2/2 + 1e-9 voxels. A band that wide around a line cannot be crossed by a path through full neighbors. The 1e-9 makes voxels exactly √2/2 away part of the wall in any coordinate frame. |
+| **Pieces** | The connected pieces of the leaf region minus the wall. |
+| **Parent side** | The pieces that have a full neighbor in another region away from the wall: other-region voxels next to the wall are left out of this test. |
+| **Path voxels** | The leaf's skeleton path voxels and its tip voxel. |
+| **Cut** (the **bulge**) | The pieces that hold voxels of the main run and are not on the parent side; of these, the ones the path voxels go into, or all of them if the path goes into none. These are the leaf's spurious voxels. |
+| **Inside distance** | The length of the shortest path between two voxels through a given set of voxels, with steps of 1 between face neighbors and √2 between diagonal ones (`_nearest_inside`, Dijkstra). |
+| **Depth** | The largest inside distance, through the cut and the wall's leaf voxels, from any wall voxel to a cut voxel, plus half a voxel (`_inside_depth`). 0 if the cut is empty. |
+| **Area** | The number of voxels in the cut. |
+| **Bulge size** | 2 (depth − ½)² / area. NaN for an empty cut. |
+| **Typical radius** | Twice the mean, over all label voxels, of their distance to the label's surface (distance to the nearest background voxel minus ½). For a strip of half-width r it is r; for a network it is an area-weighted radius. One value per image (`typical_radius`). |
+| **Salient height** | `min_salient_height` × the typical radius. |
+
+A small example (from the tests): a bump on a vessel. `L` is the leaf region, `o` another region,
+`.` background.
+
+```
+.......
+..LLL..        free surface: the L voxels facing the background (rows 1-3 and the sides)
+..LLL..        candidate corner voxels: the L voxels touching an o (rows 3-4, columns 2 and 4)
+..LLL..        main run: the one run of free surface
+ooLLLoo        corners: (3, 2) and (3, 4), the group voxels nearest the main run
+ooooooo        structure: two corners; mouth: the segment from (3, 2) to (3, 4)
+```
+
+## 3. Step by step
+
+For each leaf at a node of degree 3 or more that is not a border leaf, `cut_bulge` does the
+following (coordinates in a box around the leaf's region, one voxel wider on each side).
+
+### 3.1 Regions
+
+The label map is made once per call of the step (`LeafMaps`), from the current graph and the
+label as given. The leaf's region and the other regions are read from it. An edge with no id in
+the map (none of its path voxels lies in the label) is treated as "no free surface", a stub.
+
+### 3.2 Outline, corners and structure (`leaf_outline`)
+
+1. Candidate corner voxels: the leaf's at-surface voxels with a full neighbor in another region.
+2. Free surface: the leaf's other at-surface voxels; runs: its connected pieces.
+3. No run: "no free surface". Otherwise the main run is the largest run, ties broken by the run
+   with a voxel nearest the tip's center.
+4. Corner groups: connected pieces of the candidate corner voxels. Only the groups the main run
+   touches count: they are the two ends of the outline that sticks out of the label.
+5. In each counted group, the corner is the voxel nearest the main run.
+
+Why each part:
+
+- **Other regions of every edge, not only those at the parent.** Where the label map gives the
+  leaf's surroundings to a neighboring vessel, the edges at the parent lose the corners of about a
+  fifth of the leaves.
+- **The voxel nearest the main run.** A corner group can be a long strip running along the
+  parent's surface between the leaf and another region; its far end is not where the leaf leaves
+  the label. The voxel nearest the main run is where the outline actually turns.
+- **Only the main run, and the largest one.** Leaves with several runs are rare (21 of about 53,000
+  short leaves in the first catalogue); the other runs and the groups they touch belong to nothing
+  that sticks out of the label. The tie on size goes to the run nearest the tip because the tip
+  is where the leaf sticks out.
+- **The structure from the groups the main run touches.** Earlier versions decided the corners by
+  the side of the leaf's path or filled a missing corner from the other side; both failed on
+  blobs and on leaves alongside their parent and were dropped (section 7).
+
+### 3.3 Wall
+
+- **Two corners: the mouth wall.** All voxels (not only the leaf's) whose centers lie within
+  `WALL_HALF_WIDTH` of the segment between the corners. The segment, not the infinite line: a
+  branch that winds back past the line's extension is not cut in two.
+- **One corner: the corner wall.** The leaf's centerline is its skeleton path from the parent's
+  center to the tip's center, smoothed along its length (`smooth_path`, `LENGTH_SIGMA` = 1 point,
+  as for edge lengths). Its direction at the vertex nearest the corner is taken between the
+  vertex's two neighbors. The line through the corner perpendicular to that direction is the
+  wall's line; of the leaf's voxels within `WALL_HALF_WIDTH` of it, the wall is the connected
+  piece holding the corner. A band that narrow is connected along its line, so it crosses the
+  leaf from the corner whatever the direction, even through a neck one voxel wide, and it ends
+  where the leaf does. Leaf voxels on the same line elsewhere, such as across a hole in the label,
+  are not part of it. A zero direction gives an empty wall, hence an empty cut.
+
+Why `WALL_HALF_WIDTH` and not a thinner line: with half a diagonal, no path through full neighbors
+crosses the wall, so the pieces on each side are really separated; a mouth lying along a staircase
+outline cuts nothing, since the steps fall inside the wall. Why the 1e-9: voxels exactly √2/2 from
+the segment fell in or out of the wall depending on float rounding, which depends on where the
+coordinates start; in the full check, the wall changed with a shift of the frame in 613 leaves.
+
+### 3.4 Cut (`_beyond_wall`)
+
+1. **Pieces**: the leaf region minus the wall, connected pieces.
+2. **Parent side**: the pieces with a full neighbor in another region, ignoring other-region
+   voxels that touch the wall. Those are left out because the other region's voxels at a corner
+   also touch the leaf voxels just beyond the wall beside the corner, which would put the whole
+   bulge on the parent side.
+3. **Candidates**: the pieces that hold main-run voxels and are not on the parent side. The main
+   run can continue past a corner on the parent side, so holding main-run voxels alone is not
+   enough.
+4. **Path rule**: of the candidates, keep those the path voxels go into; if the path goes into
+   none, keep all.
+
+The wall's own voxels stay in the label: they are the outline's new stretch after the removal.
+
+Why the path rule takes all pieces when the path enters none: the leaf exists because the label
+bulges out beyond the wall, and no piece is more the leaf's than another; many such leaves are
+spurious and their bulges should be recorded. When the path does enter some pieces, the others
+are features beside the leaf (strips of the label along the wall, another protrusion) that the
+leaf does not explain. Keeping only the piece nearest the path was tried and dropped: where the
+path enters none, "nearest" is decided by less than a voxel in thousands of leaves.
+
+Consequences, all intended:
+
+- A branch that winds back over the mouth line's extension is taken whole (142 cuts on all
+  projections had a piece away from the mouth segment; all were long winding branches).
+- If the part beyond the wall touches another region (the rim of a hole in the label, a bulge that
+  joins another vessel), it is on the parent side and the cut is empty.
+- A cut can be in several pieces: the wall splits the teeth of a shallow bump. With the wall's
+  voxels added, a cut is one piece unless the wall itself is in pieces (section 6).
+
+### 3.5 Measures
+
+- **Depth** (`_inside_depth`): inside distances from all the wall's leaf voxels, through the cut
+  and those wall voxels; the largest over the cut, plus half a voxel (the label's surface lies half
+  a voxel beyond the farthest voxel's center).
+- **Area**: the cut's voxel count.
+- **Bulge size**: 2 (depth − ½)² / area.
+
+Meaning of the bulge size. Reflect the bulge across its mouth: the bulge and its mirror image form
+a closed shape of length 2d and area 2A, whose aspect ratio (length squared over area, as the
+aspect ratio of a wing, span² / area) is (2d)² / 2A = 2d²/A. The bulge size is that ratio, with
+the depth less its half voxel so that depth and area both count from the wall's voxel centers:
+the area counts the cut's whole voxels starting one voxel beyond the wall's centers, and the depth
+less ½ runs from the wall's centers to the farthest voxel's center. With this, a band of cut
+voxels n rows deep and w columns wide has bulge size exactly 2n/w:
+
+| Shape | Bulge size |
+|---|---|
+| a single voxel | 2 |
+| two voxels side by side along the mouth | 1 |
+| three in a row along the mouth | 0.67 |
+| band as deep as half its width | 1 |
+| half disk, any size | 4/π ≈ 1.27 |
+| band as deep as its width | 2 |
+| band twice as deep as its width | 4 |
+
+Without the half-voxel correction a single voxel had bulge size 4.5, more elongated than most
+branches; 4,056 of about 34,700 two-corner cuts on 48 samples had 5 voxels or fewer.
+
+Why the depth is measured inside the bulge:
+
+- It follows a curved branch, so a hook counts its whole length.
+- It does not depend on where the skeleton path or the tip happens to end: the same cut and depth
+  come out with the path stopped inside the vessel or extended to the end of the label (tested).
+- Width barely enters it: on a round blob the farthest voxel can sit to the side, but in the
+  case checked that added about one voxel over the perpendicular height. Where the inside
+  depth exceeds the perpendicular height by more (232 of 21,703 leaves near the decision by more
+  than 2 voxels), the bulge is a thin branch leaving at a slant or curving, and the inside depth is
+  the right one.
+- It is measured from every piece of a wall the background splits: each piece lies on the mouth,
+  and measuring from the largest piece only adds the detour around the gap (section 6).
+
+Why no width: a bulge has no single width. Some are half domes, some thin out with depth, some
+have a neck. The bulge size uses the area instead, which amounts to the mean width along the
+depth (area / depth), with no choice of where to measure it (section 7 lists the widths tried).
+
+## 4. The rule
+
+`_judge_leaf`, in this order:
+
+| Order | Condition | Decision | Recorded value / threshold |
+|---|---|---|---|
+| 1 | stub ("no free surface", "no corner", or no region in the label map) | remove, record nothing | 0 / `min_bulge_voxels` |
+| 2 | area < `min_bulge_voxels` (6), an empty cut included | remove, record the cut | area / `min_bulge_voxels` |
+| 3 | depth ≥ salient height (`min_salient_height` × typical radius, default 1 × typical radius) | keep | |
+| 4 | bulge size < `min_bulge_size` (1.5) | remove, record the cut | bulge size / `min_bulge_size` |
+| 5 | otherwise | keep | |
+
+The same rule applies to leaves with one corner and with two; only the wall differs.
+`min_salient_height=None` turns step 3 off (bulge size alone).
+
+What each threshold means and where it comes from:
+
+- **`min_bulge_voxels` = 6.** A cut of 5 voxels takes few shapes: strips along the mouth one voxel
+  deep, clumps two rows deep, small blocks with one voxel on top, L shapes three voxels deep, and
+  rarely a line one voxel wide (25 of 730 five-voxel cuts on 48 samples had bulge size above 3).
+  All but the lines are teeth of the staircase outline; the lines were judged borderline and are
+  removed. These small cuts are also where the measures are least stable.
+- **Salient height = 1 typical radius.** A bulge that sticks out of the label farther than the
+  vessels' typical radius is a salient feature of the image, whatever its shape. 1.5 radii was
+  tried first; the blunt bulges between 1 and 1.5 radii deep looked borderline, and keeping them
+  is the safer choice. On all projections, lowering it from 1.5 to 1 keeps 63,648 more leaves.
+  The typical radius is one value per image and scales with the voxel size.
+- **`min_bulge_size` = 1.5.** Set by eye on 10 leaves drawn at random in each range of bulge size
+  (cuts above 5 voxels): below 1.27 (blunter than a half disk) clear removals, 1.27 to 1.5 very
+  likely removals, 1.5 to 2 likely branches, 2 to 2.5 very likely branches. 1.5 means a band
+  three quarters as deep as it is wide, a bit more elongated than a half disk.
+- **Why a minimum area and not an area salience.** Area grows with width, so a salience by area
+  would keep large blunt domes that are no deeper than small ones; salience is about how far the
+  bulge sticks out, which is the depth. The flattest shapes are always small (at most 36 voxels
+  below bulge size 0.5), but blunt shapes reach hundreds of voxels.
+
+## 5. What happens around a node
+
+`_prune_bulges` runs one round:
+
+1. The label map and the salient height are computed once.
+2. At every node of degree 3 or more, each leaf that is not a border leaf is measured and judged.
+   A self-loop counts twice in the degree.
+3. **A node keeps at least two edges.** If removing all its removable leaves would leave fewer
+   than two edges, the removable leaves are ranked by measure / threshold (nearest to being kept
+   first) and the first ones are spared, as in Voreen. The measures of different removals are
+   mixed in this ranking: a 5-voxel cut has 5/6 = 0.83, a bulge size of 1.4 has 1.4/1.5 = 0.93.
+   Example (tests): a node with a 5-voxel one-corner stub and a 3-voxel leaf keeps the stub.
+4. Each removed leaf: its path outside the junction regions goes to `Context.removed_paths`
+   (`removed_path`), its cut to `Context.removed_voxels`, and the decision of its tip records the
+   measure, the threshold and the cut (`Decision.removed_voxels`). The edge is removed, and the
+   tip if it is left alone.
+5. Nodes left with two edges are merged (`merge_degree_two_nodes`), which can create new leaves
+   for the next round. The step is repeated by the refiner with `MergeDegreeTwo` until nothing
+   changes, each round measuring again from the current graph.
+
+The label is never changed. A first version cut the removed voxels out of the label during the
+refinement; it was dropped because later rounds and steps would then judge on the result of
+earlier decisions, compounding errors. `Extraction.removed_voxels` is the union of the cuts.
+
+## 6. Corner cases
+
+| Case | What happens | Why |
+|---|---|---|
+| Leaf region entirely inside the label (no free surface) | stub, removed, nothing recorded | nothing sticks out. 625 on all projections. |
+| Main run touches no corner group | "no corner", a stub | never seen on real projections. |
+| Main run touches 3 or more groups | `ValueError` | never seen on real projections; an error rather than a silent guess. |
+| Several runs of free surface | only the largest (ties: nearest the tip) counts | the others belong to nothing that sticks out. |
+| Long corner group along the parent | corner = its voxel nearest the main run | the far end is not where the leaf leaves the label. |
+| Mouth along a staircase outline | the steps fall inside the wall; small or empty cut | the steps are not a bulge. |
+| Voxels exactly √2/2 from the wall's line | part of the wall | `WALL_HALF_WIDTH` includes them in every frame. |
+| Mouth segment leaves the leaf (crosses background or another region) | the wall is in pieces; depth measured from all pieces | 11,651 leaves. Each piece lies on the mouth; measuring from the largest piece only would add the detour around the gap (856 leaves by more than a voxel, for example strips along the wall measured along their length instead of across). |
+| Cut in several pieces | allowed | the wall splits the teeth of a shallow bump. 15,814 two-corner cuts; with the wall's voxels all but 691 are one piece, and those 691 have the wall itself in pieces. |
+| Part beyond the wall touches another region (hole rim, bulge joining another vessel) | on the parent side; empty cut; the leaf is removed and nothing recorded | the region is not a free bulge. 4 leaves in the wall check on all projections. |
+| Branch winding back past the mouth line's extension | taken whole | the wall is the segment, and pieces are taken whole. |
+| Path stops before the wall, or the tip lies on the mouth line | no effect on cut or depth; with the path in no piece, all candidate pieces are kept | the measures come from the label only. This is the case that broke the old tip-based height. |
+| Path enters some pieces | only those are kept | the others are strips or protrusions beside the leaf. 9,686 cuts shrank on all projections when this rule came in. |
+| One corner, zero centerline direction | empty wall and cut; removed by the area rule | no direction to place a wall across. |
+| One-corner stub sticking into a hole | the corner wall's band piece stops at the hole; the rim across the hole is not cut | the band is the piece holding the corner. |
+| Very small leaves (5 voxels or fewer beyond the wall) | removed whatever their shape | teeth; measures unstable at that size. 291,214 on all projections. |
+| Deep but blunt bulge (depth ≥ 1 typical radius, bulge size < 1.5) | kept | judged borderline by eye; keeping is safer. |
+| Border leaf | never judged | it may be a vessel cut by the image. |
+| Leaf running along the image side but not pointing to it | judged like any leaf | `is_border_leaf` needs the end to point to the side. |
+| Node would lose too many edges | the removable leaves nearest their threshold are spared | a node keeps two edges. |
+
+## 7. Alternatives that were dropped
+
+**Height (depth) measures.**
+
+- *Drees et al.'s formula*, (length − inner length + tip radius) / mean radius, with the tip
+  radius as the tip's distance to the background: the tip radius underestimates how far the label
+  goes on past the tip.
+- *Path length beyond the mouth + tip stretch* (the version before the current one): the stretch
+  was the inside distance from the tip to the surface voxel farthest from the mouth line among
+  those no farther from the tip than from the line. It failed when the tip lay on the mouth line
+  (no candidate: depth about 0.5 for lobes 6-11 voxels deep; on 48 samples, 167 removed leaves
+  had lobes deeper than 3 voxels);
+  wiggling paths inflated the length; leaves whose path did not cross the mouth needed a separate
+  definition that measured slivers along the vessel; and the mouth segment's voxels were found
+  with `np.round`, which rounds half to even and so depended on the box's position.
+- *Inside distance to the old stretch's top*: low when the path curls back near the mouth.
+- *Perpendicular height from the mouth line*: too short for branches that leave at a slant or
+  curve.
+- *Line of sight* (perpendicular distance for voxels the wall can see, inside distance for hidden
+  ones): proposed against width leaking into the depth; the leak turned out to be about one voxel
+  at most, and perpendicular distances are wrong on slanted branches.
+
+**Widths (for a depth / width ratio).**
+
+- *Corner distance* (the old radius, half the corner distance + ½): includes strips and other
+  protrusions beside the leaf.
+- *Footprint* (extent along the mouth of the cut voxels touching the wall): equals the mouth in
+  most leaves, because the vessel's convex surface beyond the chord between the corners leaves a
+  thin strip of cut along the whole wall; it is right only for cuts that are only that strip.
+- *Section a few voxels beyond the mouth*, or *voxels at a given inside distance*: both run
+  parallel to the mouth for a branch leaving at a slant, so they measure width / sin(angle).
+- *Largest inscribed disk*: direction-free, but gives the largest width, not the neck.
+- The area-based bulge size replaced the width: it amounts to the mean width along the depth.
+
+**Cuts.**
+
+- *Half plane beyond the mouth line*: which side is the bulge's was decided by the parent's
+  center, which can lie on the bump's side; replaced by the wall, which changed 76 removed leaves'
+  cuts on all projections, most from nearly empty to the whole bump.
+- *One-corner cut from the label map* (voxels mapped to path voxels beyond the cut point): a stub
+  whose path is one voxel cut nothing; then a *line cut keeping the piece at the tip*: cut hole
+  rims; then a *segment sampled from the corner*: stopped at diagonal necks. The band piece through
+  the corner replaced them.
+- *Nearest piece to the path*: arbitrary where the path enters none (above).
+- *Corners by the side of the path, filling a missing corner*, and *a vessel tube model* (bulge =
+  label outside discs along the other edges): the tube was too thin in thick vessels and junction
+  blobs, and the radius estimates made it worse.
+
+**Rule.**
+
+- *One-corner leaves by length alone*: dropped with the length; the area-based bulge size needs no
+  mouth width, so one-corner leaves use the same rule.
+- *Salient height 1.5 typical radii, bulge size 2.5* (old rule): set for the old height, where
+  2.5 was needed to remove the teeth of 2x-upsampled labels. The new thresholds were set by eye on
+  the new measures.
+- *Salience by area*: keeps large blunt domes (section 4).
+
+## 8. Known limitations
+
+- **2D only.** `cut_bulge` raises in 3D; 3D uses `PruneSpurs`.
+- **The strip along the wall.** Where the vessel's surface bulges past the straight mouth, the
+  cut holds a thin strip along the whole wall besides the branch. It is spurious and rightly
+  recorded, but its area lowers the bulge size of the branch next to it.
+- **Thin necks.** The bulge size sees the bulge as a whole: a wide head on a thin neck reads as
+  blunt. A neck measure was discussed and not added.
+- **Branches the thinning does not grow.** The Lee thinning (pyvane's default) erodes a protrusion
+  of even width back to the junction (vasynth E020), so some real protrusions have no leaf at all
+  and are never judged.
+- **The label map decides the regions.** Corners and walls follow the watershed boundaries
+  between regions; a region boundary in the wrong place moves the corners.
+- **Mixed measures in the node ranking.** Sparing ranks removals by value / threshold across
+  different measures (area, bulge size).
+- **One typical radius per image.** In images with very different vessel calibers the salient
+  height is the area-weighted average's.
+- **Thresholds set by eye** on random leaves of 2,919 real 2D projections, not against ground
+  truth.
+- **Stability not rechecked.** The stability of the graph under rotation and 2x upsampling was
+  measured for the old rule (length + stretch over the corner radius), not for this one.
+
+## 9. Numbers on real projections
+
+The rule on all 2,919 cached projections (`outputs/prune_bulges_check/all_leaves_rule.csv`,
+regularized labels, raw graph = Lee thinning + build + `MergeDegreeTwo`, one round, border leaves
+left out), with the default thresholds:
+
+| Decision | Reason | All | Two corners | One corner |
+|---|---|---|---|---|
+| removed | stub (no free surface) | 625 | | |
+| removed | empty cut | 78,087 | 71,685 | 6,402 |
+| removed | cut ≤ 5 voxels | 291,214 | 286,642 | 4,572 |
+| removed | bulge size < 1.5 | 237,382 | 237,381 | 1 |
+| kept | depth ≥ typical radius | 1,561,748 | 1,559,290 | 2,458 |
+| kept | bulge size ≥ 1.5 | 115,852 | 115,709 | 143 |
+
+2,284,908 leaves: 1,677,600 kept, 607,308 removed (before the node sparing of section 5). No
+cut voxel is ever unreached from its wall. No leaf has the structure "no corner".
+
+## 10. Code map
+
+`pyvane/refinement/bulges.py`:
+
+| Name | Role |
+|---|---|
+| `PruneBulges` | the step; parameters `min_bulge_size` (1.5), `min_salient_height` (1.0), `min_bulge_voxels` (6) |
+| `_prune_bulges` | one round: measure, judge, spare, remove, record, merge (section 5) |
+| `_judge_leaf` | the rule (section 4) |
+| `cut_bulge` | regions, outline, wall, cut and measures of one leaf; returns `structure`, `corners`, `cut`, `depth`, `area`, `bulge` |
+| `LeafMaps` | the label map, surface voxels, edge ids and boxes, once per round |
+| `leaf_outline` | free surface, runs, main run, corner groups, corners, structure (3.2) |
+| `STUBS` | the structures with nothing sticking out |
+| `_mouth_wall`, `_corner_wall` | the two walls (3.3) |
+| `bulge_region`, `corner_region` | the cut for each structure, from a mask of the leaf (used by tests) |
+| `_beyond_wall` | pieces, parent side, candidates, path rule (3.4) |
+| `_inside_depth`, `_nearest_inside` | the depth and inside distances (3.5) |
+| `typical_radius` | the image's typical vessel radius |
+| `WALL_HALF_WIDTH`, `HALF_VOXEL`, `LENGTH_SIGMA`, `FULL_NEIGHBORHOOD` | the fixed geometric constants |
+
+Tests: `tests/graph/test_bulges.py`.
+
+## 11. Where the evidence lives
+
+The checks and figures behind these choices are outside the repository, in the development
+folder (`pyvane_dev/outputs`), each with a README:
+
+- `bulge_region/`: the vessel tube model and the first corner definitions (2026-12-20).
+- `leaf_catalogue/`: every leaf of the 2,919 projections with its corner measures.
+- `prune_bulges_check/`: the outline, walls, cuts, path rule, depth and width comparisons, the
+  thresholds by eye (`size_range_*.png`, `small_cut_5.png`, `salient_radius.png`), the run on all
+  projections (`all_leaves_rule.py`) and its flagged cases (`split_wall*.png`, `threshold_*.png`).
+- `gtfree/run2_pruning/`: the earlier cut bulge (length + stretch) and its failures.
