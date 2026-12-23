@@ -52,6 +52,30 @@ where the thinning happened to stop.
 The idea of judging a leaf by its part of the label comes from Drees et al. (2021) and Voreen;
 the outline, the walls, the measures and the thresholds are pyvane's.
 
+### Examples
+
+Two 256 × 256 crops of real 2D projections after the pruning of the 2D default refiner
+(`MergeDegreeTwo` and `PruneBulges` repeated), drawn at 4 pixels per voxel. Light blue: the label;
+red: the voxels recorded as spurious (`removed_voxels`); black: the skeleton of the refined graph;
+orange: the skeleton of the removed leaves. A removed leaf drawn in orange with no red was removed
+with an empty cut or as a stub (section 4). Of all 256 × 256 crops of the 2,919 projections, the
+first has the most voxels recorded as spurious, and the second is among the three with the most
+removed leaves (counted by their tips).
+
+![Thick vessels: 650 voxels recorded as spurious and 12 removed leaves in the crop](images/prune_bulges_large_bulges.png)
+
+*Thick vessels (projection `new_kaila_Oct_19_2026_Het_1__CD31_120__488_larger_right-01`, rows
+1939-2194, columns 728-983): 650 voxels recorded as spurious. 12 removed leaves have their tip in
+the crop; their cuts hold 3 to 138 voxels, 5 of them more than 80: large blunt bulges, each cut at
+its mouth.*
+
+![Dense network of thin vessels: 50 removed leaves and 206 voxels recorded as spurious in the crop](images/prune_bulges_many_leaves.png)
+
+*A dense network of thin vessels (projection `cortex_Hyperoxia_1_Year_CTL2_B3_good`, rows
+772-1027, columns 689-944): 206 voxels recorded as spurious. 50 removed leaves have their
+tip in the crop; the cuts of 40 of them hold fewer than `min_bulge_voxels` (6) voxels (4 empty),
+and the largest 19.*
+
 ## 2. Vocabulary
 
 All neighborhoods are 2D. **Face neighbors** share an edge (4-neighborhood); **full neighbors**
@@ -518,5 +542,7 @@ folder (`pyvane_dev/outputs`), each with a README:
 - `prune_bulges_check/`: the outline, walls, cuts, path rule, depth and width comparisons, the
   thresholds by eye (`size_range_*.png`, `small_cut_5.png`, `salient_radius.png`), the run on all
   projections (`all_leaves_rule.py`) and its flagged cases (`split_wall*.png`, `threshold_*.png`),
-  the rounds (`rounds.py`, `rounds_kept_then_removed.png`) and whole projections (`global_*.png`).
+  the rounds (`rounds.py`, `rounds_kept_then_removed.png`), whole projections (`global_*.png`) and
+  the 256 x 256 crops with the most voxels recorded and the most leaves removed (`best_crops.py`,
+  `crop_view.py`, the examples of section 1).
 - `gtfree/run2_pruning/`: the earlier cut bulge (length + stretch) and its failures.
