@@ -36,9 +36,16 @@ where the thinning happened to stop.
 3. A **wall** at the leaf's **mouth** (the segment between the two corners, or a line through a
    single corner) separates the region into the part on the parent's side and the **bulge** (the
    **cut**) beyond.
-4. The bulge's **depth** (how far it goes beyond the wall, measured inside it) and **area** (its
-   voxel count) decide: tiny bulges go, deep ones stay, and the rest go when they are blunt
-   (**bulge size** below 1.5).
+4. The bulge's **depth**, how far it goes beyond the wall measured inside it, decides, in three
+   bands:
+   - **Tiny bulges go.** A bulge of fewer than `min_bulge_voxels` (default 6) voxels is removed;
+     with the default it is at most 5.74 voxels deep.
+   - **Deep bulges stay.** A bulge at least `min_salient_height` (default 1) times the **typical
+     radius** of the image's vessels deep is kept, whatever its shape.
+   - **The bulges in between are borderline, and their shape decides.** Such a bulge is kept when
+     it is at least `min_bulge_size` / 2 times as deep as its **mean width** (its area divided by
+     its depth), and removed when it is blunter. The **bulge size** expresses this ratio, compared
+     with `min_bulge_size` (default 1.5, a depth of 0.75 mean widths).
 5. The bulge of a removed leaf is recorded as spurious (`removed_voxels`); the label itself is
    never changed.
 
@@ -78,7 +85,8 @@ said otherwise.
 | **Inside distance** | The length of the shortest path between two voxels through a given set of voxels, with steps of 1 between face neighbors and √2 between diagonal ones (`_nearest_inside`, Dijkstra). |
 | **Depth** | The largest inside distance, through the cut and the wall's leaf voxels, from any wall voxel to a cut voxel, plus half a voxel (`_inside_depth`). 0 if the cut is empty. |
 | **Area** | The number of voxels in the cut. |
-| **Bulge size** | 2 (depth − ½)² / area. NaN for an empty cut. |
+| **Mean width** | Area / (depth − ½): the bulge's width averaged along its depth, both counted from the wall's voxel centers. A band of cut voxels n rows deep and w columns wide has mean width w. It is not computed by the code; the bulge size contains it. |
+| **Bulge size** | 2 (depth − ½)² / area = 2 (depth − ½) / mean width. NaN for an empty cut. |
 | **Typical radius** | Twice the mean, over all label voxels, of their distance to the label's surface (distance to the nearest background voxel minus ½). For a strip of half-width r it is r; for a network it is an area-weighted radius. One value per image (`typical_radius`). |
 | **Salient height** | `min_salient_height` × the typical radius. |
 
@@ -189,15 +197,16 @@ Consequences, all intended:
   and those wall voxels; the largest over the cut, plus half a voxel (the label's surface lies half
   a voxel beyond the farthest voxel's center).
 - **Area**: the cut's voxel count.
-- **Bulge size**: 2 (depth − ½)² / area.
+- **Bulge size**: 2 (depth − ½)² / area, that is 2 (depth − ½) / mean width.
 
-Meaning of the bulge size. Reflect the bulge across its mouth: the bulge and its mirror image form
-a closed shape of length 2d and area 2A, whose aspect ratio (length squared over area, as the
-aspect ratio of a wing, span² / area) is (2d)² / 2A = 2d²/A. The bulge size is that ratio, with
-the depth less its half voxel so that depth and area both count from the wall's voxel centers:
-the area counts the cut's whole voxels starting one voxel beyond the wall's centers, and the depth
-less ½ runs from the wall's centers to the farthest voxel's center. With this, a band of cut
-voxels n rows deep and w columns wide has bulge size exactly 2n/w:
+Meaning of the bulge size. It compares the bulge's depth with its mean width: depth − ½ is the depth
+from the wall's voxel centers, and area / (depth − ½) is the mean width along it. Reflect the bulge
+across its mouth: the bulge and its mirror image form a closed shape of length 2d and area 2A, whose
+aspect ratio (length squared over area, as the aspect ratio of a wing, span² / area) is (2d)² / 2A =
+2d²/A. The bulge size is that ratio, with the depth less its half voxel so that depth and area both
+count from the wall's voxel centers: the area counts the cut's whole voxels starting one voxel
+beyond the wall's centers, and the depth less ½ runs from the wall's centers to the farthest voxel's
+center. With this, a band of cut voxels n rows deep and w columns wide has bulge size exactly 2n/w:
 
 | Shape | Bulge size |
 |---|---|
@@ -210,7 +219,8 @@ voxels n rows deep and w columns wide has bulge size exactly 2n/w:
 | band twice as deep as its width | 4 |
 
 Without the half-voxel correction a single voxel had bulge size 4.5, more elongated than most
-branches; 4,056 of about 34,700 two-corner cuts on 48 samples had 5 voxels or fewer.
+branches; 4,056 of about 34,700 two-corner cuts on 48 samples had fewer than `min_bulge_voxels`
+(6) voxels.
 
 Why the depth is measured inside the bulge:
 
@@ -225,11 +235,41 @@ Why the depth is measured inside the bulge:
 - It is measured from every piece of a wall the background splits: each piece lies on the mouth,
   and measuring from the largest piece only adds the detour around the gap (section 6).
 
-Why no width: a bulge has no single width. Some are half domes, some thin out with depth, some
-have a neck. The bulge size uses the area instead, which amounts to the mean width along the
-depth (area / depth), with no choice of where to measure it (section 7 lists the widths tried).
+Why the mean width and not a width measured somewhere: a bulge has no single width. Some are
+half domes, some thin out with depth, some have a neck. The mean width comes from the area and
+the depth alone, with no choice of where or in which direction to measure (section 7 lists the
+widths tried).
 
 ## 4. The rule
+
+The depth is the main measure. A leaf that is not a stub falls in one of three bands:
+
+1. **Too small to measure: removed.** A bulge of fewer than `min_bulge_voxels` (6) voxels is a
+   tooth of the label's staircase outline, whatever its shape. Such a bulge is shallow by
+   construction:
+
+   With the default `min_bulge_voxels`, the areas removed are 1 to 5 voxels:
+
+   | Area (voxels) | 1 | 2 | 3 | 4 | 5 |
+   |---|---|---|---|---|---|
+   | Largest depth on all projections | 1.91 | 3.33 | 4.33 | 5.33 | 5.74 |
+
+   A single voxel can be 1.91 deep: its distance from the wall can be a diagonal step (√2), plus
+   the half voxel to the surface.
+2. **Deep: kept.** A bulge at least the salient height deep (`min_salient_height` × the typical
+   radius, by default 1 typical radius) sticks out of the label farther than the vessels' radius:
+   a salient feature of the image, whatever its shape.
+3. **In between: borderline, decided by shape.** The bulge is kept when its depth is at least
+   `min_bulge_size` / 2 times its mean width, (depth − ½) ≥ `min_bulge_size` / 2 × area /
+   (depth − ½), and removed when it is blunter; with the default `min_bulge_size` (1.5), that is
+   0.75 mean widths. In the code this reads bulge size ≥ `min_bulge_size`, since bulge size =
+   2 (depth − ½) / mean width.
+
+The band of small bulges is checked first. So a bulge of fewer than `min_bulge_voxels` voxels is
+removed even when it is deeper than the salient height. With the defaults, this happens only in
+images of thin vessels (typical radius 5.26 voxels or less): 2,207 of the 291,214 small bulges on
+all projections, of 3 to 5 voxels and a mean width of 1 to 2 voxels (the lines of the
+`min_bulge_voxels` item below).
 
 `_judge_leaf`, in this order:
 
@@ -242,24 +282,34 @@ depth (area / depth), with no choice of where to measure it (section 7 lists the
 | 5 | otherwise | keep | |
 
 The same rule applies to leaves with one corner and with two; only the wall differs.
-`min_salient_height=None` turns step 3 off (bulge size alone).
+`min_salient_height=None` turns step 3 off: every bulge of `min_bulge_voxels` or more is then
+decided by its shape.
+
+On all projections with the defaults (section 9), 82% of the bulges of `min_bulge_voxels` (6)
+voxels or more are kept by their depth alone. The shape decides the remaining 18% (353,234 leaves).
 
 What each threshold means and where it comes from:
 
-- **`min_bulge_voxels` = 6.** A cut of 5 voxels takes few shapes: strips along the mouth one voxel
-  deep, clumps two rows deep, small blocks with one voxel on top, L shapes three voxels deep, and
-  rarely a line one voxel wide (25 of 730 five-voxel cuts on 48 samples had bulge size above 3).
-  All but the lines are teeth of the staircase outline; the lines were judged borderline and are
-  removed. These small cuts are also where the measures are least stable.
-- **Salient height = 1 typical radius.** A bulge that sticks out of the label farther than the
-  vessels' typical radius is a salient feature of the image, whatever its shape. 1.5 radii was
-  tried first; the blunt bulges between 1 and 1.5 radii deep looked borderline, and keeping them
-  is the safer choice. On all projections, lowering it from 1.5 to 1 keeps 63,648 more leaves.
-  The typical radius is one value per image and scales with the voxel size.
-- **`min_bulge_size` = 1.5.** Set by eye on 10 leaves drawn at random in each range of bulge size
-  (cuts above 5 voxels): below 1.27 (blunter than a half disk) clear removals, 1.27 to 1.5 very
-  likely removals, 1.5 to 2 likely branches, 2 to 2.5 very likely branches. 1.5 means a band
-  three quarters as deep as it is wide, a bit more elongated than a half disk.
+- **`min_salient_height` = 1 (typical radius), the main setting.** It splits the bulges that are
+  kept for their depth from the borderline ones. With the default, a bulge that sticks out of the
+  label farther than the vessels' typical radius is kept whatever its shape. A
+  `min_salient_height` of 1.5 was tried first; the blunt bulges between 1 and 1.5 radii deep
+  looked borderline, and keeping them is the safer choice. On all projections, lowering it from
+  1.5 to 1 keeps 63,648 more leaves. The typical radius is one value per image and scales with
+  the voxel size.
+- **`min_bulge_voxels` = 6.** A cut of 5 voxels, the largest the default removes, takes few
+  shapes: strips along the mouth one voxel deep, clumps two rows deep, small blocks with one voxel
+  on top, L shapes three voxels deep, and rarely a line one voxel wide (25 of 730 five-voxel cuts
+  on 48 samples had bulge size above 3). All but the lines are teeth of the staircase outline; the
+  lines were judged borderline and are removed. These small cuts are also where the measures are
+  least stable.
+- **`min_bulge_size` = 1.5, a depth of 0.75 mean widths.** Set by eye on 10 leaves drawn at random
+  in each range of bulge size (cuts of `min_bulge_voxels` or more): below 1.27 (blunter than a
+  half disk) clear removals, 1.27 to 1.5 very likely removals, 1.5 to 2 likely branches, 2 to 2.5
+  very likely branches. A `min_bulge_size` of 1.5 means a band three quarters as deep as it is
+  wide, a bit more elongated than a half disk (0.64 mean widths deep). Reflected across the
+  mouth, the threshold is a shape `min_bulge_size` times as long as it is wide, which is where the
+  factor 2 in the bulge size comes from.
 - **Why a minimum area and not an area salience.** Area grows with width, so a salience by area
   would keep large blunt domes that are no deeper than small ones; salience is about how far the
   bulge sticks out, which is the depth. The flattest shapes are always small (at most 36 voxels
@@ -276,7 +326,8 @@ What each threshold means and where it comes from:
 3. **A node keeps at least two edges.** If removing all its removable leaves would leave fewer
    than two edges, the removable leaves are ranked by measure / threshold (nearest to being kept
    first) and the first ones are spared, as in Voreen. The measures of different removals are
-   mixed in this ranking: a 5-voxel cut has 5/6 = 0.83, a bulge size of 1.4 has 1.4/1.5 = 0.93.
+   mixed in this ranking: with the defaults, a 5-voxel cut has 5/6 = 0.83 (area /
+   `min_bulge_voxels`), a bulge size of 1.4 has 1.4/1.5 = 0.93 (bulge size / `min_bulge_size`).
    Example (tests): a node with a 5-voxel one-corner stub and a 3-voxel leaf keeps the stub.
 4. Each removed leaf: its path outside the junction regions goes to `Context.removed_paths`
    (`removed_path`), its cut to `Context.removed_voxels`, and the decision of its tip records the
@@ -327,8 +378,8 @@ earlier decisions, compounding errors. `Extraction.removed_voxels` is the union 
 | Path enters some pieces | only those are kept | the others are strips or protrusions beside the leaf. 9,686 cuts shrank on all projections when this rule came in. |
 | One corner, zero centerline direction | empty wall and cut; removed by the area rule | no direction to place a wall across. |
 | One-corner stub sticking into a hole | the corner wall's band piece stops at the hole; the rim across the hole is not cut | the band is the piece holding the corner. |
-| Very small leaves (5 voxels or fewer beyond the wall) | removed whatever their shape | teeth; measures unstable at that size. 291,214 on all projections. |
-| Deep but blunt bulge (depth ≥ 1 typical radius, bulge size < 1.5) | kept | judged borderline by eye; keeping is safer. |
+| Very small leaves (fewer than `min_bulge_voxels` voxels beyond the wall) | removed whatever their shape | teeth; measures unstable at that size. 291,214 on all projections with the default (6). |
+| Deep but blunt bulge (depth ≥ salient height, bulge size < `min_bulge_size`) | kept | judged borderline by eye; keeping is safer. |
 | Border leaf | never judged | it may be a vessel cut by the image. |
 | Leaf running along the image side but not pointing to it | judged like any leaf | `is_border_leaf` needs the end to point to the side. |
 | Node would lose too many edges | the removable leaves nearest their threshold are spared | a node keeps two edges. |
@@ -367,7 +418,7 @@ earlier decisions, compounding errors. `Extraction.removed_voxels` is the union 
 - *Section a few voxels beyond the mouth*, or *voxels at a given inside distance*: both run
   parallel to the mouth for a branch leaving at a slant, so they measure width / sin(angle).
 - *Largest inscribed disk*: direction-free, but gives the largest width, not the neck.
-- The area-based bulge size replaced the width: it amounts to the mean width along the depth.
+- The mean width (area / (depth − ½)) replaced them: it needs no place or direction to measure.
 
 **Cuts.**
 
@@ -387,7 +438,7 @@ earlier decisions, compounding errors. `Extraction.removed_voxels` is the union 
 
 - *One-corner leaves by length alone*: dropped with the length; the area-based bulge size needs no
   mouth width, so one-corner leaves use the same rule.
-- *Salient height 1.5 typical radii, bulge size 2.5* (old rule): set for the old height, where
+- *`min_salient_height` 1.5 and `min_bulge_size` 2.5* (old rule): set for the old height, where
   2.5 was needed to remove the teeth of 2x-upsampled labels. The new thresholds were set by eye on
   the new measures.
 - *Salience by area*: keeps large blunt domes (section 4).
@@ -397,8 +448,8 @@ earlier decisions, compounding errors. `Extraction.removed_voxels` is the union 
 - **2D only.** `cut_bulge` raises in 3D; 3D uses `PruneSpurs`.
 - **The strip along the wall.** Where the vessel's surface bulges past the straight mouth, the
   cut holds a thin strip along the whole wall besides the branch. It is spurious and rightly
-  recorded, but its area lowers the bulge size of the branch next to it.
-- **Thin necks.** The bulge size sees the bulge as a whole: a wide head on a thin neck reads as
+  recorded, but its area raises the mean width of the branch next to it (lowers its bulge size).
+- **Thin necks.** The mean width sees the bulge as a whole: a wide head on a thin neck reads as
   blunt. A neck measure was discussed and not added.
 - **Branches the thinning does not grow.** The Lee thinning (pyvane's default) erodes a protrusion
   of even width back to the junction (vasynth E020), so some real protrusions have no leaf at all
@@ -418,19 +469,21 @@ earlier decisions, compounding errors. `Extraction.removed_voxels` is the union 
 
 The rule on all 2,919 cached projections (`outputs/prune_bulges_check/all_leaves_rule.csv`,
 regularized labels, raw graph = Lee thinning + build + `MergeDegreeTwo`, one round, border leaves
-left out), with the default thresholds:
+left out), with the default thresholds (`min_bulge_voxels` 6, `min_salient_height` 1,
+`min_bulge_size` 1.5):
 
-| Decision | Reason | All | Two corners | One corner |
-|---|---|---|---|---|
-| removed | stub (no free surface) | 625 | | |
-| removed | empty cut | 78,087 | 71,685 | 6,402 |
-| removed | cut ≤ 5 voxels | 291,214 | 286,642 | 4,572 |
-| removed | bulge size < 1.5 | 237,382 | 237,381 | 1 |
-| kept | depth ≥ typical radius | 1,561,748 | 1,559,290 | 2,458 |
-| kept | bulge size ≥ 1.5 | 115,852 | 115,709 | 143 |
+| Band | Decision | Reason | All | Two corners | One corner |
+|---|---|---|---|---|---|
+| stub | removed | no free surface | 625 | | |
+| too small | removed | empty cut | 78,087 | 71,685 | 6,402 |
+| too small | removed | cut of 1 to `min_bulge_voxels` − 1 voxels | 291,214 | 286,642 | 4,572 |
+| deep | kept | depth ≥ `min_salient_height` × typical radius | 1,561,748 | 1,559,290 | 2,458 |
+| borderline | kept | bulge size ≥ `min_bulge_size` (depth ≥ `min_bulge_size` / 2 mean widths) | 115,852 | 115,709 | 143 |
+| borderline | removed | bulge size < `min_bulge_size` (depth < `min_bulge_size` / 2 mean widths) | 237,382 | 237,381 | 1 |
 
-2,284,908 leaves: 1,677,600 kept, 607,308 removed (before the node sparing of section 5). No
-cut voxel is ever unreached from its wall. No leaf has the structure "no corner".
+2,284,908 leaves: 1,677,600 kept, 607,308 removed (before the node sparing of section 5). Of the
+1,914,982 bulges of `min_bulge_voxels` or more, 82% are deep and 18% borderline. No cut voxel is
+ever unreached from its wall. No leaf has the structure "no corner".
 
 ## 10. Code map
 
@@ -438,7 +491,7 @@ cut voxel is ever unreached from its wall. No leaf has the structure "no corner"
 
 | Name | Role |
 |---|---|
-| `PruneBulges` | the step; parameters `min_bulge_size` (1.5), `min_salient_height` (1.0), `min_bulge_voxels` (6) |
+| `PruneBulges` | the step; parameters `min_bulge_size` (1.5), `min_salient_height` (1.0, the main setting), `min_bulge_voxels` (6) |
 | `_prune_bulges` | one round: measure, judge, spare, remove, record, merge (section 5) |
 | `_leaf_identity` | a leaf's identity across rounds: tip, parent, path |
 | `_judge_leaf` | the rule (section 4) |

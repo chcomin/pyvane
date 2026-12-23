@@ -189,22 +189,25 @@ steps that judge whether a piece of the skeleton stays inside a vessel divide it
 Z by how many times taller than wide the label is.
 
 - **`PruneBulges(min_bulge_size, min_salient_height, min_bulge_voxels)`** (2D): a side branch is
-  judged by its bulge, its part of the label beyond a wall at its mouth. The outline of the
-  branch's part of the label faces the background between corners, where it meets the other
-  branches' parts. With two corners, the wall is the segment between them; with one, a wall
-  through the corner across the branch. The bulge's depth is how far it goes beyond the wall,
-  measured inside it, so a curved branch counts its whole length. A branch is removed if its bulge
-  has fewer than `min_bulge_voxels` (6) voxels (a tooth of the label's staircase outline, whatever
-  its shape). It is kept if the bulge's depth is at least `min_salient_height` (1) times the
-  typical vessel radius of the image. Otherwise it is removed if its bulge size, 2 (depth − ½)² /
-  area with both counted from the wall's voxel centers, is below `min_bulge_size` (1.5): that is
-  the aspect ratio of the bulge doubled across its mouth, 4/π for a half disk and 2 for a band as
-  deep as it is wide. A branch with no free surface lies inside the label and is always removed. A
-  removed branch's bulge is recorded as spurious (`Extraction.removed_voxels`); the label itself
-  is not changed. The thresholds were set by eye on leaves drawn at random from 2,919 real 2D
-  projections: bulges below 1.27 were clear removals, those from 1.27 to 1.5 likely removals, and
-  those above 1.5 likely branches. Every definition, corner case and dropped alternative is in
-  [prune_bulges.md](prune_bulges.md).
+  judged by its bulge, its part of the label beyond a wall at its mouth. The outline of the branch's
+  part of the label faces the background between corners, where it meets the other branches' parts.
+  With two corners, the wall is the segment between them; with one, a wall through the corner across
+  the branch. The bulge's depth is how far it goes beyond the wall, measured inside it, so a curved
+  branch counts its whole length. The depth decides, in three bands. A bulge of fewer than
+  `min_bulge_voxels` (6) voxels is a tooth of the label's staircase outline and is removed whatever
+  its shape; with the default it is at most 5.74 voxels deep. A bulge at least `min_salient_height`
+  (1) times the typical vessel radius of the image deep is kept whatever its shape; this is the main
+  setting. The bulges in between are borderline and decided by their shape: a bulge is kept if it is
+  at least `min_bulge_size` / 2 times as deep as its mean width (area / depth, both counted from the
+  wall's voxel centers), 0.75 with the default, and removed if it is blunter. The code writes this
+  as the bulge size, 2 (depth − ½)² / area, against `min_bulge_size` (1.5): the aspect ratio of the
+  bulge doubled across its mouth, 4/π for a half disk and 2 for a band as deep as it is wide. A
+  branch with no free surface lies inside the label and is always removed. A removed branch's bulge
+  is recorded as spurious (`Extraction.removed_voxels`); the label itself is not changed. The
+  thresholds were set by eye on leaves drawn at random from 2,919 real 2D projections; for the
+  borderline bulges, those below bulge size 1.27 were clear removals, those from 1.27 to 1.5 likely
+  removals, and those above 1.5 (the default `min_bulge_size`) likely branches. Every definition,
+  corner case and dropped alternative is in [prune_bulges.md](prune_bulges.md).
 - **`PruneSpurs(min_reach)`**: a side branch is removed if it reaches less than `min_reach`
   radii out of its parent vessel, in the image plane (3D 2.0; was the 2D default with 2.5). The critical setting: a
   step of 0.5 moves the spurs by 22-58% (E033). Lower: more short real branches and junctions

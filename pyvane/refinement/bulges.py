@@ -368,32 +368,37 @@ class PruneBulges:
     A leaf is judged by its bulge (``cut_bulge``), its part of the label beyond a wall at its mouth:
     the segment between the two corners where the outline of its part of the label leaves the other
     branches (``leaf_outline``), or with a single corner a wall through it across the leaf. The
-    bulge is the leaf's spurious part. The leaf is judged in this order:
+    bulge is the leaf's spurious part. The bulge's depth is the main measure, and the leaf is judged
+    in this order:
 
     - With no free surface or no corner, nothing of the leaf sticks out of the label: it is a stub,
       and it is removed, with no spurious part.
-    - A bulge of fewer than ``min_bulge_voxels`` voxels, or an empty one, is removed: at that
-      size it is a tooth of the label's staircase outline whatever its shape. A bulge of 5 voxels
+    - A bulge of fewer than ``min_bulge_voxels`` voxels, or an empty one, is too small to measure
+      and is removed: at that size it is a tooth of the label's staircase outline whatever its
+      shape. With the default of 6, such a bulge is at most 5.74 voxels deep, and one of 5 voxels
       takes few shapes (strips, clumps, small blocks and L shapes three voxels deep, a rare line
       one voxel wide), all of them teeth.
     - A bulge whose depth is at least ``min_salient_height`` times the typical vessel radius of the
       label (``typical_radius``) is kept: it sticks out of the label farther than the vessels'
-      radius, a salient feature of the image.
-    - Otherwise the leaf is removed when its bulge size, the aspect ratio of the bulge doubled
-      across its mouth, is below ``min_bulge_size``: a short and blunt bump on a vessel's side
-      goes, while an elongated branch stays. A half disk has a bulge size of 4/pi = 1.27, and a
-      band as deep as its width 2.
+      radius, a salient feature of the image. This is the step's main setting.
+    - The bulges in between are borderline, and their shape decides: the leaf is kept when the
+      bulge is at least ``min_bulge_size`` / 2 times as deep as its mean width (its area divided by
+      its depth, both counted from the wall's voxel centers), and removed when it is blunter, a
+      short bump on a vessel's side. The code compares the bulge size, 2 (depth - 1/2) / mean
+      width, the aspect ratio of the bulge doubled across its mouth, with ``min_bulge_size``. A
+      half disk has a bulge size of 4/pi = 1.27, and a band as deep as its width 2.
 
-    The defaults were set by eye on leaves drawn at random from 2,919 real 2D projections: by range
-    of bulge size, they were clear removals below 1.27, likely removals up to 1.5 and likely
-    branches above; the blunt bulges deeper than one typical radius looked borderline, and keeping
-    them is the safer choice.
+    The defaults were set by eye on leaves drawn at random from 2,919 real 2D projections. For
+    ``min_salient_height``, the blunt bulges deeper than one typical radius looked borderline, and
+    keeping them is the safer choice. For ``min_bulge_size``, the borderline bulges were clear
+    removals below bulge size 1.27, likely removals up to 1.5 and likely branches above: the
+    default 1.5 is a depth of 0.75 mean widths.
 
     The spurious parts are added to ``Context.removed_voxels``, and each leaf's part to the
     ``remove_leaf`` decision of its tip (``Decision.removed_voxels``); the label is not changed, so
     the later rounds judge the leaves on the label as given.
 
-    ``min_salient_height`` None judges the leaves by their bulge size alone.
+    ``min_salient_height`` None judges every bulge of ``min_bulge_voxels`` or more by its shape.
 
     The refiner repeats the step, and each call measures the leaves on the current graph, with the
     label map made again from the remaining edges. A leaf the rule keeps is not judged again in the
