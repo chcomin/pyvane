@@ -393,8 +393,18 @@ class PruneBulges:
     ``remove_leaf`` decision of its tip (``Decision.removed_voxels``); the label is not changed, so
     the later rounds judge the leaves on the label as given.
 
-    ``min_salient_height`` None judges the leaves by their bulge size alone. The measures are taken
-    again on every call, from the current graph.
+    ``min_salient_height`` None judges the leaves by their bulge size alone.
+
+    The refiner repeats the step, and each call measures the leaves on the current graph, with the
+    label map made again from the remaining edges. A leaf the rule keeps is not judged again in the
+    later calls of the same run while its edge stays the same (same tip, parent and path): its bulge
+    is the label's, which does not change, but the label map does, since a removed leaf's voxels go
+    to the remaining edges, and a removal can move the region boundaries of leaves around it by a
+    few voxels at their junctions. Judged again, 31 leaves of 27,285 kept on 48 real projections
+    were removed in a later call, their corners moved by those few voxels or by a removed
+    neighbor's voxels joining their region. A leaf whose edge a merge has changed, such as a leaf
+    left alone at its node and merged with the edge beyond, is a new leaf and is judged. The kept
+    leaves are recorded in ``Context.extras`` for the run, not in the graph.
 
     In each call, at every node of degree three or more, the leaves to remove are removed, except
     those that reach a side of the image and point to it (``border.is_border_leaf``, as in
@@ -412,17 +422,18 @@ class PruneBulges:
     supported_ndims: tuple = field(default=(2,), init=False, repr=False)
 
     def prepare(self, graph, context):
-        pass
+        context.extras[("bulges_kept", id(self))] = set()
 
     def __call__(self, graph, context):
         measured = {}
 
         def run():
             report = []
+            kept = context.extras.setdefault(("bulges_kept", id(self)), set())
             changed, removed, cut = _prune_bulges(graph, context.label, context.radius_map,
                                                   self.min_bulge_size, self.min_salient_height,
                                                   self.min_bulge_voxels, context.keep_rings, report,
-                                                  context.elongation)
+                                                  context.elongation, kept)
             context.removed_paths.extend(removed)
             context.removed_voxels |= cut
             # the voxels go with the removal of the tip, recorded even when the parent is merged
@@ -447,13 +458,22 @@ def _judge_leaf(parts: dict, min_bulge_size: float, salient_height: float,
     return parts["bulge"] < min_bulge_size, parts["bulge"], min_bulge_size
 
 
+def _leaf_identity(tip, parent, data: dict) -> tuple:
+    """What identifies a leaf across the calls of ``PruneBulges``: its tip, its parent and its path,
+    which a merge changes."""
+    path = np.asarray(data["skeleton_path"])
+    return tip, parent, path.shape, path.tobytes()
+
+
 def _prune_bulges(graph: nx.MultiGraph, label: np.ndarray, radius_map: np.ndarray,
                   min_bulge_size: float, min_salient_height: float | None, min_bulge_voxels: int,
                   keep_rings: bool = True, report: list | None = None,
-                  elongation: float = 1.0) -> tuple[bool, list[np.ndarray], np.ndarray]:
+                  elongation: float = 1.0, kept: set | None = None) -> tuple[bool, list[np.ndarray], np.ndarray]:
     """One round of ``PruneBulges`` on the graph, in place: whether anything was removed, the
     paths of the removed leaves outside the junctions, and the mask of their spurious label voxels.
-    ``report`` receives (parent, tip, measure, threshold, spurious voxels) for every removed leaf."""
+    ``report`` receives (parent, tip, measure, threshold, spurious voxels) for every removed leaf.
+    ``kept`` holds the identities (``_leaf_identity``) of the leaves the rule kept in the earlier
+    rounds: they are not judged, and the leaves the rule keeps in this round are added to it."""
     maps = LeafMaps(graph, label)
     salient_height = (min_salient_height * typical_radius(label)
                       if min_salient_height is not None else np.inf)
@@ -471,8 +491,13 @@ def _prune_bulges(graph: nx.MultiGraph, label: np.ndarray, radius_map: np.ndarra
                 continue
             if is_border_leaf(graph, tip, node, data, radius_map):
                 continue
+            identity = _leaf_identity(tip, node, data)
+            if kept is not None and identity in kept:
+                continue
             parts = cut_bulge(graph, tip, node, key, maps)
             removed, value, threshold = _judge_leaf(parts, min_bulge_size, salient_height, min_bulge_voxels)
+            if not removed and kept is not None:
+                kept.add(identity)
             if removed:
                 nearness = value / threshold if np.isfinite(threshold) else 0.0
                 candidates.append((nearness, value, threshold, parts["cut"], tip, u, v, key))

@@ -15,7 +15,7 @@ Contents:
 2. [Vocabulary](#2-vocabulary)
 3. [Step by step](#3-step-by-step)
 4. [The rule](#4-the-rule)
-5. [What happens around a node](#5-what-happens-around-a-node)
+5. [What happens around a node, and across rounds](#5-what-happens-around-a-node-and-across-rounds)
 6. [Corner cases](#6-corner-cases)
 7. [Alternatives that were dropped](#7-alternatives-that-were-dropped)
 8. [Known limitations](#8-known-limitations)
@@ -265,13 +265,14 @@ What each threshold means and where it comes from:
   bulge sticks out, which is the depth. The flattest shapes are always small (at most 36 voxels
   below bulge size 0.5), but blunt shapes reach hundreds of voxels.
 
-## 5. What happens around a node
+## 5. What happens around a node, and across rounds
 
 `_prune_bulges` runs one round:
 
 1. The label map and the salient height are computed once.
-2. At every node of degree 3 or more, each leaf that is not a border leaf is measured and judged.
-   A self-loop counts twice in the degree.
+2. At every node of degree 3 or more, each leaf that is not a border leaf, and that the rule has
+   not kept in an earlier round of the same run (below), is measured and judged. A self-loop counts
+   twice in the degree.
 3. **A node keeps at least two edges.** If removing all its removable leaves would leave fewer
    than two edges, the removable leaves are ranked by measure / threshold (nearest to being kept
    first) and the first ones are spared, as in Voreen. The measures of different removals are
@@ -281,9 +282,27 @@ What each threshold means and where it comes from:
    (`removed_path`), its cut to `Context.removed_voxels`, and the decision of its tip records the
    measure, the threshold and the cut (`Decision.removed_voxels`). The edge is removed, and the
    tip if it is left alone.
-5. Nodes left with two edges are merged (`merge_degree_two_nodes`), which can create new leaves
-   for the next round. The step is repeated by the refiner with `MergeDegreeTwo` until nothing
-   changes, each round measuring again from the current graph.
+5. Nodes left with two edges are merged (`merge_degree_two_nodes`). A spared leaf left alone
+   with one edge beyond its node becomes, merged with that edge, a longer leaf whose mouth is at
+   the next junction: a new leaf for the next round. The step is repeated by the refiner with
+   `MergeDegreeTwo` until nothing changes.
+
+**Kept leaves stay kept.** A leaf the rule keeps is recorded by its identity (`_leaf_identity`: its
+tip, its parent and its skeleton path) in `Context.extras` for the run, and it is not judged in the
+later rounds while that identity holds. No round creates a tip (a removal leaves the parent with
+degree 2 or more, and merges remove nodes of degree 2), so every later leaf has a tip that existed
+before; what a merge changes is its parent and path, which makes it a new leaf that is judged.
+The marks live in the run's context, not in the graph, so nothing is left on the edges.
+
+Why: the bulge is the label's, which never changes, but each round makes the label map again from
+the remaining edges. A removed leaf's voxels go to its neighbors, and the watershed boundaries of
+leaves around it can move by a few voxels at their junctions, even about 20 voxels away. Judged
+again, a leaf's corners could move by those voxels, or a removed sibling's voxels could join its
+region and its mouth then span both bumps (in one traced case, the cut went from 9 to 18 voxels at
+the same depth, halving its bulge size). Without the marks, 31 of the 27,285 leaves kept on the 48
+check samples were removed in a later round. With them, later rounds remove only leaves made by
+merges (9 on those samples). Spared leaves are not marked: the rule removed them, and they are
+judged again.
 
 The label is never changed. A first version cut the removed voxels out of the label during the
 refinement; it was dropped because later rounds and steps would then judge on the result of
@@ -313,6 +332,8 @@ earlier decisions, compounding errors. `Extraction.removed_voxels` is the union 
 | Border leaf | never judged | it may be a vessel cut by the image. |
 | Leaf running along the image side but not pointing to it | judged like any leaf | `is_border_leaf` needs the end to point to the side. |
 | Node would lose too many edges | the removable leaves nearest their threshold are spared | a node keeps two edges. |
+| A leaf kept in a round, its edge unchanged | not judged again in the run | the label map shifts after removals; the bulge does not. |
+| A spared leaf merged with the edge beyond its node | judged as a new leaf | its mouth is now at the next junction. |
 
 ## 7. Alternatives that were dropped
 
@@ -419,6 +440,7 @@ cut voxel is ever unreached from its wall. No leaf has the structure "no corner"
 |---|---|
 | `PruneBulges` | the step; parameters `min_bulge_size` (1.5), `min_salient_height` (1.0), `min_bulge_voxels` (6) |
 | `_prune_bulges` | one round: measure, judge, spare, remove, record, merge (section 5) |
+| `_leaf_identity` | a leaf's identity across rounds: tip, parent, path |
 | `_judge_leaf` | the rule (section 4) |
 | `cut_bulge` | regions, outline, wall, cut and measures of one leaf; returns `structure`, `corners`, `cut`, `depth`, `area`, `bulge` |
 | `LeafMaps` | the label map, surface voxels, edge ids and boxes, once per round |
@@ -442,5 +464,6 @@ folder (`pyvane_dev/outputs`), each with a README:
 - `leaf_catalogue/`: every leaf of the 2,919 projections with its corner measures.
 - `prune_bulges_check/`: the outline, walls, cuts, path rule, depth and width comparisons, the
   thresholds by eye (`size_range_*.png`, `small_cut_5.png`, `salient_radius.png`), the run on all
-  projections (`all_leaves_rule.py`) and its flagged cases (`split_wall*.png`, `threshold_*.png`).
+  projections (`all_leaves_rule.py`) and its flagged cases (`split_wall*.png`, `threshold_*.png`),
+  the rounds (`rounds.py`, `rounds_kept_then_removed.png`) and whole projections (`global_*.png`).
 - `gtfree/run2_pruning/`: the earlier cut bulge (length + stretch) and its failures.
