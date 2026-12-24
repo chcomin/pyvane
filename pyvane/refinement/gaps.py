@@ -139,6 +139,8 @@ class BridgeGaps:
         bridges = _bridge_gaps(graph, edt_um, context.spacing, self.max_gap)
         if bridges:
             merge_degree_two_nodes(graph, keep_rings=context.keep_rings)
+            # TODO: not used in 2D and can be removed: the bridges and the merged edges already
+            # have their lengths (add_path_edge, merge_degree_two_nodes)
             set_edge_lengths(graph)
         return [Decision(self.name, "join_tips", b["nodes"], b["voxels"], value=b["gap"], threshold=self.max_gap)
                 for b in bridges]

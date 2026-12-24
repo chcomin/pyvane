@@ -318,6 +318,8 @@ def default(ndim: int) -> Refiner:
                                        CollapseJunctions(max_bridge_length=1.0)),
                        final_steps=(PlaceLeafTips(), MarkBorder(), BridgeGaps(max_gap=6.0)))
     if ndim == 2:
+        # TODO: not used in 2D and can be removed: build leaves no node of degree two, and
+        # PruneBulges and BridgeGaps merge the ones they leave (MergeDegreeTwo)
         return Refiner(repeated_steps=(MergeDegreeTwo(), PruneBulges()),
                        final_steps=(BridgeGaps(max_gap=6.0),))
     raise ValueError(f"ndim must be 2 or 3, got {ndim}")
