@@ -85,7 +85,8 @@ said otherwise.
 | Term | Definition |
 |---|---|
 | **Leaf** | An edge of the graph with an end of degree 1 (the **tip**) and the other of degree 3 or more (the **parent**). |
-| **Border leaf** | A leaf whose tip reaches a side of the image and whose end points to it (`border.is_border_leaf`: within 2 vessel radii + 1 voxel of the side, the last 3 tip radii within 60° of the side's normal). It may be a vessel cut by the image, so it is never judged. |
+| **Crossing** | A stretch of label voxels along the image's sides: a connected piece (full neighbors) of the label voxels in the first and last rows and columns. It can turn a corner of the image. |
+| **Border leaf** | A leaf that owns a crossing when the run starts (`border.crossing_owner_tips`): each crossing goes to the edge whose region holds most of its voxels in the label map; among equal counts, to the longer skeleton path, then to the smaller label-map id. A border leaf is a vessel leaving the image, so it is never judged. |
 | **Label map** | `map_label_to_centerline` + `centerline_map_to_edges`: every label voxel gets the id of the edge whose centerline reaches it by a watershed of the label's distance transform, flooding outwards from the skeleton voxels. Region boundaries fall where the label is thinnest between two paths, and a thin branch does not take voxels of the thick vessel it leaves. The image's outside counts as background. |
 | **Leaf region** (`leaf`) | The leaf's voxels in the label map. |
 | **Other regions** (`other`) | The voxels of every other edge in the label map, not only the edges at the parent. |
@@ -369,6 +370,25 @@ degree 2 or more, and merges remove nodes of degree 2), so every later leaf has 
 before; what a merge changes is its parent and path, which makes it a new leaf that is judged.
 The marks live in the run's context, not in the graph, so nothing is left on the edges.
 
+**Border leaves are marked by the refiner.** `Refiner.run` marks the tips of the border leaves
+with the node attribute `border` before any step runs, on the graph it receives, and again after
+the passes; it moves no tip, and a mark is never removed. A leaf whose region merely touches a
+side is not a border leaf: a spur beside a vessel that crosses the side reaches it by a voxel or
+two, and the thinning often ends a vessel cut by the side with a fork whose two short arms split
+the crossing. Giving each crossing to one edge keeps one branch per vessel leaving the image,
+whatever the direction of its end; the other arm of a fork, or the spur, is judged like any leaf.
+The marks are not recomputed after a round, for the same reason as the kept marks: the label map
+moves by a few voxels after removals (recomputed after each round on all 2,919 projections, the
+ownership dropped 1,109 marked tips). A merge can join an edge that owns a crossing to a kept
+leaf, making a longer leaf that owns it without a mark; all 1,834 such leaves on those projections
+were kept by their depth, and the marking after the passes marks them.
+
+The earlier test (`border.is_border_leaf`: the tip within 2 vessel radii + 1 voxel of a side and
+the last 3 tip radii within 60° of its normal) was set on 3D stacks against spurs grown along z.
+In 2D it missed vessels leaving the image at a slant, whose skeleton end the thinning bends along
+the side, and it depended on the radius at the tip and on where the thinning stopped the tip.
+`PruneSpurs` still uses it.
+
 Why: the bulge is the label's, which never changes, but each round makes the label map again from
 the remaining edges. A removed leaf's voxels go to its neighbors, and the watershed boundaries of
 leaves around it can move by a few voxels at their junctions, even about 20 voxels away. Judged
@@ -404,8 +424,11 @@ earlier decisions, compounding errors. `Extraction.removed_voxels` is the union 
 | One-corner stub sticking into a hole | the corner wall's band piece stops at the hole; the rim across the hole is not cut | the band is the piece holding the corner. |
 | Very small leaves (fewer than `min_bulge_voxels` voxels beyond the wall) | removed whatever their shape | teeth; measures unstable at that size. 291,214 on all projections with the default (6). |
 | Deep but blunt bulge (depth ≥ salient height, bulge size < `min_bulge_size`) | kept | judged borderline by eye; keeping is safer. |
-| Border leaf | never judged | it may be a vessel cut by the image. |
-| Leaf running along the image side but not pointing to it | judged like any leaf | `is_border_leaf` needs the end to point to the side. |
+| Border leaf (owns a crossing) | never judged | it is a vessel leaving the image. |
+| Leaf whose region touches a side but owns no crossing (a spur reaching the side by a voxel or two, the arm of a fork at a cut end that holds less of the crossing) | judged like any leaf | the vessel leaving the image is the edge that owns the crossing. |
+| Fork whose two arms hold a crossing equally | the arm with the longer skeleton path is the border leaf | one branch per vessel leaving the image. |
+| Leaf holding two crossings separated by background | a border leaf if it owns either | each crossing is given on its own. |
+| Vessel leaving the image whose skeleton turns inward before the side | its leaf owns the crossing and is a border leaf, though it points away from the side | the crossing, not the leaf's direction, decides. |
 | Node would lose too many edges | the removable leaves nearest their threshold are spared | a node keeps two edges. |
 | A leaf kept in a round, its edge unchanged | not judged again in the run | the label map shifts after removals; the bulge does not. |
 | A spared leaf merged with the edge beyond its node | judged as a new leaf | its mouth is now at the next junction. |
@@ -493,7 +516,7 @@ earlier decisions, compounding errors. `Extraction.removed_voxels` is the union 
 
 The rule on all 2,919 cached projections (`outputs/prune_bulges_check/all_leaves_rule.csv`,
 regularized labels, raw graph = Lee thinning + build + `MergeDegreeTwo`, one round, border leaves
-left out), with the default thresholds (`min_bulge_voxels` 6, `min_salient_height` 1,
+left out by the earlier test, `is_border_leaf`), with the default thresholds (`min_bulge_voxels` 6, `min_salient_height` 1,
 `min_bulge_size` 1.5):
 
 | Band | Decision | Reason | All | Two corners | One corner |
@@ -518,6 +541,7 @@ ever unreached from its wall. No leaf has the structure "no corner".
 | `PruneBulges` | the step; parameters `min_bulge_size` (1.5), `min_salient_height` (1.0, the main setting), `min_bulge_voxels` (6) |
 | `_prune_bulges` | one round: measure, judge, spare, remove, record, merge (section 5) |
 | `_leaf_identity` | a leaf's identity across rounds: tip, parent, path |
+| `border._mark_border`, `border.crossing_owner_tips` | the border leaves' tips, marked by `Refiner.run` before and after the passes (section 5) |
 | `_judge_leaf` | the rule (section 4) |
 | `cut_bulge` | regions, outline, wall, cut and measures of one leaf; returns `structure`, `corners`, `cut`, `depth`, `area`, `bulge` |
 | `LeafMaps` | the label map, surface voxels, edge ids and boxes, once per round |
@@ -530,7 +554,7 @@ ever unreached from its wall. No leaf has the structure "no corner".
 | `typical_radius` | the image's typical vessel radius |
 | `WALL_HALF_WIDTH`, `HALF_VOXEL`, `LENGTH_SIGMA`, `FULL_NEIGHBORHOOD` | the fixed geometric constants |
 
-Tests: `tests/graph/test_bulges.py`.
+Tests: `tests/graph/test_bulges.py`, and for the border leaves `tests/graph/test_border.py`.
 
 ## 11. Where the evidence lives
 
@@ -545,4 +569,7 @@ folder (`pyvane_dev/outputs`), each with a README:
   the rounds (`rounds.py`, `rounds_kept_then_removed.png`), whole projections (`global_*.png`) and
   the 256 x 256 crops with the most voxels recorded and the most leaves removed (`best_crops.py`,
   `crop_view.py`, the examples of section 1).
+- `border_check/`: the border leaves: leaf regions touching a side, tip caps, crossings and their
+  owners, the leaves left unmarked and what the rule does with them, and the marks across rounds
+  (2026-12-23).
 - `gtfree/run2_pruning/`: the earlier cut bulge (length + stretch) and its failures.

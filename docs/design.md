@@ -217,7 +217,12 @@ the graph unchanged (at most `max_passes`), because one step can create work for
 `final_steps` then run once. `Refiner.run(graph, label, contrast=None)` refines a copy of the
 graph after checking every step's dimension and the label's voxels, first removing the nodes with
 no edge (skeleton pieces of a few voxels with no branch, recorded as `remove_isolated_node`
-decisions of step `"Refiner"`), and returns a `RefineResult`
+decisions of step `"Refiner"`). In 2D it also marks the tips of the vessels leaving the image
+with the node attribute `border` (`border._mark_border`: the leaves that own a crossing of the
+sides, a stretch of label voxels along them given to the edge holding most of it), before the
+first pass, so that `PruneBulges` does not judge them, and again after the passes, for the leaves
+that came to own a crossing through a merge; a mark is never removed during the run. It
+returns a `RefineResult`
 with the graph, the decisions, the number of passes and the skeleton paths of the edges it
 removed (without their parts inside junction regions), which the visual checks draw. Variants
 are made without patching: `replace(step)`, `without(StepClass)`, `insert(step, before=name)`
@@ -235,12 +240,12 @@ without a value (`merge_degree_two`, `merge_edge`, `move_edge`, `remove_edge`).
 | step | setting (3D / 2D default) | dimensions | what it does |
 |---|---|---|---|
 | `MergeDegreeTwo` | none | 2D, 3D | merges the two edges of every node of degree two |
-| `PruneBulges` | `min_salient_height` (1 typical radius, main setting), `min_bulge_voxels` (6), `min_bulge_size` (1.5) | 2D | judges a leaf branch by its bulge, the part of its label region beyond a wall at its mouth: the segment between the two corners where the outline of its part of the label leaves the other branches' parts, or with one corner a wall through the corner across the leaf. The bulge's depth (inside the bulge, from the wall) decides, in three bands: a bulge of fewer than `min_bulge_voxels` voxels is removed (with the default, it is at most 5.74 voxels deep); a bulge at least `min_salient_height` times the image's typical vessel radius deep is kept; the bulges in between are borderline and removed when blunt, that is when the depth is less than `min_bulge_size` / 2 times the mean width (area / depth, both counted from the wall's voxel centers), written in the code as bulge size 2 (depth − ½)² / area below `min_bulge_size`. With no free surface the leaf is always removed (a stub). The bulge of a removed leaf is recorded in `removed_voxels`; the label is not changed. Details in [prune_bulges.md](prune_bulges.md) |
+| `PruneBulges` | `min_salient_height` (1 typical radius, main setting), `min_bulge_voxels` (6), `min_bulge_size` (1.5) | 2D | judges a leaf branch by its bulge, the part of its label region beyond a wall at its mouth: the segment between the two corners where the outline of its part of the label leaves the other branches' parts, or with one corner a wall through the corner across the leaf. The bulge's depth (inside the bulge, from the wall) decides, in three bands: a bulge of fewer than `min_bulge_voxels` voxels is removed (with the default, it is at most 5.74 voxels deep); a bulge at least `min_salient_height` times the image's typical vessel radius deep is kept; the bulges in between are borderline and removed when blunt, that is when the depth is less than `min_bulge_size` / 2 times the mean width (area / depth, both counted from the wall's voxel centers), written in the code as bulge size 2 (depth − ½)² / area below `min_bulge_size`. With no free surface the leaf is always removed (a stub). A leaf that owns a crossing of the image's sides when the run starts is a vessel leaving the image and is not judged (its tip is marked by the refiner, `border=True`). The bulge of a removed leaf is recorded in `removed_voxels`; the label is not changed. Details in [prune_bulges.md](prune_bulges.md) |
 | `PruneSpurs` | `min_reach` (2.0 / 2.5 radii) | 2D, 3D | removes a leaf branch that reaches less than `min_reach` radii out of its parent vessel within the plane; in 3D, keeps a leaf whose tip matches a tip of the graph of the label's projection along z |
 | `CollapseJunctions` | `max_bridge_length` (1.0) | 3D | merges two junctions joined by an edge shorter than the setting times the sum of their radii; the node is marked `merged=True` |
 | `MergeJunctionClusters` | `max_link_length` (1 + sqrt 2 voxels) | 2D | merges each cluster of junctions joined by edges no longer than the setting, from node center to node center, into one node marked `merged=True`; junctions made by a merge are not linked again |
 | `PlaceLeafTips` | none | 3D | cuts the part of a leaf's end that climbs off the vessel's axis along z and moves the tip to the matching tip of the projection's graph; a leaf left with nothing outside its parent's junction region is removed (a spur along z) |
-| `MarkBorder` | none | 2D, 3D | marks the leaf tips cut by a side of the image (`border=True`), moves them to the side, and gives each edge its `border_fraction` |
+| `MarkBorder` | none | 3D | marks the leaf tips whose label reaches a side of the image and whose end does not point away from it (`border=True`); it moves no tip and changes no path. In 2D the refiner marks the tips itself (see above), so the step is not listed |
 | `BridgeGaps` | `max_gap` (6 tip radii) | 2D, 3D | joins two leaf tips facing each other across a gap; the edge is marked `bridge=True` (and `crossing=True` when it passes another edge) |
 | `SplitCrossings` | `max_bend` (45 degrees) | 2D | splits a junction where two vessels cross in the image into two edges marked `crossing=True` |
 | `CutDippedZBridges` | `min_dip` (0.5) | 3D | cuts an edge running mostly along z along which the image contrast dips, the blur between two vessels stacked in z; needs the contrast |
@@ -249,7 +254,7 @@ The defaults (`refinement.default(ndim)`):
 
 - 3D: `MergeDegreeTwo`, `PruneSpurs(2.0)`, `CollapseJunctions(1.0)` repeated; then
   `PlaceLeafTips`, `MarkBorder`, `BridgeGaps(6.0)`.
-- 2D: `MergeDegreeTwo`, `PruneBulges()` repeated; then `MarkBorder`, `BridgeGaps(6.0)`.
+- 2D: `MergeDegreeTwo`, `PruneBulges()` repeated; then `BridgeGaps(6.0)`.
   `PruneSpurs(2.5)`, the 2D default before, remains available.
 
 `RemoveContacts` and `MergeHoleLoops` were removed (2026-12): on real 2D projections the contacts

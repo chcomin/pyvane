@@ -23,7 +23,6 @@ from pyvane.graph.edit import merge_degree_two_nodes
 from pyvane.graph.label_map import centerline_map_to_edges, map_label_to_centerline
 from pyvane.metrics.edges import smooth_path
 from pyvane.refinement.base import _pair, _run_and_record, removed_path
-from pyvane.refinement.border import is_border_leaf
 
 # Added to a distance between voxel centers that ends at a surface voxel, since the label's surface
 # lies between that voxel and the background
@@ -411,9 +410,14 @@ class PruneBulges:
     left alone at its node and merged with the edge beyond, is a new leaf and is judged. The kept
     leaves are recorded in ``Context.extras`` for the run, not in the graph.
 
-    In each call, at every node of degree three or more, the leaves to remove are removed, except
-    those that reach a side of the image and point to it (``border.is_border_leaf``, as in
-    ``PruneSpurs``). A node keeps at least two edges: the leaves whose measure comes nearest the
+    The leaves that own a crossing of the image's sides, a stretch of label voxels along a side,
+    are vessels leaving the image and are never judged: their tips have the node attribute
+    ``border``, which the refiner sets before the first pass (``border._mark_border``). Each
+    crossing goes to the edge holding most of its voxels in the label map, so a spur or one arm of
+    the fork that the thinning makes at a vessel's cut end is judged like any leaf.
+
+    In each call, at every node of degree three or more, the leaves to remove are removed. A node
+    keeps at least two edges: the leaves whose measure comes nearest the
     value that would keep them (the measure divided by its threshold) are spared for that, as in
     Voreen. Nodes left with two edges are then merged. Each removed leaf's decision records the
     measure it was removed by and its threshold: the bulge size and ``min_bulge_size``, the bulge's
@@ -478,7 +482,9 @@ def _prune_bulges(graph: nx.MultiGraph, label: np.ndarray, radius_map: np.ndarra
     paths of the removed leaves outside the junctions, and the mask of their spurious label voxels.
     ``report`` receives (parent, tip, measure, threshold, spurious voxels) for every removed leaf.
     ``kept`` holds the identities (``_leaf_identity``) of the leaves the rule kept in the earlier
-    rounds: they are not judged, and the leaves the rule keeps in this round are added to it."""
+    rounds: they are not judged, and the leaves the rule keeps in this round are added to it. The
+    leaves whose tip has the node attribute ``border`` are vessels leaving the image and are not
+    judged."""
     maps = LeafMaps(graph, label)
     salient_height = (min_salient_height * typical_radius(label)
                       if min_salient_height is not None else np.inf)
@@ -494,7 +500,7 @@ def _prune_bulges(graph: nx.MultiGraph, label: np.ndarray, radius_map: np.ndarra
             tip = v if u == node else u
             if tip == node or graph.degree(tip) != 1:
                 continue
-            if is_border_leaf(graph, tip, node, data, radius_map):
+            if graph.nodes[tip].get("border"):
                 continue
             identity = _leaf_identity(tip, node, data)
             if kept is not None and identity in kept:

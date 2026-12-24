@@ -47,7 +47,7 @@ def test_defaults_per_dimension():
     assert ref.PruneBulges() in ref.default(2).repeated_steps
     assert ref.from_dict(ref.default(2).to_dict()) == ref.default(2)
     assert [s.name for s in ref.default(3).final_steps] == ["PlaceLeafTips", "MarkBorder", "BridgeGaps"]
-    assert [s.name for s in ref.default(2).final_steps] == ["MarkBorder", "BridgeGaps"]
+    assert [s.name for s in ref.default(2).final_steps] == ["BridgeGaps"]
 
 
 def test_z_lengths(draw):

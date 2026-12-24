@@ -30,9 +30,9 @@ def test_callback_reports_every_step_and_the_graph_stays_valid():
 
     result = pyvane2_refiner(2).run(raw, bin_img, callback=cb)
     names = [c[0] for c in calls]
-    assert names == STEPS * result.n_passes + ["MarkBorder"] and result.n_passes >= 2
+    assert names == STEPS * result.n_passes and result.n_passes >= 2
     # the last pass changes nothing
-    assert not any(c[1] for c in calls[-len(STEPS) - 1:-1])
+    assert not any(c[1] for c in calls[-len(STEPS):])
     assert check_graph(result.graph, bin_img, min_fraction_inside=0.0) == []
 
 

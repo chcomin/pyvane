@@ -202,8 +202,11 @@ Z by how many times taller than wide the label is.
   wall's voxel centers), 0.75 with the default, and removed if it is blunter. The code writes this
   as the bulge size, 2 (depth − ½)² / area, against `min_bulge_size` (1.5): the aspect ratio of the
   bulge doubled across its mouth, 4/π for a half disk and 2 for a band as deep as it is wide. A
-  branch with no free surface lies inside the label and is always removed. A removed branch's bulge
-  is recorded as spurious (`Extraction.removed_voxels`); the label itself is not changed. The
+  branch with no free surface lies inside the label and is always removed. A branch that owns a
+  stretch of label along a side of the image (it holds most of it in the label map) is a vessel
+  leaving the image and is not judged; a spur or one arm of the fork that the thinning makes at a
+  cut end, which share the stretch with that branch, are judged. A removed branch's bulge is
+  recorded as spurious (`Extraction.removed_voxels`); the label itself is not changed. The
   thresholds were set by eye on leaves drawn at random from 2,919 real 2D projections; for the
   borderline bulges, those below bulge size 1.27 were clear removals, those from 1.27 to 1.5 likely
   removals, and those above 1.5 (the default `min_bulge_size`) likely branches. Every definition,
@@ -256,9 +259,9 @@ Z by how many times taller than wide the label is.
   depths, but on a dense 10x stack several cuts split real vessels diving along Z whose
   brightness varies along them: check its cuts (`result.decisions`, action "cut_z_bridge") on
   your data before relying on it. Lower `min_dip`: more cuts, more split vessels.
-- `MergeDegreeTwo`, `PlaceLeafTips` (3D) and `MarkBorder` have no setting of their own: nodes
-  with two edges are merged, vessel ends are moved to where the vessel ends, and ends on the image's sides are
-  flagged (`border=True`). `PlaceLeafTips` also removes a leaf that climbs along Z off the
+- `MergeDegreeTwo`, `PlaceLeafTips` (3D) and `MarkBorder` (3D) have no setting of their own:
+  nodes with two edges are merged, vessel ends are moved to where the vessel ends, and ends on the
+  image's sides are flagged (`border=True`). In 2D the refiner flags them itself. `PlaceLeafTips` also removes a leaf that climbs along Z off the
   vessel's axis and is left with nothing outside its junction once that part is cut: a spur of
   the blur that the pruning kept. On confocal stacks this removes about 26 false vessel ends per
   field, on dense 10x about 6 (E058).
@@ -319,8 +322,11 @@ Z by how many times taller than wide the label is.
   hole, the skeleton goes around it, and the graph has two edges between the same junctions or
   an edge from a junction to itself. In 2D the label regularization fills most small holes; 3D
   labels are not regularized yet, so these loops stay in 3D graphs.
-- **Edges of the image.** A vessel leaving the image at a steep angle may not be flagged as a
-  border end, and a vessel running along an edge may have one end flagged.
+- **Edges of the image.** In 2D, each stretch of label along a side of the image is given to the
+  branch holding most of it, which is flagged as a border end; a vessel whose skeleton turns away
+  just before the side is flagged at its inward end, and a vessel running along a side is flagged
+  at the end that holds most of the side. In 3D, a vessel leaving the image at a steep angle may not
+  be flagged as a border end, and a vessel running along an edge may have one end flagged.
 - **Gaps in tall labels.** In labels much taller than wide (confocal), vessel ends are left a
   few voxels above or below the vessel's axis, and `BridgeGaps` misses breaks it closes in
   rounder labels.

@@ -15,7 +15,7 @@ import numpy as np
 from pyvane.label_geometry import junction_trims, skeleton_elongation, vessel_radius_map
 from pyvane.metrics.edges import smoothed_centerline
 from pyvane.refinement.base import Context, Decision
-from pyvane.refinement.border import MarkBorder
+from pyvane.refinement.border import MarkBorder, _mark_border
 from pyvane.refinement.crossings import SplitCrossings
 from pyvane.refinement.degree_two import MergeDegreeTwo
 from pyvane.refinement.gaps import BridgeGaps
@@ -189,7 +189,11 @@ class Refiner:
 
         Before the steps run, the nodes with no edge are removed: they come from skeleton pieces of
         a few voxels with no branch, and stand for no vessel. Each removal is recorded as a
-        decision of step "Refiner" and action "remove_isolated_node".
+        decision of step "Refiner" and action "remove_isolated_node". In 2D, the tips of the
+        vessels leaving the image are then marked with the node attribute ``border``
+        (``border._mark_border``), which ``PruneBulges`` reads, and marked again after the passes,
+        before the final steps, for the leaves that came to own a crossing through a merge. In 3D,
+        the step ``MarkBorder`` marks them where the final steps list it.
 
         Returns:
             The refined graph, with ``graph.graph`` also recording the refiner (``"refinement"``, as
@@ -211,6 +215,13 @@ class Refiner:
                      for node in isolated] if self.record_decisions else []
         graph.remove_nodes_from(isolated)
         context.measure_elongation(graph)
+        # the marks of an earlier refinement are not kept, since a mark is never removed in a run
+        nx.set_node_attributes(graph, False, "border")
+        # TODO: in 3D the tips are still marked by the step MarkBorder of the final steps, after
+        # PlaceLeafTips has moved them; check the effect of marking them here, as in 2D, once
+        # PlaceLeafTips is reconsidered
+        if vol.ndim == 2:
+            _mark_border(graph, context)
         for step in self.steps:
             step.prepare(graph, context)
         n_passes, changed = 0, True
@@ -228,6 +239,8 @@ class Refiner:
             warnings.warn(f"the refinement still changed the graph after {self.max_passes} passes")
         for node in graph.nodes:
             graph.nodes[node].setdefault("merged", False)
+        if vol.ndim == 2:
+            _mark_border(graph, context)
         for step in self.final_steps:
             made = step(graph, context)
             if self.record_decisions:
@@ -278,12 +291,13 @@ def default(ndim: int) -> Refiner:
 
     In 3D, the repeated steps are ``MergeDegreeTwo``, ``PruneSpurs`` with a smallest reach of 2.0
     and ``CollapseJunctions`` with a longest bridge of 1.0; then ``PlaceLeafTips``, ``MarkBorder``
-    and ``BridgeGaps`` with a gap of 6 radii run once. Lengths along z are divided by the label's
+    and ``BridgeGaps`` with a gap of 6 radii run once. In 2D the refiner marks the vessels leaving
+    the image itself (``Refiner.run``), so ``MarkBorder`` is not listed. Lengths along z are divided by the label's
     elongation (see ``Refiner``); with that, a longest bridge of 1.0 finds the junctions that 1.5
     found with lengths in voxels, with fewer spurious ones (vasynth log E049).
 
     In 2D, the repeated steps are ``MergeDegreeTwo`` and ``PruneBulges`` with its default settings,
-    followed by ``MarkBorder`` and ``BridgeGaps``. ``PruneBulges`` measures a leaf from where its
+    followed by ``BridgeGaps``. ``PruneBulges`` measures a leaf from where its
     part of the label meets the other branches' parts, while ``PruneSpurs`` measures it from the
     parent vessel's centerline and radius, which removed visible branches of real 2D labels;
     ``PruneSpurs(min_reach=2.5)`` was the 2D default before and remains available. No junctions
@@ -305,7 +319,7 @@ def default(ndim: int) -> Refiner:
                        final_steps=(PlaceLeafTips(), MarkBorder(), BridgeGaps(max_gap=6.0)))
     if ndim == 2:
         return Refiner(repeated_steps=(MergeDegreeTwo(), PruneBulges()),
-                       final_steps=(MarkBorder(), BridgeGaps(max_gap=6.0)))
+                       final_steps=(BridgeGaps(max_gap=6.0),))
     raise ValueError(f"ndim must be 2 or 3, got {ndim}")
 
 

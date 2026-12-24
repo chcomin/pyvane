@@ -1,12 +1,16 @@
 """The refinement step ``MarkBorder``, and the tests of whether a leaf branch belongs to a vessel
-cut by a side of the image, which ``PruneSpurs`` also uses.
+cut by a side of the image: in 2D, the ownership of the label's crossings of the sides, which
+``PruneBulges`` also uses; in 3D, the reach and direction of the leaf's end, which ``PruneSpurs``
+also uses.
 """
 
 from dataclasses import dataclass, field
 
 import networkx as nx
 import numpy as np
+from scipy import ndimage as ndi
 
+from pyvane.graph.label_map import centerline_map_to_edges, map_label_to_centerline
 from pyvane.graph.paths import arc_length, bresenham_3d, index_back_along, without_retracing
 from pyvane.label_geometry import vessel_radius
 
@@ -108,6 +112,70 @@ def is_border_leaf(graph: nx.MultiGraph, tip, parent, data: dict,
             and points_to_border(graph, tip, parent, data, radius_map))
 
 
+def _crossing_owner(counts: np.ndarray, path_length) -> int:
+    """The id of the edge that owns a crossing, from the number of the crossing's voxels each edge
+    id holds (``counts``): the id with the largest count; among equal counts, the one whose
+    ``path_length(id)`` is the longest, then the smallest id."""
+    tied = np.flatnonzero(counts == counts.max())
+    return int(max(tied, key=lambda edge_id: (path_length(edge_id), -edge_id)))
+
+
+def crossing_owner_tips(graph: nx.MultiGraph, label: np.ndarray) -> set:
+    """The tips of the leaf branches of a 2D graph that own a crossing of the image's sides.
+
+    A crossing is a stretch of label voxels along the sides of the image: a connected piece,
+    through full neighbors, of the label voxels in the image's first and last rows and columns (a
+    piece can turn a corner of the image). Each crossing is given to one edge, the one whose part
+    of the label (``pyvane.graph.label_map``) holds most of its voxels; when edges hold the same
+    number, the one with the longer skeleton path, then the one listed first by the label map. When
+    that edge is a leaf branch, its tip is returned; when both its ends are tips (an edge with no
+    junction), the end nearest the crossing.
+
+    A leaf whose part of the label merely touches a side is not taken as a vessel leaving the
+    image: a spur next to a vessel that crosses the side reaches it by a voxel or two, and the
+    thinning ends a vessel cut by the side with a fork whose two short leaves split the crossing.
+    Giving each crossing to one edge keeps one branch per vessel leaving the image, whatever the
+    direction of the branch's end, which the thinning bends along the side when the vessel leaves
+    it at a slant. On 2,919 real 2D projections, the parent of a leaf sharing its crossing lay
+    within half the crossing's width of the side in 96% of the cases, as in the fork of a cut end.
+    Of the leaves left unmarked, ``PruneBulges`` kept 24,027, most by their depth, and removed
+    31,961, 89% of them with fewer than 6 voxels beyond their mouth.
+
+    Args:
+        graph: The graph.
+        label: The 2D binary label the graph was made from.
+    """
+    label = np.asarray(label, bool)
+    labeled, centerline_of_id, _ = map_label_to_centerline(graph, label)
+    edge_image, edge_of_id = centerline_map_to_edges(labeled, centerline_of_id)
+    sides = np.zeros(label.shape, bool)
+    sides[[0, -1], :] = True
+    sides[:, [0, -1]] = True
+    crossings, _ = ndi.label(label & sides, structure=np.ones((3, 3), bool))
+
+    def path_length(edge_id):
+        u, v, key = edge_of_id[edge_id]
+        data = graph[u][v][key]
+        return data.get("skeleton_length_vox", len(data["skeleton_path"]))
+
+    tips = set()
+    for index, box in enumerate(ndi.find_objects(crossings), 1):
+        inside = crossings[box] == index
+        counts = np.bincount(edge_image[box][inside])
+        counts[0] = 0
+        if not counts.any():
+            continue
+        owner = _crossing_owner(counts, path_length)
+        u, v, _ = edge_of_id[owner]
+        ends = [end for end in {u, v} if u != v and graph.degree(end) == 1]
+        if not ends:
+            continue
+        voxels = np.argwhere(inside) + [s.start for s in box]
+        tips.add(min(ends, key=lambda end: np.min(np.linalg.norm(
+            voxels - np.asarray(graph.nodes[end]["center"]), axis=1))))
+    return tips
+
+
 def _extend_to_face(graph: nx.MultiGraph, tip, radius_map: np.ndarray) -> None:
     """Moves a leaf's tip to the nearest side of the image and extends its path by the straight
     segment.
@@ -137,47 +205,65 @@ def _extend_to_face(graph: nx.MultiGraph, tip, radius_map: np.ndarray) -> None:
     data["skeleton_length_vox"] = float(arc_length(graph, data["skeleton_path"], u, v))
 
 
-def _mark_border(graph: nx.MultiGraph, radius_map: np.ndarray) -> None:
-    """Marks, in place, the vessels cut by the sides of the image (the method of ``MarkBorder``).
+def _cut_by_side(graph: nx.MultiGraph, tip, radius_map: np.ndarray) -> bool:
+    """Whether a leaf's tip lies near a side of the image, its label reaching that side
+    (``touches_xy_border``), and the leaf's end does not point away from it (``points_to_border``
+    with ``MARK_ANGLE``, 90 degrees).
 
-    Every node gets the attribute ``border``. It is True for the tip of a leaf branch whose label
-    reaches a side of the image (``touches_xy_border``) and whose end does not point away from that
-    side (``points_to_border`` with ``MARK_ANGLE``, 90 degrees); such a tip is moved to the side and
-    its path extended by the straight segment. This test is looser than the one that keeps leaves
-    from being pruned (``is_border_leaf``): a leaf pointing away from a side cannot be a vessel
-    leaving the image there, but otherwise the direction of a cut vessel's end is often bent by the
-    thinning. Every edge gets ``border_fraction``, the fraction of its path voxels whose label
-    reaches a side; the position and radius of an edge that grazes or runs along a side are
-    uncertain there.
+    This test is looser than the one that keeps leaves from being pruned (``is_border_leaf``): a
+    leaf pointing away from a side cannot be a vessel leaving the image there, but otherwise the
+    direction of a cut vessel's end is often bent by the thinning.
+    """
+    ((u, v, data),) = graph.edges(tip, data=True)
+    parent = v if u == tip else u
+    return (touches_xy_border(radius_map, graph.nodes[tip]["center"])
+            and points_to_border(graph, tip, parent, data, radius_map, max_angle=MARK_ANGLE))
+
+
+def extend_tips_to_sides(graph: nx.MultiGraph, radius_map: np.ndarray) -> None:
+    """Moves, in place, the tips of the leaf branches cut by a side of the image (``_cut_by_side``)
+    to the nearest side, and extends their paths by the straight segment
+    (``_extend_to_face``).
+
+    The projection guide (``pyvane.refinement.projection``) uses it so that its tips show where a
+    vessel leaving the image ends: at the side, not where the thinning of the projection stopped.
+    ``PlaceLeafTips`` then moves the 3D tips that match them. ``MarkBorder`` moves no tip.
+    """
+    for node in list(graph.nodes):
+        if (graph.degree(node) == 1 and not graph.has_edge(node, node)
+                and _cut_by_side(graph, node, radius_map)):
+            _extend_to_face(graph, node, radius_map)
+
+
+def _mark_border(graph: nx.MultiGraph, context) -> None:
+    """Marks, in place, the tips of the vessels cut by the sides of the image with the node
+    attribute ``border`` (the method of ``MarkBorder``). It changes no node position and no path.
+
+    In 2D, a tip is marked when its leaf owns a crossing of the sides (``crossing_owner_tips``); in
+    3D, when its leaf is cut by a side by reach and direction (``_cut_by_side``). A tip marked
+    earlier in the run stays marked, and nodes that are not tips get False.
+
+    In 2D, ``Refiner.run`` marks the tips before the first pass, so that ``PruneBulges`` does not
+    judge them, and again after the passes. A marked tip keeps its mark
+    through the run: no step creates a tip, and a merge removes nodes of degree two, never a tip.
+    The label map is made again in every round of ``PruneBulges``, and its boundaries move by a few
+    voxels after removals: recomputed after each round on 2,919 real projections, the ownership
+    left 1,109 marked tips, which therefore stay marked. A merge can also join an edge that owns a
+    crossing to a leaf, making a longer leaf that owns it without a mark; the marking after the
+    passes marks it. ``PruneBulges`` kept all 1,834 such leaves on those projections anyway, by
+    their depth.
 
     Args:
         graph: The graph, changed in place.
-        radius_map: The vessel radius map of the label the graph was made from.
+        context: The context of the refinement run (``pyvane.refinement.base.Context``).
     """
+    owners = crossing_owner_tips(graph, context.label) if context.ndim == 2 else None
     for node in graph.nodes:
         is_border = False
         if graph.degree(node) == 1 and not graph.has_edge(node, node):
-            ((u, v, data),) = graph.edges(node, data=True)
-            parent = v if u == node else u
-            is_border = (touches_xy_border(radius_map, graph.nodes[node]["center"])
-                         and points_to_border(graph, node, parent, data, radius_map,
-                                              max_angle=MARK_ANGLE))
+            is_border = graph.nodes[node].get("border", False) or (
+                node in owners if owners is not None else _cut_by_side(graph, node, context.radius_map))
         graph.nodes[node]["border"] = bool(is_border)
-        if is_border:
-            _extend_to_face(graph, node, radius_map)
-    height, width = radius_map.shape[-2:]
-    for *_, data in graph.edges(data=True):
-        path = np.asarray(data["skeleton_path"], np.int32).reshape(-1, radius_map.ndim)
-        if len(path) == 0:
-            data["border_fraction"] = 0.0
-            continue
-        # only the voxels near a face need the segment test
-        face_distance = np.min([path[:, -2], height - 1 - path[:, -2],
-                                path[:, -1], width - 1 - path[:, -1]], axis=0)
-        radii = np.maximum(radius_map[tuple(path.T)], 1.0)
-        near = np.nonzero(face_distance <= TIP_TOLERANCE_RADII * radii + 1)[0]
-        n_touching = sum(touches_xy_border(radius_map, path[i]) for i in near)
-        data["border_fraction"] = n_touching / len(path)
 
 
 @dataclass(frozen=True)
@@ -185,13 +271,15 @@ class MarkBorder:
     """Marks the ends of the vessels cut by the sides of the image.
 
     Thinning treats the outside of the image as background, so the skeleton of a vessel cut by a
-    side stops before it, and the graph shows a vessel end where the vessel actually leaves the
-    image. This step marks such tips with ``border=True`` and moves them to the side; every edge
-    gets ``border_fraction``, the fraction of its path whose label reaches a side
-    (``_mark_border``). Measures that count vessel ends can then leave the marked ones out. Only the
-    four sides of the image are considered, not its top and bottom faces: in blurred 3D stacks the
-    vessels near those faces mostly run along them, so their labels touch the face without being cut
-    by it. The step has no setting.
+    side stops before it, or ends with a fork there, and the graph shows a vessel end where the
+    vessel actually leaves the image. This step marks such tips with the node attribute
+    ``border`` (``_mark_border``), so that measures that count vessel ends can leave them out. It
+    only adds that attribute: it moves no tip and changes no path. In 3D, a tip is marked when its
+    label reaches a side and its end does not point away from it. In 2D, the marked tips are those
+    of the leaves that own a crossing of the sides, and ``Refiner.run`` marks them itself, before
+    and after the passes, so the step is not needed there. Only the four sides of the image are considered, not its top and bottom faces: in
+    blurred 3D stacks the vessels near those faces mostly run along them, so their labels touch the
+    face without being cut by it. The step has no setting.
     """
 
     name: str = field(default="MarkBorder", init=False, repr=False)
@@ -201,5 +289,5 @@ class MarkBorder:
         pass
 
     def __call__(self, graph, context):
-        _mark_border(graph, context.radius_map)
+        _mark_border(graph, context)
         return []

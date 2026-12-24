@@ -12,7 +12,7 @@ from scipy.ndimage import distance_transform_edt
 from scipy.spatial import cKDTree
 
 from pyvane.graph.paths import index_back_along
-from pyvane.label_geometry import vessel_radius
+from pyvane.label_geometry import vessel_radius, vessel_radius_map
 from pyvane.refinement.base import Context
 
 
@@ -64,7 +64,8 @@ def projection_guide(label: np.ndarray, min_reach: float = 1.0,
     """The projection guide of a 3D label (``ProjectionGuide``).
 
     The projection is thinned with scikit-image's method and its graph refined: spurs pruned with
-    ``min_reach`` and the image's sides marked. The guide holds the tips of that graph.
+    ``min_reach``, and the tips of the vessels cut by a side moved to it (``border.extend_tips_to_sides``).
+    The guide holds the tips of that graph.
 
     Args:
         label: The 3D binary label, indexed (z, y, x).
@@ -74,7 +75,7 @@ def projection_guide(label: np.ndarray, min_reach: float = 1.0,
     """
     # Imported here: the refiner imports the steps, which import this module
     from pyvane.graph.build import build
-    from pyvane.refinement.border import MarkBorder
+    from pyvane.refinement.border import extend_tips_to_sides
     from pyvane.refinement.degree_two import MergeDegreeTwo
     from pyvane.refinement.refiner import Refiner
     from pyvane.refinement.spurs import PruneSpurs
@@ -84,8 +85,9 @@ def projection_guide(label: np.ndarray, min_reach: float = 1.0,
     skeleton_2d = skeletonize(projection, method="skimage")
     edt_2d = distance_transform_edt(projection)
     refiner = Refiner(repeated_steps=(MergeDegreeTwo(), PruneSpurs(min_reach=min_reach)),
-                      final_steps=(MarkBorder(),), record_decisions=False)
+                      final_steps=(), record_decisions=False)
     graph_2d = refiner.run(build(skeleton_2d), projection).graph
+    extend_tips_to_sides(graph_2d, vessel_radius_map(projection))
     positions, directions = [], []
     for node in graph_2d.nodes:
         if graph_2d.degree(node) != 1:

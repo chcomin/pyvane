@@ -26,7 +26,7 @@ def pyvane2_refiner(ndim, min_reach=2.5, max_bridge_length=1.5, keep_rings=True)
     """pyvane 2's refinement, which many tests were written for, without the steps removed since
     (RemoveContacts, MergeHoleLoops): MergeDegreeTwo, PruneSpurs and (3D) CollapseJunctions with its
     settings (a setting of 0 leaves its step out), then (3D) PlaceLeafTips when leaves are pruned
-    and MarkBorder, with lengths along z in voxels."""
+    and (3D) MarkBorder, with lengths along z in voxels."""
     from pyvane import refinement as ref
     steps = [ref.MergeDegreeTwo()]
     if min_reach > 0:
@@ -34,7 +34,8 @@ def pyvane2_refiner(ndim, min_reach=2.5, max_bridge_length=1.5, keep_rings=True)
     if max_bridge_length > 0 and ndim == 3:
         steps.append(ref.CollapseJunctions(max_bridge_length=max_bridge_length))
     tips = (ref.PlaceLeafTips(),) if min_reach > 0 and ndim == 3 else ()
-    return ref.Refiner(repeated_steps=tuple(steps), final_steps=(*tips, ref.MarkBorder()),
+    border = (ref.MarkBorder(),) if ndim == 3 else ()
+    return ref.Refiner(repeated_steps=tuple(steps), final_steps=(*tips, *border),
                        keep_rings=keep_rings, z_length_scaling="none")
 
 

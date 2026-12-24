@@ -62,7 +62,7 @@ def test_refinement_round_trip_through_plain_data(label_2d):
     record = json.loads(json.dumps(result.graph.graph["refinement"]))       # plain data
     again = pv.extract(label_2d, refiner=pv.refinement.from_dict(record))
     assert signature(again.graph) == signature(result.graph)
-    assert [name for name, _ in record["final_steps"]] == ["MarkBorder", "SplitCrossings", "BridgeGaps"]
+    assert [name for name, _ in record["final_steps"]] == ["SplitCrossings", "BridgeGaps"]
     with pytest.raises(ValueError, match="MyStep"):
         pv.refinement.from_dict({"repeated_steps": [["MyStep", {}]], "final_steps": []})
 
