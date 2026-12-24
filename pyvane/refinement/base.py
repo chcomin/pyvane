@@ -24,8 +24,8 @@ class Decision:
     measured value and the threshold it was compared with, in the same units: a leaf's reach out
     of its parent vessel in parent radii for ``PruneSpurs``; a bridge's length over the sum of the
     two junction radii for ``CollapseJunctions``; the length in voxels of the longest link of the
-    cluster, or of the link itself, for ``MergeJunctionClusters``; a gap in radii of the larger tip
-    for ``BridgeGaps``; the bend of
+    cluster, or of the link itself, for ``MergeJunctionClusters``; a gap in typical radii of the
+    label in 2D, and in radii of the larger tip in 3D, for ``BridgeGaps``; the bend of
     two lines in degrees for ``SplitCrossings``; and the relative dip of the image contrast for
     ``CutDippedZBridges``. Changes that follow from another decision rather than from a
     measurement, such as merging the node that a removed branch leaves with two edges, have
@@ -43,6 +43,9 @@ class Decision:
         removed_voxels: The coordinates of the label voxels the decision found to be a spurious
             part of the label, one row per voxel: those of a leaf removed by ``PruneBulges``
             (``Context.removed_voxels``), and none for the other decisions.
+        added_voxels: The coordinates of the background voxels the decision adds to the label, one
+            row per voxel: those of a 2D bridge of ``BridgeGaps`` (``Context.added_voxels``), and
+            none for the other decisions.
     """
 
     step: str
@@ -52,6 +55,7 @@ class Decision:
     value: float = float("nan")
     threshold: float = float("nan")
     removed_voxels: np.ndarray = field(default_factory=lambda: np.zeros((0, 0), int))
+    added_voxels: np.ndarray = field(default_factory=lambda: np.zeros((0, 0), int))
 
 
 class Context:
@@ -66,8 +70,10 @@ class Context:
     ``extras``, and adds the paths of the edges it removes to ``removed_paths``. A step that finds a
     spurious part of the label along with an edge it removes, as ``PruneBulges`` does, marks those
     voxels in ``removed_voxels`` and records them in the decision that removed the edge
-    (``Decision.removed_voxels``). The label itself is never changed, so that no step judges the
-    graph on a label shaped by the earlier steps' decisions.
+    (``Decision.removed_voxels``). A step that adds a path through the background, as
+    ``BridgeGaps`` does in 2D, marks the background voxels the vessel would fill in ``added_voxels``
+    and records them in its decision (``Decision.added_voxels``). The label itself is never changed,
+    so that no step judges the graph on a label shaped by the earlier steps' decisions.
     """
 
     def __init__(self, label: np.ndarray, spacing: tuple, contrast: np.ndarray | None = None,
@@ -82,6 +88,7 @@ class Context:
         self.elongation = 1.0
         self.removed_paths: list[np.ndarray] = []
         self.removed_voxels = np.zeros(self.label.shape, bool)
+        self.added_voxels = np.zeros(self.label.shape, bool)
         self._distance_to_background = None
         self._radius_map = None
 

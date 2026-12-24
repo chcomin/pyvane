@@ -234,11 +234,35 @@ Z by how many times taller than wide the label is.
   but others are two vessels touching or two real junctions close together. At the default, the
   groups are almost all pairs; longer links make groups of three or more junctions, whose merge
   compounds errors, steadily more common.
-- **`BridgeGaps(max_gap)`**: two vessel ends that face each other across a gap of at most
-  `max_gap` radii of the larger end, each pointing at the other within 45 degrees, are joined
-  (6, in 3D and 2D). Higher: more breaks closed, more false joins. On real stacks and
-  projections, every bridge checked joined a vessel visible across the break (23 of 24, one
-  unclear; E052).
+- **`BridgeGaps(max_gap, max_angle, min_elongation, both_elongated)`**: two vessel ends that
+  face each other across a short gap, where the segmentation broke a vessel, are joined by a
+  straight edge, a bridge. In 2D, with R the image's typical vessel radius, two ends are joined
+  when:
+  - the gap, the part of the straight segment between the two tips outside the two branches'
+    parts of the label, is at most `max_gap` R (2);
+  - they are in sight of each other: within R of the segment, a branch counts only through the
+    piece of its part of the label that holds its end, and another piece of it reaching between
+    the two ends (a branch bending back across the gap) is in the way; no other label lies on the
+    segment or within R of it, except the vessel one of the two branches leaves from (its parent
+    vessel and sibling branches): the parent vessels of both may not be in the way;
+  - each end points at the other within `max_angle` × (1 − gap / `max_gap`) degrees (45 at a gap
+    of 0, 0 at `max_gap`), the direction of an end taken over the last 2 R of its path: the
+    farther apart, the straighter the vessel must continue;
+  - both branches (one with `both_elongated=False`) are at least `min_elongation` (2) times
+    longer than their mean width: the part of a branch beyond the wall at its mouth, as
+    `PruneBulges` measures it (half its bulge size), or the whole piece for a piece with no
+    junction. A shorter piece does not show whether it continues across the gap.
+
+  The pairs are taken by gap, each end once. The settings were set by eye on candidate bridges
+  of 2,919 real projections: wider gaps and angles near the limit included wrong joins, and less
+  elongated branches had unreliable directions. The bridge's path leaves the label; the
+  background voxels of a tube of radius min(R, r1, r2) around it, r1 and r2 being the tips'
+  distances to the background, are recorded (`Extraction.added_voxels`), and the label itself is
+  not changed. The bridge is merged with the two branches into one edge marked `bridge=True`;
+  `pv.refinement.bridge_runs(graph, added_voxels)` gives where the bridges lie along the merged
+  paths. In 3D the earlier rule is kept for now: a gap of at most `max_gap` radii of the larger
+  end (6 in `default(3)`), each end pointing at the other within 45 degrees (on real stacks, 23
+  of 24 bridges checked joined a vessel visible across the break, one unclear; E052).
 - **`SplitCrossings(max_bend)`** (2D option): a junction where two vessels cross in the projection
   is split into the two vessels, when their arms continue straight within `max_bend` degrees (45).
   Add it with `pv.refinement.default(2).insert(pv.refinement.SplitCrossings(),

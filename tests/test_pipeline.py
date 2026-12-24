@@ -52,6 +52,7 @@ def test_extract_runs_the_stages_with_the_default_refiner(which, label_2d, label
     assert len(result.decisions) == len(refined.decisions)
     assert len(result.removed_paths) == len(refined.removed_paths)
     assert np.array_equal(result.removed_voxels, refined.removed_voxels)
+    assert np.array_equal(result.added_voxels, refined.added_voxels)
     assert all("length" in d for *_, d in result.graph.edges(data=True))
     assert result.graph.graph["skeleton_method"] == "lee"
 

@@ -144,6 +144,7 @@ def check_graph(
         label: np.ndarray | None = None,
         min_fraction_inside: float = 1.0,
         allow_degree_two: bool = False,
+        added_voxels: np.ndarray | None = None,
         ) -> list[tuple[object, str]]:
     """Lists the violations of the invariants a refined graph should satisfy.
 
@@ -157,8 +158,9 @@ def check_graph(
     - if ``label`` is given, every node center and at least ``min_fraction_inside`` (by default all)
       of the voxels of each edge path are foreground: the graph lies in the label. Edges that
       contain a bridge over a gap in the label (``bridge=True``, see
-      ``pyvane.refinement.BridgeGaps``) are not checked since they usually do not lie inside
-      the label;
+      ``pyvane.refinement.BridgeGaps``) do not lie inside the label: they are checked against the
+      label with ``added_voxels`` when it is given (``RefineResult.added_voxels``, in 2D), and not
+      checked otherwise;
     - if ``label`` is given, no two edges share a voxel or run in neighbouring voxels outside the
       junctions of their nodes (``find_touching_edges``).
 
@@ -167,6 +169,8 @@ def check_graph(
         label: Optional binary image the graph was made from.
         min_fraction_inside: Minimum fraction of the path voxels of an edge that must be foreground.
         allow_degree_two: Do not report degree-2 nodes (e.g. on an intermediate graph).
+        added_voxels: Optional mask of the background voxels the refinement added to the label,
+            for the edges with ``bridge=True``.
 
     Returns:
         A list of (node or edge, message). Empty if the graph is valid.
@@ -193,11 +197,12 @@ def check_graph(
         for n, c in graph.nodes(data="center"):
             if not fg[tuple(np.asarray(c, int))]:
                 problems.append((n, "node center outside the mask"))
+        with_added = fg if added_voxels is None else fg | np.asarray(added_voxels, bool)
         for u, v, key, data in graph.edges(keys=True, data=True):
             path = np.asarray(data["skeleton_path"], int).reshape(-1, fg.ndim)
-            if len(path) == 0 or data.get("bridge"):
+            if len(path) == 0 or (data.get("bridge") and added_voxels is None):
                 continue
-            inside = fg[tuple(path.T)].mean()
+            inside = (with_added if data.get("bridge") else fg)[tuple(path.T)].mean()
             if inside < min_fraction_inside:
                 problems.append(((u, v, key), f"only {inside:.0%} of the path is foreground"))
         problems += find_touching_edges(graph, fg)

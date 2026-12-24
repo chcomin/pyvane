@@ -38,6 +38,9 @@ class Extraction:
         removed_voxels: The mask of the label voxels the refinement found to be spurious parts of
             the label along with the edges it removed (``RefineResult.removed_voxels``). ``label``
             includes them.
+        added_voxels: The mask of the background voxels the refinement added along the bridges it
+            drew over gaps in the label, in 2D (``RefineResult.added_voxels``,
+            ``refinement.bridge_runs``). ``label`` does not include them.
     """
 
     label: Volume
@@ -47,6 +50,7 @@ class Extraction:
     decisions: list[Decision]
     removed_paths: list[np.ndarray]
     removed_voxels: np.ndarray
+    added_voxels: np.ndarray
 
 
 def extract(label, spacing=None, *, regularize: bool | None = None, skeleton_method: str = "lee",
@@ -105,4 +109,4 @@ def extract(label, spacing=None, *, regularize: bool | None = None, skeleton_met
     graph.graph["regularized"] = bool(regularize)
     graph.graph["skeleton_method"] = skeleton_method
     return Extraction(label, skeleton, raw_graph, graph, result.decisions, result.removed_paths,
-                      result.removed_voxels)
+                      result.removed_voxels, result.added_voxels)

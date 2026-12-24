@@ -5,7 +5,7 @@ from pyvane.refinement.border import MarkBorder
 from pyvane.refinement.bulges import PruneBulges
 from pyvane.refinement.crossings import SplitCrossings
 from pyvane.refinement.degree_two import MergeDegreeTwo
-from pyvane.refinement.gaps import BridgeGaps
+from pyvane.refinement.gaps import BridgeGaps, bridge_runs
 from pyvane.refinement.junctions import CollapseJunctions, MergeJunctionClusters
 from pyvane.refinement.refiner import (
     STEPS,
@@ -37,6 +37,7 @@ __all__ = [
     "SplitCrossings",
     "Step",
     "add_edge_geometry",
+    "bridge_runs",
     "default",
     "from_dict",
 ]

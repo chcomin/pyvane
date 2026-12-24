@@ -37,7 +37,8 @@ cited by id (E0nn).
   (`pyvane.label_geometry`, `pyvane.graph.paths`) that every stage uses.
 - **The graph lies in the label.** Node centers and path voxels are label voxels. The only
   exception is a bridge over a gap in the label (`BridgeGaps`), whose edge is marked
-  `bridge=True`.
+  `bridge=True`; in 2D the background voxels the bridge would fill are recorded
+  (`added_voxels`), and the path lies in the label with them.
 
 ## 2. Package layout
 
@@ -188,7 +189,8 @@ Every length along a path is computed by one function, `graph.paths.step_lengths
 voxel size or a z scale as the scale of each axis: `path_length` adds the steps in order,
 `cumulative_lengths` gives the position of each point along the path and `arc_length` adds the
 node centers. `graph.validate.check_graph` lists the violations of the conventions, including
-voxels outside the label on edges that are not bridges, and two edges that share voxels or run
+voxels outside the label on edges that are not bridges (on bridges too, against the label with
+the added voxels, when these are given), and two edges that share voxels or run
 in neighbouring voxels outside the junctions of their nodes (`find_touching_edges`). A junction
 there is the junction region of its node or the cluster of skeleton voxels the node stands for
 (`skeleton_voxels`), which a node made by `CollapseJunctions`, `MergeJunctionClusters` or
@@ -231,7 +233,8 @@ and `add_final(*steps)`. `to_dict` and `from_dict` turn a refiner into plain dat
 A `Decision` records `step`, `action`, the `nodes` involved, a `location` (a center, or the
 removed path), and for the deciding actions the `value` the step measured and the `threshold`
 it compared it with, so the margin shows which decisions a small change of the setting would
-flip. The actions are `remove_leaf`, `merge_junctions`, `move_leaf_tip`, `join_tips`,
+flip, and the label voxels it found spurious (`removed_voxels`, `PruneBulges`) or the background
+voxels it adds (`added_voxels`, the 2D `BridgeGaps`). The actions are `remove_leaf`, `merge_junctions`, `move_leaf_tip`, `join_tips`,
 `split_crossing` and `cut_z_bridge`; the changes that follow from them have their own actions
 without a value (`merge_degree_two`, `merge_edge`, `move_edge`, `remove_edge`).
 
@@ -246,7 +249,7 @@ without a value (`merge_degree_two`, `merge_edge`, `move_edge`, `remove_edge`).
 | `MergeJunctionClusters` | `max_link_length` (1 + sqrt 2 voxels) | 2D | merges each cluster of junctions joined by edges no longer than the setting, from node center to node center, into one node marked `merged=True`; junctions made by a merge are not linked again |
 | `PlaceLeafTips` | none | 3D | cuts the part of a leaf's end that climbs off the vessel's axis along z and moves the tip to the matching tip of the projection's graph; a leaf left with nothing outside its parent's junction region is removed (a spur along z) |
 | `MarkBorder` | none | 3D | marks the leaf tips whose label reaches a side of the image and whose end does not point away from it (`border=True`); it moves no tip and changes no path. In 2D the refiner marks the tips itself (see above), so the step is not listed |
-| `BridgeGaps` | `max_gap` (6 tip radii) | 2D, 3D | joins two leaf tips facing each other across a gap; the edge is marked `bridge=True` (and `crossing=True` when it passes another edge) |
+| `BridgeGaps` | 2D: `max_gap` (2 typical radii R), `max_angle` (45 degrees), `min_elongation` (2), `both_elongated` (True); 3D: `max_gap` (6 tip radii) | 2D, 3D | joins two leaf tips facing each other across a gap with a straight edge, merged with the two leaves into one edge marked `bridge=True`. In 2D: the gap (the segment's length outside the two leaves' label-map regions) is at most `max_gap` R; in the tube of radius R around the segment, each leaf's region counts only in the piece that holds its tip, another piece of it reaching between the tips (a leaf bending back across the gap) being in the way, and no other label lies on the segment or in the tube except the edges at the parent node of one of the leaves; the worst of the two tips' angles to the segment (directions over the last 2 R of the path) is at most `max_angle` × (1 − gap / `max_gap`); both leaves (one if not `both_elongated`) have length² / area at least `min_elongation` (for a leaf at a junction, its bulge as `PruneBulges` cuts it, length = depth − ½; for an edge with no junction, its region, length = the depths of its two halves from where they meet); pairs taken by gap, each tip once; the background voxels within min(R, r1, r2) of the segment go to `added_voxels`, and `bridge_runs` finds the bridges along the merged paths. In 3D (the earlier rule, kept until 3D is reviewed): gap at most `max_gap` radii of the larger tip, each tip within 45 degrees; a bridge that passes another edge is marked `crossing=True` |
 | `SplitCrossings` | `max_bend` (45 degrees) | 2D | splits a junction where two vessels cross in the image into two edges marked `crossing=True` |
 | `CutDippedZBridges` | `min_dip` (0.5) | 3D | cuts an edge running mostly along z along which the image contrast dips, the blur between two vessels stacked in z; needs the contrast |
 
@@ -254,7 +257,7 @@ The defaults (`refinement.default(ndim)`):
 
 - 3D: `MergeDegreeTwo`, `PruneSpurs(2.0)`, `CollapseJunctions(1.0)` repeated; then
   `PlaceLeafTips`, `MarkBorder`, `BridgeGaps(6.0)`.
-- 2D: `MergeDegreeTwo`, `PruneBulges()` repeated; then `BridgeGaps(6.0)`.
+- 2D: `MergeDegreeTwo`, `PruneBulges()` repeated; then `BridgeGaps()`.
   `PruneSpurs(2.5)`, the 2D default before, remains available.
 
 `RemoveContacts` and `MergeHoleLoops` were removed (2026-12): on real 2D projections the contacts
@@ -287,7 +290,8 @@ E051) are options: each helps on some data and makes wrong cuts on other data.
 - **Paths stay in the label.** Clusters, merged junctions and split crossings are joined
   through label voxels (`graph.paths.shortest_voxel_path`). `BridgeGaps` alone leaves the label,
   and the `bridge` and `crossing` marks are kept when edges are merged
-  (`graph.edit.edge_flags`).
+  (`graph.edit.edge_flags`). In 2D its path lies in the label with the added voxels
+  (`added_voxels`), and `bridge_runs` finds the runs of a merged path in them.
 
 ## 8. Measures
 

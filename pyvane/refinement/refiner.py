@@ -76,6 +76,10 @@ class RefineResult:
         removed_voxels: The mask of the label voxels that the steps found to be spurious parts
             of the label, along with the edges they removed (``Context.removed_voxels``): the union
             of the decisions' ``removed_voxels``. The label itself is not changed.
+        added_voxels: The mask of the background voxels that the steps added to the label along
+            with the paths they drew through the background (``Context.added_voxels``): the union of
+            the decisions' ``added_voxels``, the 2D bridges of ``BridgeGaps``
+            (``refinement.bridge_runs``). The label itself is not changed.
     """
 
     graph: nx.MultiGraph
@@ -83,6 +87,7 @@ class RefineResult:
     n_passes: int
     removed_paths: list[np.ndarray]
     removed_voxels: np.ndarray
+    added_voxels: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -252,7 +257,7 @@ class Refiner:
                             "unit": vol.unit, "axial_correction": vol.axial_correction,
                             "image_shape": vol.shape, "elongation": float(context.elongation)})
         return RefineResult(graph, decisions, n_passes, context.removed_paths,
-                            context.removed_voxels)
+                            context.removed_voxels, context.added_voxels)
 
     def to_dict(self) -> dict:
         """The refiner as plain data that can be saved as JSON: the name and setting of each step,
@@ -297,7 +302,8 @@ def default(ndim: int) -> Refiner:
     found with lengths in voxels, with fewer spurious ones (vasynth log E049).
 
     In 2D, the repeated steps are ``MergeDegreeTwo`` and ``PruneBulges`` with its default settings,
-    followed by ``BridgeGaps``. ``PruneBulges`` measures a leaf from where its
+    followed by ``BridgeGaps`` with its default settings (a gap of at most 2 typical radii, both
+    leaves elongated). ``PruneBulges`` measures a leaf from where its
     part of the label meets the other branches' parts, while ``PruneSpurs`` measures it from the
     parent vessel's centerline and radius, which removed visible branches of real 2D labels;
     ``PruneSpurs(min_reach=2.5)`` was the 2D default before and remains available. No junctions
@@ -311,7 +317,8 @@ def default(ndim: int) -> Refiner:
 
     The settings were chosen on synthetic stacks and images with a known vessel graph, and checked
     on real ones (vasynth logs E033 to E057); those of ``PruneBulges`` by eye on real 2D labels
-    (``docs/prune_bulges.md``).
+    (``docs/prune_bulges.md``); those of the 2D ``BridgeGaps`` by eye on candidate bridges of real 2D
+    projections.
     """
     if ndim == 3:
         return Refiner(repeated_steps=(MergeDegreeTwo(), PruneSpurs(min_reach=2.0),
@@ -321,7 +328,7 @@ def default(ndim: int) -> Refiner:
         # TODO: not used in 2D and can be removed: build leaves no node of degree two, and
         # PruneBulges and BridgeGaps merge the ones they leave (MergeDegreeTwo)
         return Refiner(repeated_steps=(MergeDegreeTwo(), PruneBulges()),
-                       final_steps=(BridgeGaps(max_gap=6.0),))
+                       final_steps=(BridgeGaps(),))
     raise ValueError(f"ndim must be 2 or 3, got {ndim}")
 
 
