@@ -7,3 +7,4 @@ ___*.py
 results/
 *.pdn
 *.af
+/pyvane.egg-info
