@@ -176,6 +176,13 @@ def attribute_image(
     inside them are NaN (``pyvane.metrics.measure_edges``); its voxels get ``invalid_value``, so
     that they can be told apart from the background, for example drawn in their own color.
 
+    Each map goes with its own image: ``centerline_of_id`` with the image of
+    ``map_label_to_centerline``, where every centerline voxel has its own id, and ``edge_of_id``
+    with the image of ``centerline_map_to_edges``, where all the voxels of an edge share one id.
+    The two images cannot be told apart by their ids, so mixing them paints wrong values without
+    an error: with the per-edge image, ``centerline_of_id`` gives every voxel of an edge the value
+    of one unrelated centerline voxel.
+
     Args:
         graph: The graph containing the attribute values.
         labeled_image: Integer array assigning each foreground voxel to a label ID.
