@@ -22,7 +22,7 @@ from scipy.spatial import cKDTree
 from pyvane.graph.edit import merge_degree_two_nodes
 from pyvane.graph.label_map import centerline_map_to_edges, map_label_to_centerline
 from pyvane.metrics.edges import smooth_path
-from pyvane.refinement.base import _pair, _run_and_record, removed_path
+from pyvane.refinement.base import _pair, _run_and_record
 
 # Added to a distance between voxel centers that ends at a surface voxel, since the label's surface
 # lies between that voxel and the background
@@ -439,10 +439,9 @@ class PruneBulges:
         def run():
             report = []
             kept = context.extras.setdefault(("bulges_kept", id(self)), set())
-            changed, removed, cut = _prune_bulges(graph, context.label, context.radius_map,
-                                                  self.min_bulge_size, self.min_salient_height,
-                                                  self.min_bulge_voxels, context.keep_rings, report,
-                                                  context.elongation, kept)
+            changed, removed, cut = _prune_bulges(graph, context.label, self.min_bulge_size,
+                                                  self.min_salient_height, self.min_bulge_voxels,
+                                                  context.keep_rings, report, kept)
             context.removed_paths.extend(removed)
             context.removed_voxels |= cut
             # the voxels go with the removal of the tip, recorded even when the parent is merged
@@ -474,12 +473,13 @@ def _leaf_identity(tip, parent, data: dict) -> tuple:
     return tip, parent, path.shape, path.tobytes()
 
 
-def _prune_bulges(graph: nx.MultiGraph, label: np.ndarray, radius_map: np.ndarray,
-                  min_bulge_size: float, min_salient_height: float | None, min_bulge_voxels: int,
-                  keep_rings: bool = True, report: list | None = None,
-                  elongation: float = 1.0, kept: set | None = None) -> tuple[bool, list[np.ndarray], np.ndarray]:
+def _prune_bulges(graph: nx.MultiGraph, label: np.ndarray, min_bulge_size: float,
+                  min_salient_height: float | None, min_bulge_voxels: int, keep_rings: bool = True,
+                  report: list | None = None,
+                  kept: set | None = None) -> tuple[bool, list[np.ndarray], np.ndarray]:
     """One round of ``PruneBulges`` on the graph, in place: whether anything was removed, the
-    paths of the removed leaves outside the junctions, and the mask of their spurious label voxels.
+    paths of the removed leaves in their spurious parts (the voxels of each leaf's skeleton path
+    that lie in its cut), and the mask of their spurious label voxels.
     ``report`` receives (parent, tip, measure, threshold, spurious voxels) for every removed leaf.
     ``kept`` holds the identities (``_leaf_identity``) of the leaves the rule kept in the earlier
     rounds: they are not judged, and the leaves the rule keeps in this round are added to it. The
@@ -523,10 +523,13 @@ def _prune_bulges(graph: nx.MultiGraph, label: np.ndarray, radius_map: np.ndarra
         parent = u if tip == v else v
         if report is not None:
             report.append((parent, tip, value, threshold, np.asarray(voxels, int).reshape(-1, 2)))
-        removed = removed_path(graph, u, v, key, radius_map, elongation)
+        leaf_cut = np.zeros(label.shape, bool)
+        leaf_cut[tuple(np.asarray(voxels, int).reshape(-1, 2).T)] = True
+        path = np.asarray(graph[u][v][key]["skeleton_path"], int).reshape(-1, 2)
+        removed = path[leaf_cut[tuple(path.T)]] if len(path) else path
         if len(removed):
             removed_paths.append(removed)
-        cut[tuple(np.asarray(voxels, int).reshape(-1, 2).T)] = True
+        cut |= leaf_cut
         graph.remove_edge(u, v, key)
         if graph.degree(tip) == 0:
             graph.remove_node(tip)

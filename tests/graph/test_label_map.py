@@ -37,6 +37,8 @@ def test_label_around_a_removed_spur_goes_to_the_vessel():
     refiner = pv.refinement.default(2).replace(pv.refinement.PruneBulges(3.0, None))
     result = pv.extract(label, refiner=refiner)
     assert len(result.removed_paths) == 1 and result.graph.number_of_edges() == 1
+    # the removed path is the spur's path in the bump's spurious part
+    assert result.removed_voxels[tuple(result.removed_paths[0].T)].all()
     labeled, centerline_of_id, _ = map_label_to_centerline(result.graph, label)
     assert (labeled[label] > 0).all()
     assert set(np.unique(labeled[label]).tolist()) == set(centerline_of_id)

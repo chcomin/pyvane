@@ -354,8 +354,8 @@ What each threshold means and where it comes from:
    mixed in this ranking: with the defaults, a 5-voxel cut has 5/6 = 0.83 (area /
    `min_bulge_voxels`), a bulge size of 1.4 has 1.4/1.5 = 0.93 (bulge size / `min_bulge_size`).
    Example (tests): a node with a 5-voxel one-corner stub and a 3-voxel leaf keeps the stub.
-4. Each removed leaf: its path outside the junction regions goes to `Context.removed_paths`
-   (`removed_path`), its cut to `Context.removed_voxels`, and the decision of its tip records the
+4. Each removed leaf: the voxels of its path that lie in its cut go to `Context.removed_paths` (a
+   stub, with no cut, records none), its cut to `Context.removed_voxels`, and the decision of its tip records the
    measure, the threshold and the cut (`Decision.removed_voxels`). The edge is removed, and the
    tip if it is left alone.
 5. Nodes left with two edges are merged (`merge_degree_two_nodes`). A spared leaf left alone

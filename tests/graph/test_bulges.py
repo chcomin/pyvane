@@ -407,10 +407,8 @@ def test_a_kept_leaf_records_no_voxels():
 
 
 def test_a_leaf_kept_in_a_round_is_not_judged_again_while_its_edge_stays_the_same():
-    from pyvane.label_geometry import vessel_radius_map
     from pyvane.refinement.bulges import _prune_bulges
     label = _loop_with_bump(10)            # bulge size about 3.1
-    radius_map = vessel_radius_map(label)
     graph = Refiner(repeated_steps=(MergeDegreeTwo(),), final_steps=(),
                     record_decisions=False).run(build(skeletonize(label)), label).graph
 
@@ -420,10 +418,10 @@ def test_a_leaf_kept_in_a_round_is_not_judged_again_while_its_edge_stays_the_sam
     # kept with a bulge size of 1.5, the bump is not judged again with 4.0 in a later round of the
     # same run; judged afresh, it goes
     kept = set()
-    _prune_bulges(graph, label, radius_map, 1.5, None, 6, True, None, 1.0, kept)
+    _prune_bulges(graph, label, 1.5, None, 6, True, None, kept)
     assert bump_kept(graph) and kept
     later = graph.copy()
-    _prune_bulges(later, label, radius_map, 4.0, None, 6, True, None, 1.0, kept)
+    _prune_bulges(later, label, 4.0, None, 6, True, None, kept)
     assert bump_kept(later)
-    _prune_bulges(graph, label, radius_map, 4.0, None, 6, True, None, 1.0, set())
+    _prune_bulges(graph, label, 4.0, None, 6, True, None, set())
     assert not bump_kept(graph)

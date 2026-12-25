@@ -9,7 +9,6 @@ from conftest import pyvane2_graph
 from pyvane.graph.build import build
 from pyvane.graph.edit import set_edge_lengths
 from pyvane.graph.validate import find_inconsistent_edges, find_repeated_voxels
-from pyvane.label_geometry import vessel_radius_map
 from pyvane.refinement import MergeDegreeTwo, Refiner
 from pyvane.refinement.border import _crossing_owner, _cut_by_side, _extend_to_face, crossing_owner_tips
 from pyvane.refinement.bulges import _prune_bulges
@@ -178,10 +177,9 @@ def test_a_crossing_goes_to_the_edge_holding_most_of_it_then_to_the_longer_path(
 def test_prune_bulges_does_not_judge_the_marked_leaves():
     # unmarked, the fork's arm 2 is a blunt bulge (bulge size 0.97) and is removed
     graph, label = _fork_at_a_cut_end()
-    radius_map = vessel_radius_map(label)
     for marked, removed_tips in (((), [2]), ((2, 3), [])):
         marked_graph = graph.copy()
         nx.set_node_attributes(marked_graph, {tip: True for tip in marked}, "border")
         report = []
-        _prune_bulges(marked_graph, label, radius_map, 1.5, 1.0, 6, True, report, 1.0, set())
+        _prune_bulges(marked_graph, label, 1.5, 1.0, 6, True, report, set())
         assert [tip for _, tip, *_ in report] == removed_tips

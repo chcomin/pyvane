@@ -72,7 +72,9 @@ class RefineResult:
         decisions: Every change the steps made, in order (``Decision``).
         n_passes: The number of passes over the repeated steps.
         removed_paths: The skeleton paths of the edges the steps removed, without their parts
-            inside the junctions at their ends, which remain in the graph.
+            inside the junctions at their ends, which remain in the graph: for ``PruneBulges``,
+            the voxels of a removed leaf's path in its spurious part (``removed_voxels``), and for
+            the other steps the path outside the junction regions (``removed_path``).
         removed_voxels: The mask of the label voxels that the steps found to be spurious parts
             of the label, along with the edges they removed (``Context.removed_voxels``): the union
             of the decisions' ``removed_voxels``. The label itself is not changed.
