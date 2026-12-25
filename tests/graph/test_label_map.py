@@ -5,7 +5,7 @@ import numpy as np
 from conftest import draw_tubes as draw
 
 import pyvane as pv
-from pyvane.graph import attribute_image, centerline_map_to_edges, map_label_to_centerline
+from pyvane.graph import attribute_image, centerline_map_to_edges, local_radius_image, map_label_to_centerline
 
 T_SEGMENTS = [((8, 20, 5), (8, 20, 75)), ((8, 20, 40), (8, 55, 40))]
 
@@ -105,3 +105,20 @@ def test_voxels_of_elements_without_a_value_get_the_invalid_value():
     assert (along_paths == -1.0).any() and np.isnan(along_paths[labeled == 0]).all()
     default = attribute_image(graph, per_edge, edge_of_id=edge_of_id, edge_attribute="mean_radius")
     assert np.isnan(default[np.isin(per_edge, no_radius)]).all()
+
+
+def test_local_radius_image_shows_the_half_width_of_each_vessel():
+    """Two straight vessels of half-widths 3 and 6 voxels, 0.5 um apart: their label voxels show
+    their own half-width, in um, also next to the junction where the thin one leaves the thick one;
+    the background is NaN."""
+    label = np.zeros((80, 100), bool)
+    label[34:47, 5:95] = True       # 13 voxels wide: half-width about 6.5
+    label[5:34, 47:54] = True       # 7 voxels wide: half-width about 3.5
+    vol = pv.Volume(label, (0.5, 0.5))
+    graph = pv.extract(vol).graph
+    radius = local_radius_image(graph, vol)
+    assert np.isnan(radius[~label]).all() and np.isfinite(radius[label]).mean() > 0.95
+    thick, thin = np.nanmedian(radius[38:43, 10:30]), np.nanmedian(radius[8:28, 48:53])
+    assert 2.5 <= thick <= 3.5 and 1.5 <= thin <= 2.0
+    # the thin branch does not take the thick vessel's voxels where it leaves it
+    assert np.nanmin(radius[36:45, 45:56]) > thin

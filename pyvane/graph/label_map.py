@@ -247,3 +247,35 @@ def attribute_image(
 
     lookup[covered & np.isnan(lookup)] = invalid_value
     return lookup[labeled_image]
+
+
+def local_radius_image(graph: nx.MultiGraph, label) -> np.ndarray:
+    """An image of the local radius of the label, for drawing: each label voxel holds the vessel
+    radius at the centerline voxel it is assigned to (``map_label_to_centerline``), which is the
+    half-width of the cross-section the voxel lies in.
+
+    The radius is read from ``pyvane.label_geometry.vessel_radius_map``, the distance to the
+    background within the slice, at every voxel of the refined graph's paths, including those
+    inside the junctions. It is a picture of the label, not a measure: the junctions show the width
+    of the blob where the vessels meet, which ``pyvane.metrics.measure_edges`` leaves out of the
+    edges' radii, and the label around a branch the refinement removed takes the radius of the
+    vessel it is assigned to.
+
+    Args:
+        graph: The refined graph.
+        label: The binary label the graph was made from, a Volume or an array; an array's voxel
+            size is the one the graph records (``spacing``), or 1 when it records none.
+
+    Returns:
+        A float32 array of the label's shape holding the radius in the unit of the spacing (the
+        mean of the in-plane voxel sizes), NaN outside the label and at the label voxels assigned
+        to no centerline voxel.
+    """
+    volume = label if hasattr(label, "spacing") else as_volume(np.asarray(label), graph.graph.get("spacing"))
+    labeled, centerline_of_id, _ = map_label_to_centerline(graph, volume)
+    radius_map = vessel_radius_map(np.asarray(volume.data, bool))
+    lookup = np.full(max(centerline_of_id, default=0) + 1, np.nan, dtype=np.float32)
+    for seed_id, entry in centerline_of_id.items():
+        lookup[seed_id] = radius_map[entry["voxel"]]
+    radius_scale = float(np.mean(np.asarray(volume.spacing, float)[-2:]))
+    return lookup[labeled] * np.float32(radius_scale)

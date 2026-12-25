@@ -341,7 +341,9 @@ distance to the background from the centerlines, the image's outside counting as
 `junctions`, the voxels of the junction regions go to the junction. `centerline_map_to_edges`
 groups the ids by edge, and `attribute_image` paints an edge or node attribute on the label; the
 voxels of an element without a value (NaN, such as the radius of an edge inside its junctions) get
-`invalid_value`, NaN like the background by default.
+`invalid_value`, NaN like the background by default. `local_radius_image` draws the label by its
+local radius, each voxel holding the vessel radius at its centerline voxel, junctions included
+(a picture of the label, not a measure).
 
 ## 9. The pipeline
 
