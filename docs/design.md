@@ -283,8 +283,10 @@ E051) are options: each helps on some data and makes wrong cuts on other data.
   size.
 - **Junction regions** (`label_geometry.inside_junction`, `junction_radius`, `junction_trims`):
   the points closer to a junction's center than its in-plane radius, with distances along z
-  divided by the label's elongation. The removed paths, the edge measures and the label map use
-  this one definition (E055).
+  divided by the label's elongation. The part of a path inside the regions at
+  its ends is counted from each end up to the first point outside (the trims). The removed paths
+  of the 3D steps, the edge measures and the label map use this one definition (E055); the
+  removed paths of `PruneBulges` end at the leaf's mouth instead.
 - **Directions of branch ends** are taken over a length measured along the path, in radii
   (`graph.paths.index_back_along`; E056).
 - **Paths stay in the label.** Clusters, merged junctions and split crossings are joined
@@ -306,14 +308,22 @@ the axial correction applied, and changes nothing else in the graph:
   the continued path no longer ended at the node, so the continuation was removed (2026-12-17).
   A graph without `smoothed_path` is measured on smoothed paths computed on the fly and not
   stored.
-- The radius at each point is the distance to the background within its slice; `mean_radius`,
-  `min_radius` and `max_radius` leave the junction regions out. Each node gets the `radius` of
-  its junction region, and each edge `length_outside_junctions`.
+- The radius at each point is the distance to the background within its slice. It is measured
+  only outside the junction regions at the edge's ends, as the refinement's trims give them
+  (`junction_trim`, the path voxels inside, which the label map also gives to the junctions;
+  `radii` is NaN there, and each point of the smoothed path, where `mean_radius`, `min_radius`,
+  `max_radius` and `length_outside_junctions` are measured, counts as inside or outside with its
+  nearest path voxel, so that all agree on which edges have a radius): an edge lying entirely
+  inside them, as short edges between close junctions do (28% of the edges of real 2D
+  projections), gets no radius, since the label there is a junction's, about 1.3 times wider than
+  the vessels outside (outputs/junction_disks, 2026-12-25). Each node gets the `radius` of its
+  junction region.
 - `tortuosity` is the edge's length divided by the distance between its ends.
 - A 2D graph is measured through a 3D graph of one slice.
 
 `pyvane.metrics.network` gives `image_size`, `total_length`, `length_density`, `branch_points`,
-`branch_point_density`, `mean_radius` and `mean_tortuosity` (both weighted by length), and
+`branch_point_density`, `mean_radius` (weighted by the edges' lengths outside the junction
+regions, where their radius is measured) and `mean_tortuosity` (weighted by length), and
 `summary` with all of them and the unit. Each takes a region of interest (`roi=`): a segment of
 a smoothed path counts when its end lies in the region, a branch point when its center does, and
 densities are per volume (or area) of the region; `measure_rois` measures each region of an

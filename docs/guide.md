@@ -325,11 +325,16 @@ Z by how many times taller than wide the label is.
   ROI image.
 - **Junctions.** The region of each junction is the set of points closer to its center than its
   radius, with Z distances divided by the label's elongation
-  (`pyvane.label_geometry.inside_junction`). The refinement records on each edge the skeleton
-  voxels inside the junctions (`junction_trim`), and `measure_edges` the junction's `radius` and
-  the length of each edge outside the junctions (`length_outside_junctions`). The radius statistics of the edges
-  leave the junction regions out, and `pv.graph.map_label_to_centerline(..., junctions=True)`
-  assigns the label around them to the junctions.
+  (`pyvane.label_geometry.inside_junction`). The refinement records on each edge how many skeleton
+  voxels lie inside the junctions at its two ends (`junction_trim`), and `measure_edges` the
+  junction's `radius` and the length of each edge outside the junctions
+  (`length_outside_junctions`). The radius is measured only outside
+  the junctions: `radii` is NaN inside them (a point of the smoothed path counts with its
+  nearest skeleton voxel), and an edge lying entirely inside them, as short edges
+  between close junctions do, gets no `mean_radius`, `min_radius` or `max_radius` (NaN), since the
+  label there is the junction's. `mean_radius` weights each edge by its length outside the
+  junctions, and `pv.graph.map_label_to_centerline(..., junctions=True)` assigns the label around
+  them to the junctions.
 
 ## Known limitations
 

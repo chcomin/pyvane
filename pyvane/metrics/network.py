@@ -11,7 +11,7 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from pyvane.graph.paths import step_lengths
-from pyvane.metrics.edges import corrected_spacing
+from pyvane.metrics.edges import corrected_spacing, outside_junctions
 
 __all__ = [
     "branch_point_density",
@@ -105,8 +105,10 @@ def branch_point_density(graph: nx.MultiGraph, roi: np.ndarray | None = None) ->
 
 
 def mean_radius(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> float:
-    """The mean radius of the vessels: the mean of the edges' ``mean_radius``, each
-    weighted by the edge's length (inside the region, with ``roi``). NaN when no edge has a radius.
+    """The mean radius of the vessels: the mean of the edges' ``mean_radius``, each weighted by the
+    length of the edge outside the junction regions at its ends, where its radius is measured
+    (``length_outside_junctions``; inside the region, with ``roi``). The edges with no radius, which
+    lie entirely inside junction regions, are left out. NaN when no edge has a radius.
 
     Args:
         graph: A graph measured by ``measure_edges``.
@@ -114,7 +116,7 @@ def mean_radius(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> float:
             applied to every slice (``measure_rois`` explains how it restricts the measure). None
             measures the whole image.
     """
-    return _weighted_edge_mean(graph, "mean_radius", roi)
+    return _weighted_edge_mean(graph, "mean_radius", _edge_lengths(graph, roi, outside_junctions_only=True))
 
 
 def mean_tortuosity(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> float:
@@ -128,7 +130,7 @@ def mean_tortuosity(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> floa
             applied to every slice (``measure_rois`` explains how it restricts the measure). None
             measures the whole image.
     """
-    return _weighted_edge_mean(graph, "tortuosity", roi)
+    return _weighted_edge_mean(graph, "tortuosity", _edge_lengths(graph, roi))
 
 
 def summary(graph: nx.MultiGraph, roi: np.ndarray | None = None) -> dict:
@@ -216,28 +218,36 @@ def smoothed_paths(graph: nx.MultiGraph) -> list[np.ndarray]:
     return paths
 
 
-def _edge_lengths(graph: nx.MultiGraph, roi) -> np.ndarray:
+def _edge_lengths(graph: nx.MultiGraph, roi, outside_junctions_only: bool = False) -> np.ndarray:
     """The length of each edge: its ``length``, or with ``roi`` the length of the segments of its
-    smoothed path whose end point lies in the region.
+    smoothed path whose end point lies in the region. With ``outside_junctions_only``, only the
+    segments whose two points lie outside the junction regions at the edge's ends count
+    (``length_outside_junctions``; ``metrics.edges.outside_junctions`` with ``roi``).
     """
     _require_measured(graph)
     if roi is None:
-        return np.array([d["length"] for *_, d in graph.edges(data=True)], float)
+        attribute = "length_outside_junctions" if outside_junctions_only else "length"
+        return np.array([d[attribute] for *_, d in graph.edges(data=True)], float)
     paths = smoothed_paths(graph)
+    if outside_junctions_only and any("junction_trim" not in d for *_, d in graph.edges(data=True)):
+        raise ValueError("the graph's edges have no junction_trim, which the refinement adds; for a graph "
+                         "that was not refined, run pyvane.refinement.add_edge_geometry first")
     roi = _roi_mask(graph, roi)
     spacing = np.asarray(corrected_spacing(graph))
     lengths = []
-    for path in paths:
-        steps = step_lengths(path, spacing)
-        lengths.append(steps[_inside(roi, path)[1:]].sum())
+    for path, (*_, data) in zip(paths, graph.edges(data=True)):
+        counted = _inside(roi, path)[1:]
+        if outside_junctions_only:
+            outside = outside_junctions(data)
+            counted &= outside[:-1] & outside[1:]
+        lengths.append(step_lengths(path, spacing)[counted].sum())
     return np.array(lengths, float)
 
 
-def _weighted_edge_mean(graph: nx.MultiGraph, attribute: str, roi) -> float:
-    """The mean of an edge attribute over the edges where it is finite, weighted by the edges'
-    lengths (inside ``roi``); NaN when there are none.
+def _weighted_edge_mean(graph: nx.MultiGraph, attribute: str, weights: np.ndarray) -> float:
+    """The mean of an edge attribute over the edges where it is finite, weighted by ``weights`` (one
+    per edge); NaN when there are none.
     """
-    weights = _edge_lengths(graph, roi)
     values = np.array([d[attribute] for *_, d in graph.edges(data=True)], float)
     finite = np.isfinite(values) & (weights > 0)
     return float(np.average(values[finite], weights=weights[finite])) if finite.any() else float("nan")

@@ -67,7 +67,9 @@ def test_graph():
     for u, v, key, data in simple_graph.edges(keys=True, data=True):
         assert len(data["skeleton_path"]) > 0, f"Edge ({u}, {v}, {key}) has empty path"
         assert data["skeleton_length_vox"] > 0.0, f"Edge ({u}, {v}, {key}) has non-positive length"
-        assert min(data["radii"]) > 0.0, f"Edge ({u}, {v}, {key}) has non-positive radius"
+        # NaN inside the junction regions at the edge's ends; positive elsewhere
+        radii = np.asarray(data["radii"], float)
+        assert (radii[np.isfinite(radii)] > 0.0).all(), f"Edge ({u}, {v}, {key}) has non-positive radius"
 
 if __name__ == "__main__":
     test_graph()

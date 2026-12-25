@@ -210,3 +210,33 @@ def test_junction_regions_are_measured_once():
     # the label map computes the same regions on a graph that was not measured
     unmeasured_map = pv.graph.map_label_to_centerline(graph_of(img), img, junctions=True)
     assert np.array_equal(unmeasured_map[0], labeled) and unmeasured_map[1] == centerline_of_id
+
+
+def test_an_edge_inside_its_junction_regions_has_no_radius():
+    """Two vessels joined by a short, wide connection: the connection lies entirely inside the
+    junction regions at its ends, so it gets no radius and no weight in mean_radius; the other edges
+    have radii only between their trims, and mean_radius weights them by length_outside_junctions."""
+    label = np.zeros((61, 61), bool)
+    label[5:56, 17:24] = True
+    label[5:56, 29:36] = True
+    label[27:34, 17:36] = True
+    graph = pv.refinement.default(2).run(build(skeletonize(label, method="lee")), label).graph
+    metrics.measure_edges(graph, label)
+    (connection,) = [(u, v, k) for u, v, k in graph.edges(keys=True) if graph.degree(u) == graph.degree(v) == 3]
+    data = graph.edges[connection]
+    assert np.isnan([data["mean_radius"], data["min_radius"], data["max_radius"]]).all()
+    assert np.isnan(data["radii"]).all() and data["length_outside_junctions"] == 0
+    weighted, total = 0.0, 0.0
+    for u, v, k, data in graph.edges(keys=True, data=True):
+        trim_start, trim_end = data["junction_trim"]
+        inside = np.zeros(len(data["skeleton_path"]), bool)
+        inside[:trim_start] = True
+        inside[len(inside) - trim_end:] = True
+        assert np.array_equal(np.isnan(data["radii"]), inside)
+        # the radius statistics and the radii agree on whether the edge has a radius
+        assert np.isfinite(data["mean_radius"]) == np.isfinite(data["radii"]).any()
+        if np.isfinite(data["mean_radius"]):
+            weighted += data["mean_radius"] * data["length_outside_junctions"]
+            total += data["length_outside_junctions"]
+    assert metrics.mean_radius(graph) == pytest.approx(weighted / total)
+    assert metrics.mean_radius(graph, np.ones(label.shape, bool)) == pytest.approx(weighted / total)

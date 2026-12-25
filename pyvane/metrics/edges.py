@@ -3,14 +3,14 @@
 import networkx as nx
 import numpy as np
 from scipy import ndimage as ndi
+from scipy.spatial import cKDTree
 
 from pyvane.graph.paths import path_length, step_lengths
 from pyvane.label_geometry import (
     MAX_RADIUS,
     inplane_distance_to_background,
-    inside_junction,
-    is_junction,
     junction_radius,
+    junction_trims,
     skeleton_elongation,
 )
 from pyvane.volume import Volume, require_cubic_voxels
@@ -37,11 +37,20 @@ def measure_edges(graph: nx.MultiGraph, label) -> None:
     half-width.
 
     A junction (a node with three or more edges) occupies a region of the label where the vessels
-    meet, and the radius there is the blob's, not a vessel's. The radius statistics leave the
-    junction regions out. The region is the one ``pyvane.label_geometry.inside_junction`` defines,
-    which the refinement and the label map also use: the points closer to the junction's center
-    than its radius, with distances along z divided by the label's elongation
-    (``graph.graph["elongation"]``, which the refinement records, or measured here).
+    meet, and the radius there is the blob's, not a vessel's. The region is the one
+    ``pyvane.label_geometry.inside_junction`` defines, which the refinement and the label map also
+    use: the points closer to the junction's center than its radius, with distances along z divided
+    by the label's elongation (``graph.graph["elongation"]``, which the refinement records, or
+    measured here). The parts of an edge inside the regions at its ends are the voxels of the
+    skeleton path the refinement counts from each end, ``junction_trim``
+    (``pyvane.refinement.add_edge_geometry``; computed here, and not stored, for a graph without
+    it), the same voxels the label map gives to the junctions. A point of the smoothed centerline
+    counts as inside or outside with its nearest voxel of the skeleton path
+    (``outside_junctions``), so that the radii along the path, the radius statistics and the length
+    outside the junctions agree on which parts of the edge lie inside. The radius is measured only
+    outside them: an edge that lies entirely inside the junction regions at its ends, as short
+    edges between close junctions do, gets no radius (NaN), since any value there would be the
+    junction's.
 
     A 2D graph is measured by lifting it to a 3D graph of one slice.
 
@@ -49,11 +58,12 @@ def measure_edges(graph: nx.MultiGraph, label) -> None:
     junction region (``pyvane.label_geometry.junction_radius``). Each edge gets:
 
     - ``length``: the length of the smoothed centerline;
-    - ``length_outside_junctions``: the length of the parts of the smoothed centerline outside the
-      junction regions at its ends;
-    - ``radii``: the radius at each voxel of ``skeleton_path`` (NaN outside the label);
+    - ``length_outside_junctions``: the length of the smoothed centerline between the junction
+      regions at its ends (the segments whose two points lie outside them);
+    - ``radii``: the radius at each voxel of ``skeleton_path``, NaN outside the label and inside
+      the junction regions at its ends;
     - ``mean_radius``, ``min_radius``, ``max_radius``: statistics of the radius along the smoothed
-      centerline, leaving out the points inside the junction regions;
+      centerline outside the junction regions at its ends, NaN when no point lies there;
     - ``tortuosity``: ``length`` divided by the distance between the two ends (NaN for an edge from
       a node to itself).
 
@@ -152,39 +162,60 @@ def point_radii(points: np.ndarray, label: np.ndarray, inplane_distance: np.ndar
 
 
 def _radius_stats(radii: np.ndarray, outside_junctions: np.ndarray) -> tuple[float, ...]:
-    """Mean, min and max radius of the points outside the junctions, or of all points if none
-    of those is in the label; NaN if no point is in the label.
+    """Mean, min and max radius of the points outside the junctions that lie in the label; NaN when
+    there are none.
     """
     selected = radii[outside_junctions]
-    if not np.isfinite(selected).any():
-        selected = radii
     if not np.isfinite(selected).any():
         return float("nan"), float("nan"), float("nan")
     return float(np.nanmean(selected)), float(np.nanmin(selected)), float(np.nanmax(selected))
 
 
+def _between_trims(n_points: int, trims) -> np.ndarray:
+    """The mask of the points of a path of ``n_points`` points that lie between its two trims (the
+    numbers of points inside the junction regions at its start and at its end)."""
+    trim_start, trim_end = trims
+    mask = np.zeros(n_points, bool)
+    mask[trim_start:max(n_points - trim_end, trim_start)] = True
+    return mask
+
+
+def _outside_from_path(points: np.ndarray, path: np.ndarray, path_trims) -> np.ndarray:
+    """The mask of ``points`` that lie outside the junction regions: each point counts as inside or
+    outside with its nearest voxel of the skeleton ``path``, whose voxels inside are the
+    ``path_trims`` at its two ends. An edge with no path voxel lies entirely inside."""
+    points = np.asarray(points, float)
+    path = np.asarray(path, float).reshape(-1, points.shape[1])
+    if not len(path):
+        return np.zeros(len(points), bool)
+    return _between_trims(len(path), path_trims)[cKDTree(path).query(points)[1]]
+
+
+def outside_junctions(data: dict) -> np.ndarray:
+    """The mask of the points of an edge's ``smoothed_path`` that lie outside the junction regions at
+    its ends: each point counts as inside or outside with its nearest voxel of ``skeleton_path``,
+    whose voxels inside are the edge's ``junction_trim`` (``pyvane.refinement.add_edge_geometry``)."""
+    return _outside_from_path(data["smoothed_path"], data["skeleton_path"], data["junction_trim"])
+
+
 def _measure_edge(graph: nx.MultiGraph, u, v, key, points: np.ndarray, point_radius: np.ndarray,
-                  node_radius: dict, label: np.ndarray, inplane_distance: np.ndarray,
-                  elongation: float, spacing) -> dict:
+                  path_trims: tuple, label: np.ndarray,
+                  inplane_distance: np.ndarray, spacing) -> dict:
     """The measures of one edge, as the attributes described in ``measure_edges``.
 
     Args:
         points: The edge's smoothed centerline (``smoothed_path``).
         point_radius: The in-plane radius at each of ``points``, in voxels.
-        node_radius: The radius of every node's junction region, in voxels
-            (``label_geometry.junction_radius``).
-        elongation: The label's elongation.
+        path_trims: The numbers of voxels of ``skeleton_path`` inside the junction regions at its
+            two ends (``junction_trim``).
     """
     first_node, last_node = sorted((u, v))
     is_loop = first_node == last_node
     # in-plane radii are distances within a z slice
     radius_scale = float(np.mean(np.asarray(spacing, float)[1:]))
 
-    outside = np.ones(len(points), bool)
-    for node in {first_node, last_node}:
-        if is_junction(graph, node):
-            outside &= ~inside_junction(points, graph.nodes[node]["center"], node_radius[node],
-                                        elongation)
+    path = np.asarray(graph[u][v][key]["skeleton_path"]).reshape(-1, 3)
+    outside = _outside_from_path(points, path, path_trims)
     mean_radius, min_radius, max_radius = _radius_stats(point_radius, outside)
 
     steps = step_lengths(points, spacing)
@@ -194,8 +225,9 @@ def _measure_edge(graph: nx.MultiGraph, u, v, key, points: np.ndarray, point_rad
         tortuosity = float("nan")
     else:
         tortuosity = length / end_to_end
-    path = np.asarray(graph[u][v][key]["skeleton_path"]).reshape(-1, 3)
-    return {"radii": point_radii(path, label, inplane_distance) * radius_scale,
+    radii = point_radii(path, label, inplane_distance)
+    radii[~_between_trims(len(path), path_trims)] = np.nan
+    return {"radii": radii * radius_scale,
             "mean_radius": mean_radius * radius_scale,
             "min_radius": min_radius * radius_scale,
             "max_radius": max_radius * radius_scale,
@@ -233,17 +265,18 @@ def _measure_edges(graph: nx.MultiGraph, label: np.ndarray, spacing=None,
         elongation = graph.graph.get("elongation")
     if elongation is None:
         elongation = skeleton_elongation(label, inplane_distance, graph)
-    points = {}
+    node_radius = {node: junction_radius(graph, node, inplane_distance) for node in graph.nodes}
     for u, v, key, data in graph.edges(keys=True, data=True):
         stored = data.get("smoothed_path")
-        points[(u, v, key)] = (np.asarray(stored, float) if stored is not None
-                               else smoothed_centerline(graph, u, v, key, elongation))
-    point_radius = {edge: point_radii(p, label, inplane_distance) for edge, p in points.items()}
-    node_radius = {node: junction_radius(graph, node, inplane_distance) for node in graph.nodes}
-    for u, v, key in graph.edges(keys=True):
-        measures = _measure_edge(graph, u, v, key, points[(u, v, key)], point_radius[(u, v, key)],
-                                 node_radius, label, inplane_distance, elongation, spacing)
-        graph[u][v][key].update(measures)
+        points = (np.asarray(stored, float) if stored is not None
+                  else smoothed_centerline(graph, u, v, key, elongation))
+        # the trims the refinement stored, or computed here for a graph without them
+        path_trims = data.get("junction_trim")
+        if path_trims is None:
+            path_trims = junction_trims(graph, u, v, key, inplane_distance, elongation)
+        measures = _measure_edge(graph, u, v, key, points, point_radii(points, label, inplane_distance),
+                                 tuple(path_trims), label, inplane_distance, spacing)
+        data.update(measures)
     radius_scale = float(np.mean(np.asarray(spacing, float)[1:]))
     for node, radius in node_radius.items():
         graph.nodes[node]["radius"] = radius * radius_scale
