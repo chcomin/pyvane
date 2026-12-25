@@ -81,3 +81,27 @@ def test_paint_junctions_only_and_edges_with_ids_missing():
     extra[max(extra) + 10] = next(iter(extra.values()))
     _, edge_of_id = centerline_map_to_edges(labeled, extra)
     assert set(edge_of_id.values()) == {c["edge"] for c in centerline_of_id.values()}
+
+
+def test_voxels_of_elements_without_a_value_get_the_invalid_value():
+    """An edge lying inside the junction regions at its ends has no radius: its voxels get
+    invalid_value, while the background stays NaN; by default they are NaN too."""
+    label = np.zeros((61, 61), bool)
+    label[5:56, 17:24] = True
+    label[5:56, 29:36] = True
+    label[27:34, 17:36] = True
+    graph = pv.refinement.default(2).run(pv.graph.build(pv.skeletonize(label, method="lee")), label).graph
+    graph.graph["spacing"] = (1.0, 1.0)
+    pv.metrics.measure_edges(graph, label)
+    labeled, centerline_of_id, _ = map_label_to_centerline(graph, label)
+    per_edge, edge_of_id = centerline_map_to_edges(labeled, centerline_of_id)
+    painted = attribute_image(graph, per_edge, edge_of_id=edge_of_id, edge_attribute="mean_radius",
+                              invalid_value=-1.0)
+    no_radius = [i for i, (u, v, k) in edge_of_id.items() if np.isnan(graph[u][v][k]["mean_radius"])]
+    assert no_radius and (painted[np.isin(per_edge, no_radius)] == -1.0).all()
+    assert np.isnan(painted[per_edge == 0]).all() and np.isfinite(painted[per_edge > 0]).all()
+    along_paths = attribute_image(graph, labeled, centerline_of_id=centerline_of_id, edge_attribute="radii",
+                                  invalid_value=-1.0)
+    assert (along_paths == -1.0).any() and np.isnan(along_paths[labeled == 0]).all()
+    default = attribute_image(graph, per_edge, edge_of_id=edge_of_id, edge_attribute="mean_radius")
+    assert np.isnan(default[np.isin(per_edge, no_radius)]).all()

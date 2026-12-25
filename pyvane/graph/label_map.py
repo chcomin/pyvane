@@ -166,10 +166,15 @@ def attribute_image(
         edge_attribute: str | None = None,
         node_of_id: dict | None = None, 
         node_attribute: str | None = None, 
+        invalid_value: float = np.nan,
         ) -> np.ndarray:
     """An image in which each voxel of the label holds the value of an attribute of the edge, the
     centerline voxel or the junction it was assigned to (``map_label_to_centerline``), in 2D or 3D.
-    Voxels with id 0 are NaN.
+    Voxels with id 0 are NaN, and so are the voxels whose ids the maps given do not cover, such as
+    the edges' voxels when only the junctions are painted. A graph element can have no value, as
+    the ``radii`` inside the junction regions and the radius statistics of an edge lying entirely
+    inside them are NaN (``pyvane.metrics.measure_edges``); its voxels get ``invalid_value``, so
+    that they can be told apart from the background, for example drawn in their own color.
 
     Args:
         graph: The graph containing the attribute values.
@@ -183,11 +188,13 @@ def attribute_image(
         node_of_id: Per-node label map.
         node_attribute: Name of the node attribute to map. Required when ``node_of_id`` is
             provided.
+        invalid_value: The value of the voxels whose graph element has a NaN value; NaN, like the
+            background, by default.
 
     Returns:
         Float32 array with the same shape as ``labeled_image`` where each voxel holds
-        the attribute value of its assigned graph element, or NaN for background and for the
-        ids that the maps given do not cover.
+        the attribute value of its assigned graph element, ``invalid_value`` where that value is
+        NaN, and NaN for the background and for the ids that the maps given do not cover.
 
     Raises:
         ValueError: If required arguments are missing or mutually exclusive arguments
@@ -215,17 +222,20 @@ def attribute_image(
     lookup = np.zeros(max_id + 1, dtype=np.float32)
 
     lookup[:] = np.nan
+    covered = np.zeros(max_id + 1, dtype=bool)
 
     if node_of_id is not None:
         for label_id, node_id in node_of_id.items():
             val = graph.nodes[node_id][node_attribute]
             lookup[label_id] = val
+            covered[label_id] = True
 
     if edge_of_id is not None:
         for label_id, edge_data in edge_of_id.items():
             u, v, key = edge_data
             val = graph[u][v][key][edge_attribute]            
             lookup[label_id] = val
+            covered[label_id] = True
 
     elif centerline_of_id is not None:
         for label_id, edge_data in centerline_of_id.items():
@@ -233,5 +243,7 @@ def attribute_image(
             idx = edge_data["path_index"]
             val = graph[u][v][key][edge_attribute][idx]
             lookup[label_id] = val
+            covered[label_id] = True
 
+    lookup[covered & np.isnan(lookup)] = invalid_value
     return lookup[labeled_image]

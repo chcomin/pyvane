@@ -339,7 +339,9 @@ The paths are resampled one in-plane voxel apart in physical units first.
 a centerline voxel it is reached from without going deeper into the label (a watershed of the
 distance to the background from the centerlines, the image's outside counting as background); with
 `junctions`, the voxels of the junction regions go to the junction. `centerline_map_to_edges`
-groups the ids by edge, and `attribute_image` paints an edge or node attribute on the label.
+groups the ids by edge, and `attribute_image` paints an edge or node attribute on the label; the
+voxels of an element without a value (NaN, such as the radius of an edge inside its junctions) get
+`invalid_value`, NaN like the background by default.
 
 ## 9. The pipeline
 
