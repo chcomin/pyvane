@@ -44,9 +44,14 @@ def fill_holes(label: Volume | np.ndarray, max_hole_size: float, spacing=None) -
     """The label with its holes filled, where a hole is a connected region of background
     smaller than ``max_hole_size``.
 
+    The regions are connected through the faces of voxels (6-connectivity; 4 in 2D), the opposite
+    of the connectivity with which the skeletonization sees the label (26; 8 in 2D). An unfilled
+    hole inside a vessel becomes a false loop of the skeleton in 2D and a closed shell in 3D. A hole
+    touching a side of the image is filled like the others: unfilled, it forks the skeleton
+    into false branches that end at the side.
+
     With ``max_hole_size`` set to ``math.inf``, every region of background except the largest one
-    is filled. The largest region is taken to be the background around the vessels, and every
-    other region is enclosed by the label. With 0, nothing is filled.
+    is filled. With 0, nothing is filled.
 
     Args:
         label: The binary label, given as a Volume or as an array with ``spacing``.

@@ -15,7 +15,7 @@ from pyvane.refinement import Decision, Refiner, default
 from pyvane.segmentation import regularize_label
 from pyvane.skeletonization import METHODS as SKELETON_METHODS
 from pyvane.skeletonization import skeletonize
-from pyvane.volume import Volume, as_volume
+from pyvane.volume import Volume, as_volume, require_cubic_voxels
 
 __all__ = ["Extraction", "extract"]
 
@@ -77,7 +77,9 @@ def extract(label, spacing=None, *, regularize: bool | None = None, skeleton_met
     (``"skeleton_method"``).
 
     Args:
-        label: A 2D or 3D binary label, given as a Volume or as an array with ``spacing``.
+        label: A 2D or 3D binary label with cubic voxels (square in 2D), given as a Volume or as
+            an array with ``spacing``. Other voxels raise an error before anything is computed;
+            ``pyvane.resample_z`` makes the voxels of a stack cubic, before the segmentation.
         spacing: The voxel size, for an array.
         regularize: Whether the label is regularized first. None regularizes a 2D label and
             leaves a 3D label as given; True on a 3D label raises an error.
@@ -89,6 +91,7 @@ def extract(label, spacing=None, *, regularize: bool | None = None, skeleton_met
             the label was), for the refinement steps that read it (``CutDippedZBridges``).
     """
     label = as_volume(label, spacing)
+    require_cubic_voxels(label.spacing)
     label = Volume(np.asarray(label.data, bool), label.spacing, label.metadata)
     if skeleton_method not in SKELETON_METHODS:
         raise ValueError(f"unknown skeleton method {skeleton_method!r}; choose one of {sorted(SKELETON_METHODS)}")

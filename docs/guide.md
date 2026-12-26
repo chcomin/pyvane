@@ -10,12 +10,11 @@ The refinement's settings are in vessel radii, so they work at any scale and kee
 (`pv.refinement.default`). How pyvane is organized, and why, is in
 [design.md](design.md).
 
-The settings evaluated for particular acquisitions are kept as presets, YAML files with one
-section per function (`pv.presets.names()` lists them, `pv.presets.load` reads one). This guide
-says how well they work, when to change them, and what each setting trades. It is based on
+This guide says how to choose the settings and what each one trades. Its numbers are based on
 vasynth, a generator of synthetic stacks with a known vessel graph, built to match four real
 acquisitions of mouse cortex. Every number below comes from those stacks, unless it says
-"VessMAP" (real 2D images with manual labels).
+"VessMAP" (real 2D images with manual labels). Synthetic stacks reproduce real ones only in part:
+read the numbers as the direction of each trade, not as values to expect on your images.
 
 | objective | voxel size in XY | Z step | images |
 |---|---|---|---|
@@ -33,7 +32,7 @@ Apotome projections). Counts are per 400 x 400 um field. The evaluation logs are
 The errors are counted by class: a **junction** missed or added, a vessel **end** missed or
 added (an added end is usually a **spur**, a short branch that is an artifact of the
 skeleton), a **loop** missed or added, and a **piece** (a connected part of the network) split
-or merged. The main errors with the generic presets and the default refinement:
+or merged. The main errors on the synthetic stacks, with the default refinement:
 
 - **3D, dense 10x networks** are the hardest: about 100 of 240 junctions missed per field,
   mostly where vessels touch in the image or where the label is broken.
@@ -42,63 +41,33 @@ or merged. The main errors with the generic presets and the default refinement:
 - **Two vessels in contact** (touching in the image, at different depths or side by side)
   often become a false junction or a false loop.
 
-## Presets
+## Choosing the segmentation's settings
 
-Each objective has a preset; `generic_3d` and `generic_2d` hold the single setting that worked
-best across all of them, a starting point for other microscopes imaging capillaries. With an
-objective's own preset, the segmentation and `extract` reproduce the evaluated pipelines; the
-generic presets cost, where an objective's setting differs (vasynth E048): at 20x about 12 more
-missed ends per field; on confocal about 44 more spurs; on dense 10x about 11 more missed
-junctions and 5 more split pieces; in 2D on dense 10x about 13 more split pieces. In 3D the
-evaluated pipelines resample the stack along Z to cubic voxels (`pv.resample_z`) and sharpen
-the contrast along Z with the axial blur estimated from the stack as acquired (`axial_sigma`);
-without `axial_sigma` the label is not sharpened.
-
-### 3D
-
-| preset | `snr_threshold` | `smoothing_sigma` (Z, Y, X) | `background_sigma` | `min_component_size` (um3) |
-|---|---|---|---|---|
-| `generic_3d` | 2.5 | 1.0 | 18.16 | 412 |
-| `apotome_10x_dense_3d` | 2.34 | (0.5, 0.908, 0.908) | 18.16 | 412 |
-| `apotome_10x_sparse_3d` | 3.72 | (0.5, 0.908, 0.908) | 18.16 | 412 |
-| `apotome_20x_3d` | 4.5 | 1.0 | 18.16 | 103 |
-| `confocal_10x_3d` | 2.36 | 1.0 | 33.08 | 547 |
-
-Every 3D preset fills every enclosed hole (`max_hole_size` infinite) and has an `axial_blur`
-section, the settings of `estimate_axial_sigma` (the same background as the segmentation). The
-evaluated 20x pipeline averaged the background over half the width used here (a standard
-deviation of 9.08 um); the wider background removed about 11 spurs and 2 missed pieces per field
-in 3D and 15 spurs and 13 missed pieces in 2D, with the junctions and loops unchanged (E053).
+The segmentation's settings depend on the staining, the microscope and the tissue, so pyvane has no
+values to recommend for them. Start from values like the ones below, look at the label over the
+image, and change `snr_threshold` first. The threshold is in units of the image's noise (the
+robust standard deviation of the contrast), so it carries over between images of one acquisition,
+but not between acquisitions. In 2D projections, where vessels cover much of the image, it is
+usually much lower than in 3D. Use the same settings for all the images of a study.
 
 ```python
 import pyvane as pv
 
 vol = pv.io.read_czi("stack.czi", channel="488")
-preset = pv.presets.load("apotome_20x_3d", unit=vol.unit)       # checks the unit of the spacing
-sigma = pv.segmentation.estimate_axial_sigma(vol, **preset["axial_blur"])   # stack as acquired
-label = pv.segmentation.local_threshold(pv.resample_z(vol), **preset["segmentation"],
+sigma = pv.segmentation.estimate_axial_sigma(vol, background_sigma=20)   # stack as acquired
+label = pv.segmentation.local_threshold(pv.resample_z(vol), snr_threshold=2.5, background_sigma=20,
+                                        min_component_size=400, max_hole_size=400,
                                         axial_sigma=sigma)
 result = pv.extract(label)
 pv.metrics.summary(result.graph)
 ```
 
-### 2D
-
-| preset | `snr_threshold` |
-|---|---|
-| `generic_2d` | 0.2 |
-| `apotome_10x_dense_2d` | 0.02 |
-| `apotome_10x_sparse_2d` | 0.60 |
-| `apotome_20x_2d` | 0.33 |
-
-Every 2D preset smooths by 1 um, averages the background with a standard deviation of 18.16 um,
-removes components under 40 um2 and fills no hole. The thresholds are the median thresholds of
-VessMAP's manual labels for each objective (E037). In 2D the threshold alone recovers the
-evaluated pipeline, with gap bridging added (E044, E045). There is no confocal 2D preset.
+In 3D the stack is resampled along Z to cubic voxels (`pv.resample_z`), and its contrast is sharpened
+along Z when the axial blur is given (`axial_sigma`). A 2D image needs neither:
 
 ```python
-preset = pv.presets.load("apotome_20x_2d", unit=image.unit)
-label = pv.segmentation.local_threshold(image, **preset["segmentation"])
+label = pv.segmentation.local_threshold(image, snr_threshold=0.3, background_sigma=20,
+                                        min_component_size=40, max_hole_size=0)
 result = pv.extract(label)
 changed = result.label.data != label.data       # the voxels the regularization changed
 ```
@@ -108,18 +77,9 @@ it smooths the outline by one 3x3 median, cuts ladders between vessels that bare
 undoes any change larger than the local vessel width, so that the pieces of the label are never
 joined or split. The regularized label is `result.label`, and its
 `metadata["regularization"]` counts what changed. `pv.extract(label, regularize=False)` uses
-the label as given; the presets and the refinement defaults were evaluated that way.
+the label as given; the refinement defaults were evaluated that way.
 
-### Other objectives and records of a run
-
-Start from `generic_3d` or `generic_2d` and look at the label over the image. A preset is a
-dictionary, so a setting is changed by overriding its key:
-`local_threshold(vol, **{**preset["segmentation"], "snr_threshold": 3.0})`. The threshold is in
-units of the image's noise (the robust standard deviation of the contrast), so it carries over
-between images of one objective, but not between objectives: what matters is how bright the
-thinnest vessels are against the noise. For an objective with smaller voxels, lower
-`min_component_size` with the voxel's size, as for 20x. The physical settings of the presets
-are in micrometres: data in other units needs its own values.
+### The record of a run
 
 `pv.presets.save(path, label, result.graph, description=...)` writes the settings a run used
 (the label records its segmentation, the graph its refiner) as a preset, so a run is recorded
@@ -157,19 +117,22 @@ class. Raising or lowering one moves the errors as below.
   many more background fragments kept. At 10x, 103 um3 instead of 412 finds about 3-14 fewer
   missed ends per field but adds 60-100 spurs and 30-45 false pieces; at 20x and on confocal
   206 um3 is a mild trade (E050).
+- **`max_hole_size`**, the size under which a hole of the label is filled, whether or not it
+  touches a side of the image. An unfilled hole inside a vessel gives a false loop in 2D and a closed
+  shell in the skeleton in 3D. In 2D, the tissue inside a loop of vessels smaller than
+  the limit is filled too.
 - **`background_sigma`**, the standard deviation of the Gaussian that averages the local
   background. Too small a background lifts the background around the larger vessels:
-  their edges fall below the threshold and break into fragments and spurs. Below 18.16 um, the
-  presets' value, every objective gains many spurs and pieces: at 6.6 um, about 25-60 more spurs per
+  their edges fall below the threshold and break into fragments and spurs. Below about
+  18 um, every objective gains many spurs and pieces: at 6.6 um, about 25-60 more spurs per
   3D field and up to 120 more in 2D. Larger values remove a few more spurs (on confocal, 33 um
   removes about 10 more per 3D field than 18.16 um) but widen the label, so the radius bias
   grows (E053).
-- **`smoothing_sigma`**, the standard deviation of the pre-smoothing. It is a physical width,
-  not a number of voxels: 1 um is about 1 voxel at 10x, 2.2 at 20x and 3 on confocal, and
-  smoothing by 1 voxel instead adds spurs and false loops where the voxels are smaller (at 20x
-  about 35 more spurs per 3D field; on confocal about 1300 more spurs, 2000 false junctions and
-  1800 false loops per 3D field; E054). Less smoothing along Z (0.5 um) keeps vessels stacked in
-  Z apart at 10x.
+- **`smoothing_sigma_vox`**, the standard deviation of the pre-smoothing, in voxels (1 by default).
+  Its role is to reduce the imaging noise, which varies from voxel to voxel. In 3D it applies to
+  the resampled stack. Images with small voxels can also have fine bright texture several voxels
+  wide, which 1 voxel does not remove: on synthetic confocal stacks (0.33 um voxels), 3 voxels
+  gave far fewer spurs and false loops than 1 (E054; not checked on real stacks).
 - **`axial_sigma`** (3D), the objective's axial blur, for an unsharp mask along Z. Estimate
   it from the stack as acquired (`pv.segmentation.estimate_axial_sigma`). The sharpening removes
   most of the blur above and below vessels and is the largest single gain in 3D (E027). If the

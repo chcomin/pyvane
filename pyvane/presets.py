@@ -1,5 +1,5 @@
-"""Settings evaluated for particular microscopes and objectives, kept as YAML files, and records of
-the settings a run used, in the same format.
+"""Presets: the settings of a run saved as a YAML file, to repeat the run on the same or other images.
+pyvane ships none, because the segmentation's settings depend on the images.
 """
 
 from __future__ import annotations
@@ -15,27 +15,17 @@ from pyvane.refinement import from_dict
 from pyvane.segmentation import estimate_axial_sigma, local_threshold
 from pyvane.volume import Volume
 
-__all__ = ["PRESET_DIR", "load", "names", "save"]
-
-# The directory of the presets shipped with pyvane
-PRESET_DIR = Path(__file__).parent
+__all__ = ["load", "save"]
 
 # The sections of a preset that hold the arguments of a function
 FUNCTION_SECTIONS = {"segmentation": local_threshold, "axial_blur": estimate_axial_sigma}
 OTHER_KEYS = {"description", "unit", "ndim", "refinement"}
 
 
-def names() -> list[str]:
-    """The names of the presets shipped with pyvane, which ``load`` accepts."""
-    return sorted(p.stem for p in PRESET_DIR.glob("*.yaml"))
+def load(path: str | Path, unit: str | None = None) -> dict:
+    """A preset: the settings of a run, read from a YAML file such as one written by ``save``.
 
-
-def load(source: str | Path, unit: str | None = None) -> dict:
-    """A preset: the settings of the pipeline for one kind of acquisition.
-
-    pyvane's functions have no defaults for the settings that depend on the acquisition, such as
-    the segmentation's threshold and the widths of its Gaussians in physical units. A preset holds
-    them, in a dictionary with one section per function, whose keys are the function's arguments:
+    A preset is a dictionary with one section per function, whose keys are the function's arguments:
 
     - ``segmentation``: for ``pyvane.segmentation.local_threshold``, as
       ``local_threshold(vol, **preset["segmentation"])``;
@@ -44,24 +34,16 @@ def load(source: str | Path, unit: str | None = None) -> dict:
     - ``refinement`` (optional): a refiner, as ``Refiner.to_dict`` records it, for
       ``pyvane.refinement.from_dict``. A preset without one uses ``pyvane.refinement.default``.
 
-    A preset also has a ``description`` (the acquisition, how the values were chosen, and how the
-    stack is prepared), the ``unit`` of its physical settings and the number of dimensions of the
-    data (``ndim``). The presets shipped with pyvane (``names``) are the settings evaluated on
-    synthetic stacks built to match real acquisitions of mouse cortex (vasynth's logs); any YAML
-    file of the same form, such as one written by ``save``, loads the same way. Each section is
-    checked against its function when the preset is loaded, so that a misspelled or missing
-    setting is reported then.
+    A preset also has a ``description``, the ``unit`` of its physical settings and the number of
+    dimensions of the data (``ndim``). Each section is checked against its function when the preset
+    is loaded, so that a misspelled or missing setting is reported then.
 
     Args:
-        source: The name of a preset shipped with pyvane, or the path of a YAML file.
+        path: The path of the YAML file.
         unit: The unit of the data's spacing (``Volume.unit``). When given, a preset in another unit
             raises an error, since its physical settings would be misread.
     """
-    path = PRESET_DIR / f"{source}.yaml" if str(source) in names() else Path(source)
-    if not path.exists():
-        raise ValueError(f"no preset named {source!r} (shipped presets: {', '.join(names())}) "
-                         "and no such file")
-    preset = yaml.safe_load(path.read_text())
+    preset = yaml.safe_load(Path(path).read_text())
     if not isinstance(preset, dict):
         raise ValueError(f"{path}: a preset is a mapping of sections")
     unknown = set(preset) - set(FUNCTION_SECTIONS) - OTHER_KEYS
@@ -111,7 +93,7 @@ def save(path: str | Path, label: Volume | None = None, graph: nx.MultiGraph | N
     Path(path).write_text(yaml.safe_dump(_plain(preset), sort_keys=False))
 
 
-def _check_arguments(path: Path, section: str, settings: dict, function) -> None:
+def _check_arguments(path: str | Path, section: str, settings: dict, function) -> None:
     """Raises an error if ``settings`` has a key that is not an argument of ``function``, or lacks
     one of its required arguments.
     """

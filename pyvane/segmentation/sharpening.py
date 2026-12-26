@@ -14,18 +14,21 @@ __all__ = ["estimate_axial_sigma", "sharpen_axially"]
 
 FWHM_TO_SIGMA = 1 / 2.355
 
+# The width of the blurred copy that the sharpening subtracts, as a multiple of the microscope's blur
+SUBTRACTED_BLUR_WIDTHS = 2.0
+
 
 def sharpen_axially(contrast: np.ndarray, z_spacing: float, axial_sigma: float,
-                    strength: float = 2.0, blur_scale: float = 2.0) -> np.ndarray:
+                    strength: float = 2.0) -> np.ndarray:
     """The contrast of a 3D stack sharpened along z by unsharp masking.
 
     A microscope blurs a stack more along its optical axis z than within a slice, which makes the
     label of a vessel taller than the vessel and fills the gap between two vessels at different
     depths. The sharpened contrast is c + ``strength`` (c - G(c)), where G blurs the contrast c
-    along z with a Gaussian of ``blur_scale`` times the microscope's blur. Subtracting the blurred
-    contrast lowers the haze above and below each vessel and deepens the dip between two vessels
-    stacked in z. With ``strength`` 2 and ``blur_scale`` 2, this was the largest single improvement
-    of the 3D graphs on synthetic stacks (vasynth log E027).
+    along z with a Gaussian of twice the microscope's blur (``SUBTRACTED_BLUR_WIDTHS``).
+    Subtracting the blurred contrast lowers the haze above and below each vessel and deepens the dip
+    between two vessels stacked in z. With ``strength`` 2, this was the largest single improvement of
+    the 3D graphs on synthetic stacks (vasynth log E027).
 
     Args:
         contrast: The contrast of the stack (``local_contrast``), float32.
@@ -33,14 +36,14 @@ def sharpen_axially(contrast: np.ndarray, z_spacing: float, axial_sigma: float,
         axial_sigma: The width of the microscope's blur along z, as the standard deviation of a
             Gaussian in the unit of the spacing (``estimate_axial_sigma``).
         strength: The weight of the difference between the contrast and its blurred version.
-        blur_scale: The width of the blur subtracted, as a multiple of ``axial_sigma``.
     """
-    blurred = ndi.gaussian_filter1d(contrast, blur_scale * axial_sigma / z_spacing, axis=0)
+    blurred = ndi.gaussian_filter1d(contrast, SUBTRACTED_BLUR_WIDTHS * axial_sigma / z_spacing,
+                                    axis=0)
     return contrast + np.float32(strength) * (contrast - blurred)
 
 
-def estimate_axial_sigma(vol: Volume | np.ndarray, *, smoothing_sigma: float,
-                         background_sigma: float, min_peak_height: float = 6.0,
+def estimate_axial_sigma(vol: Volume | np.ndarray, *, background_sigma: float,
+                         smoothing_sigma_vox: float | None = 1.0, min_peak_height: float = 6.0,
                          spacing=None) -> float:
     """The width of the microscope's blur along z, estimated from the stack itself, as the standard
     deviation of a Gaussian in the unit of the spacing.
@@ -66,10 +69,10 @@ def estimate_axial_sigma(vol: Volume | np.ndarray, *, smoothing_sigma: float,
 
     Args:
         vol: A 3D stack, given as a Volume or as an array with ``spacing``.
-        smoothing_sigma: The standard deviation of the smoothing within the slices, in the unit of
-            the spacing; there is none along z.
         background_sigma: The standard deviation of the Gaussian that averages the local
             background, as in ``local_contrast``.
+        smoothing_sigma_vox: The standard deviation of the smoothing within the slices, in voxels;
+            there is none along z. None or zero for no smoothing.
         min_peak_height: The height of the smallest peak used, in noise levels.
         spacing: The voxel size, for an array.
 
@@ -79,7 +82,8 @@ def estimate_axial_sigma(vol: Volume | np.ndarray, *, smoothing_sigma: float,
     vol = as_volume(vol, spacing)
     if vol.ndim != 3:
         raise ValueError("the axial blur is estimated on 3D stacks")
-    contrast = local_contrast(vol, smoothing_sigma=(0.0, smoothing_sigma, smoothing_sigma),
+    in_slice = 0.0 if smoothing_sigma_vox is None else smoothing_sigma_vox
+    contrast = local_contrast(vol, smoothing_sigma_vox=(0.0, in_slice, in_slice),
                               background_sigma=background_sigma)
     widths = _peak_widths(contrast, vol.spacing, min_peak_height)
     if len(widths) < 20:

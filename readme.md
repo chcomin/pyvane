@@ -17,17 +17,21 @@ import pyvane as pv
 
 # Read a czi file. Alternatively, pv.io.read_image can be used for multiple file formats
 vol = pv.io.read_czi("stack.czi")
-# The segmentation's settings for an acquisition (pv.presets.names() lists them)
-preset = pv.presets.load("generic_3d", unit=vol.unit)
-# Segment the vessels (a separate step: its settings usually need to be adjusted)
-label = pv.segmentation.local_threshold(pv.resample_z(vol), **preset["segmentation"])
+# Segment the vessels. The settings are examples: adjust them by looking at the label
+label = pv.segmentation.local_threshold(
+    pv.resample_z(vol),
+    snr_threshold=2.5,         # in noise levels of the contrast
+    background_sigma=20,       # um
+    min_component_size=400,    # um3
+    max_hole_size=400,         # um3
+)
 # Extract the vessel graph from the label
 result = pv.extract(label)
 # Calculate built-in measures (length, number of branching points, radius and tortuosity)
 measures = pv.metrics.summary(result.graph)
 ```
 
-`extract` skeletonizes the label, builds and refines the graph and measures its edges. Its refinement settings are in vessel radii and have defaults that work at any scale; the segmentation's settings depend on the microscope, so they have no defaults and come from presets (YAML files) or from the user. Every physical setting and measure is in the unit of the image's spacing. Each step can be called on its own: `pv.skeletonize`, `pv.graph.build`, `pv.refinement`, `pv.metrics.measure_edges`. [docs/guide.md](docs/guide.md) gives the settings per objective, what each setting trades, and the known limitations.
+`extract` skeletonizes the label, builds and refines the graph and measures its edges. Its refinement settings are in vessel radii and have defaults that work at any scale; the segmentation's settings depend on the microscope, so they have no defaults and must be chosen for the images at hand. Every physical setting and measure is in the unit of the image's spacing. Each step can be called on its own: `pv.skeletonize`, `pv.graph.build`, `pv.refinement`, `pv.metrics.measure_edges`. [docs/guide.md](docs/guide.md) explains what each setting trades and the known limitations.
 
 The package before the 2026 redesign is at the git tag `v1.0`.
 

@@ -20,13 +20,15 @@ DATA = Path(__file__).parents[1] / "data"
 def label_2d():
     vol = pv.io.read_image(DATA / "vessmap_examples" / "images" / "12749.tiff")
     vol = pv.Volume(vol.data, (0.454, 0.454), {"unit": "um"})                         # a 20x VessMAP crop
-    return pv.segmentation.local_threshold(vol, **pv.presets.load("generic_2d", unit=vol.unit)["segmentation"])
+    return pv.segmentation.local_threshold(vol, snr_threshold=0.2, background_sigma=18.16,
+                                           min_component_size=40.0, max_hole_size=0.0)
 
 
 @pytest.fixture(scope="module")
 def label_3d():
     vol = pv.Volume(pv.io.read_image(DATA / "3d_image.tiff").data, (2.0, 1.0, 1.0))
-    return pv.segmentation.local_threshold(pv.resample_z(vol), **pv.presets.load("generic_3d")["segmentation"])
+    return pv.segmentation.local_threshold(pv.resample_z(vol), snr_threshold=2.5, background_sigma=18.16,
+                                           min_component_size=412, max_hole_size=412)
 
 
 def signature(graph):
@@ -74,6 +76,16 @@ def test_regularization_can_be_skipped(label_2d, label_3d):
     assert result.graph.graph["regularized"] is False
     with pytest.raises(NotImplementedError, match="2D"):
         pv.extract(label_3d, regularize=True)
+
+
+def test_voxels_that_are_not_cubes_are_refused_before_thinning(monkeypatch):
+    def thinning(*args, **kwargs):
+        raise AssertionError("the label was thinned")
+
+    monkeypatch.setattr("pyvane.pipeline.skeletonize", thinning)
+    for shape, spacing in (((8, 8, 8), (2.0, 1.0, 1.0)), ((8, 8), (2.0, 1.0))):
+        with pytest.raises(ValueError, match="cubic"):
+            pv.extract(np.ones(shape, bool), spacing=spacing)
 
 
 def test_unmeasured_extraction(label_2d):

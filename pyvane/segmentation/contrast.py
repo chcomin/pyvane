@@ -12,13 +12,15 @@ from pyvane.volume import Volume, as_volume
 __all__ = ["local_contrast", "noise_level"]
 
 
-def local_contrast(vol: Volume | np.ndarray, *, smoothing_sigma: float | tuple,
-                   background_sigma: float, spacing=None) -> np.ndarray:
+def local_contrast(vol: Volume | np.ndarray, *, background_sigma: float,
+                   smoothing_sigma_vox: float | tuple | None = 1.0, spacing=None) -> np.ndarray:
     """The local contrast of an image: the image smoothed by a Gaussian, minus its local background.
 
     Fluorescence images are rarely evenly lit: the background is brighter in some regions than in
     others, so a vessel is recognized by being brighter than its surroundings rather than by its
-    absolute brightness. The image is first smoothed by a Gaussian, to reduce the noise. The local
+    absolute brightness. The image is first smoothed by a Gaussian, to reduce the noise. The noise
+    comes from the imaging and varies from voxel to voxel, whatever the size of a voxel in the
+    sample, so the width of this Gaussian is given in voxels. The local
     background, the average of the smoothed image over a large neighbourhood of each voxel (a
     Gaussian of standard deviation ``background_sigma`` along y and x), is then subtracted. The
     neighbourhood must be much wider than the largest vessels, or they raise their own background.
@@ -28,11 +30,11 @@ def local_contrast(vol: Volume | np.ndarray, *, smoothing_sigma: float | tuple,
 
     Args:
         vol: A 2D image or 3D stack, given as a Volume or as an array with ``spacing``.
-        smoothing_sigma: The standard deviation of the smoothing Gaussian, in the unit of the
-            spacing: one value for every axis or one value per axis. Zero along an axis means no
-            smoothing along it.
         background_sigma: The standard deviation of the Gaussian that averages the local
             background along y and x, in the unit of the spacing.
+        smoothing_sigma_vox: The standard deviation of the smoothing Gaussian, in voxels: one value
+            for every axis or one value per axis. Zero along an axis means no smoothing along it,
+            and None no smoothing at all.
         spacing: The voxel size, for an array.
 
     Returns:
@@ -40,7 +42,9 @@ def local_contrast(vol: Volume | np.ndarray, *, smoothing_sigma: float | tuple,
     """
     vol = as_volume(vol, spacing)
     spacing = np.asarray(vol.spacing, float)
-    sigma_vox = np.broadcast_to(np.asarray(smoothing_sigma, float), (vol.ndim,)) / spacing
+    if smoothing_sigma_vox is None:
+        smoothing_sigma_vox = 0.0
+    sigma_vox = np.broadcast_to(np.asarray(smoothing_sigma_vox, float), (vol.ndim,))
     background_sigma_vox = background_sigma / spacing[-2:]          # along (y, x)
     data = vol.data.astype(np.float32)
     if vol.ndim == 2:

@@ -19,8 +19,8 @@ cited by id (E0nn).
   `pv.extract`, which returns the regularized label so that it can be compared with the label
   given.
 - **No defaults that depend on the acquisition.** The segmentation's settings are physical
-  widths, areas and volumes, so its functions have no defaults; the evaluated values are kept
-  as presets (`pyvane.presets`). The refinement's settings are in vessel radii, which carry over
+  widths, areas and volumes, so its functions have no defaults; they must be
+  chosen for the images at hand. The refinement's settings are in vessel radii, which carry over
   between scales, so the refiner has defaults per dimension, each backed by an evaluation.
 - **Units come from the data.** Every physical setting and measure is in the unit of the
   spacing, which the Volume records (`Volume.unit`). pyvane fixes no unit. Quantities in voxels
@@ -46,7 +46,7 @@ cited by id (E0nn).
 |---|---|
 | `pyvane.volume` | `Volume` (an array with its spacing and metadata), `resample_z`, `require_cubic_voxels` |
 | `pyvane.io` | `read_image` (by suffix), `read_tiff`, `read_lsm`, `read_oib`, `read_czi`; each returns a Volume |
-| `pyvane.presets` | the YAML presets; `names`, `load`, `save` |
+| `pyvane.presets` | the settings of a run saved as a YAML file; `load`, `save` |
 | `pyvane.segmentation` | `local_contrast`, `noise_level`, `sharpen_axially`, `estimate_axial_sigma`, `local_threshold`, `remove_small_components`, `fill_holes`, `regularize_label` |
 | `pyvane.skeletonization` | `skeletonize(label, method)` and one module per method |
 | `pyvane.graph` | `build` (the raw graph), `edit` (merging nodes of degree two, adding edges), `paths` (lengths and paths of voxels), `label_map`, `draw`, `validate` |
@@ -89,35 +89,34 @@ A preset is a YAML file with one section per function, whose keys are that funct
 arguments: `segmentation` for `local_threshold`, `axial_blur` for `estimate_axial_sigma` (3D),
 and an optional `refinement`, a refiner as `Refiner.to_dict` writes it. It also records a
 `description`, the `unit` of its physical settings and the number of dimensions (`ndim`).
-`presets.load(name_or_path, unit=)` checks every section against its function's signature, and
+`presets.load(path, unit=)` checks every section against its function's signature, and
 the unit against the data's. `presets.save(path, label, graph, description=)` writes the
 settings a run used, read from the label (`metadata["segmentation"]`) and the graph
 (`graph.graph["refinement"]`), so a run is recorded in the form it is repeated from.
 
-The shipped presets are one per objective evaluated in vasynth (Apotome 10x dense and sparse,
-20x, confocal 10x; 3D and 2D) and `generic_3d`/`generic_2d`, the single setting that worked
-best across them (E048, E053, E054).
+pyvane ships no presets: the right threshold and sizes depend on the staining, the microscope and
+the tissue, and the ones evaluated on synthetic stacks did not carry over reliably to real ones.
 
 ## 5. Segmentation
 
-`local_threshold(vol, *, snr_threshold, smoothing_sigma, background_sigma, min_component_size,
-max_hole_size, axial_sigma=None, ...)` makes a boolean Volume:
+`local_threshold(vol, *, snr_threshold, background_sigma, min_component_size, max_hole_size,
+smoothing_sigma_vox=1.0, axial_sigma=None, ...)` makes a boolean Volume:
 
-1. **Contrast** (`local_contrast`): the image smoothed by a Gaussian of `smoothing_sigma` (one
-   width, or one per axis), minus its local background, a Gaussian average of standard deviation
+1. **Contrast** (`local_contrast`): the image smoothed by a Gaussian of `smoothing_sigma_vox`
+   voxels (one width, or one per axis; 1 voxel along every axis by default), minus its local background, a Gaussian average of standard deviation
    `background_sigma` along y and x. In 3D the background is taken within each slice, because the
    brightness of a stack often changes with depth.
 2. **Axial sharpening** (3D, when `axial_sigma` is given; `sharpen_axially`): an unsharp mask
-   along z, c + strength (c - G_z(c)), where G_z is a Gaussian along z of `axial_sigma` times
-   `sharpening_blur_scale` (strength 2, blur scale 2; E027). It removes most of the blur above
+   along z, c + strength (c - G_z(c)), where G_z is a Gaussian along z of twice
+   `axial_sigma` (strength 2; E027). It removes most of the blur above
    and below vessels. `estimate_axial_sigma` measures the blur on the stack as acquired, from the
    z profiles through bright points on the thinnest vessels (E047).
 3. **Threshold:** the contrast above `snr_threshold` times its noise level, the robust standard
    deviation of the contrast (`noise_level`, 1.4826 times the median absolute deviation). With
    the sharpening, the contrast before sharpening must also be above `signal_floor` (1) noise
-   levels, so that the sharpening removes label but never adds it beyond the tissue (E052).
+   levels, so that the sharpening alone cannot label the background beyond the tissue (E052).
 4. **Cleanup:** pieces smaller than `min_component_size` are removed and holes up to
-   `max_hole_size` filled (`math.inf` fills every enclosed hole, 0 none).
+   `max_hole_size` filled, whether or not they touch a side of the image (0 fills none).
 
 The settings used are written to the label's `metadata["segmentation"]`.
 
@@ -152,12 +151,12 @@ The label's pieces are never joined or split; a short piece may be deleted whole
 2D projections of mouse cortex (label review, 2026-12-16), the guard reverted 2.2% of the
 median's clusters, the raw skeleton graphs had 24% fewer junctions, the skeleton of a projection
 rotated by 45 degrees disagreed with the unrotated one at 3.6% of its voxels instead of 6.8%, and
-a second regularization changed 0.5% of the label's voxels. The presets and the
+a second regularization changed 0.5% of the label's voxels. The
 refinement's defaults were evaluated on labels without regularization.
 
 Regularization in 3D is not defined yet. The definitions carry over (26-connected label,
 6-connected background, a 3x3x3 median), but a background region enclosed by a 3D label is a
-cavity, not a loop of the vessels, and the 3D presets fill every cavity. The loops of a 3D
+cavity, not a loop of the vessels, and `fill_holes` fills the small ones. The loops of a 3D
 label are tunnels, open to the background outside, which the ladder cuts and the hole length do
 not see.
 
@@ -360,9 +359,9 @@ the refiner and the skeletonization method. A typical 3D run:
 import pyvane as pv
 
 vol = pv.io.read_czi("stack.czi", channel="488")
-preset = pv.presets.load("generic_3d", unit=vol.unit)
-sigma = pv.segmentation.estimate_axial_sigma(vol, **preset["axial_blur"])
-label = pv.segmentation.local_threshold(pv.resample_z(vol), **preset["segmentation"],
+sigma = pv.segmentation.estimate_axial_sigma(vol, background_sigma=20)
+label = pv.segmentation.local_threshold(pv.resample_z(vol), snr_threshold=2.5, background_sigma=20,
+                                        min_component_size=400, max_hole_size=400,
                                         axial_sigma=sigma)
 result = pv.extract(label)
 pv.metrics.summary(result.graph)

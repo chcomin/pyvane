@@ -13,11 +13,10 @@ __all__ = ["local_threshold"]
 
 
 def local_threshold(vol: Volume | np.ndarray, *, snr_threshold: float,
-                    smoothing_sigma: float | tuple, background_sigma: float,
-                    min_component_size: float, max_hole_size: float,
+                    background_sigma: float, min_component_size: float, max_hole_size: float,
+                    smoothing_sigma_vox: float | tuple | None = 1.0,
                     axial_sigma: float | None = None, sharpening_strength: float = 2.0,
-                    sharpening_blur_scale: float = 2.0, signal_floor: float = 1.0,
-                    spacing=None) -> Volume:
+                    signal_floor: float = 1.0, spacing=None) -> Volume:
     """Calculate the binary label of an image or a stack by a local threshold on its contrast.
 
     A voxel is labelled when its local contrast (``local_contrast``) is larger than
@@ -31,29 +30,36 @@ def local_threshold(vol: Volume | np.ndarray, *, snr_threshold: float,
     before the threshold (``sharpen_axially``). Sharpening can also create contrast where there is
     no signal: where the first or last slices of a stack leave the tissue, the dark tissue between
     vessels just inside becomes a bright band just outside. A voxel is therefore labelled only if
-    its contrast before sharpening is also above ``signal_floor`` noise levels, so the sharpening
-    can remove label but not add it (checked on real stacks, vasynth log E052).
+    its contrast before sharpening is also above ``signal_floor`` noise levels
+    (checked on real stacks, vasynth log E052). Above that level the sharpening can both remove
+    label and add it: the sharpened contrast has its own noise level, and a voxel can exceed
+    ``snr_threshold`` in the sharpened contrast and not in the contrast before it.
 
-    The values evaluated for several microscopes and objectives are kept as presets 
-    (``pyvane.presets``), and ``local_threshold(vol, **preset["segmentation"])`` applies one.
+    The sharpening favours separating vessels stacked in z over keeping vessels that run along z in
+    one piece. It enhances what changes quickly along z, such as a thin vessel lying within the
+    slices, but not a vessel running along z, while the noise level of the contrast rises for both.
+    A faint vessel running along z can therefore be lost, and one of uneven brightness can break
+    where it is dim next to a brighter part. In tissue where many vessels run along z, compare the
+    label with the one made without sharpening (``axial_sigma=None``).
+
+    The settings depend on the images and must be chosen by looking at the label. The ones used are
+    recorded with the label, and ``pyvane.presets.save`` writes them to a file.
 
     Args:
         vol: A 2D image or 3D stack, given as a Volume or as an array with ``spacing``.
         snr_threshold: The threshold, as a multiple of the noise level of the contrast.
-        smoothing_sigma: The standard deviation of the Gaussian that smooths the image, in the unit
-            of the spacing (e.g., in um), one value or one per axis (``local_contrast``).
         background_sigma: The standard deviation of the Gaussian that averages the local
             background, in the unit of the spacing (``local_contrast``).
         min_component_size: The volume (3D) or area (2D) of the smallest piece of label kept, in
             the cube or square of the spacing's unit.
-        max_hole_size: The size of the largest hole filled, in the same units; ``math.inf`` fills
-            every enclosed hole and 0 none.
+        max_hole_size: The size of the largest hole filled, in the same units (``fill_holes``);
+            0 fills none.
+        smoothing_sigma_vox: The standard deviation of the Gaussian that smooths the image, in
+            voxels, one value or one per axis; None or zero for no smoothing (``local_contrast``).
         axial_sigma: Only for 3D stacks: the width of the microscope's blur along z, as the
             standard deviation of a Gaussian in the unit of the spacing (``estimate_axial_sigma``).
             When None, the contrast is not sharpened.
         sharpening_strength: The strength of the sharpening (``sharpen_axially``).
-        sharpening_blur_scale: The width of the blur the sharpening subtracts, as a multiple of
-            ``axial_sigma`` (``sharpen_axially``).
         signal_floor: With the sharpening, the contrast before sharpening a voxel must also exceed,
             in noise levels. Zero turns the condition off.
         spacing: The voxel size, for an array.
@@ -66,19 +72,18 @@ def local_threshold(vol: Volume | np.ndarray, *, snr_threshold: float,
     if axial_sigma is not None and vol.ndim != 3:
         raise ValueError("the axial sharpening works on 3D stacks only")
 
-    plain = local_contrast(vol, smoothing_sigma=smoothing_sigma, background_sigma=background_sigma)
+    plain = local_contrast(vol, smoothing_sigma_vox=smoothing_sigma_vox,
+                           background_sigma=background_sigma)
     contrast = plain
     if axial_sigma is not None:
-        contrast = sharpen_axially(plain, vol.spacing[0], axial_sigma, sharpening_strength,
-                                   sharpening_blur_scale)
+        contrast = sharpen_axially(plain, vol.spacing[0], axial_sigma, sharpening_strength)
     label = contrast > snr_threshold * noise_level(contrast)
     if axial_sigma is not None and signal_floor > 0:
         label &= plain > signal_floor * noise_level(plain)
 
-    settings = {"snr_threshold": snr_threshold, "smoothing_sigma": smoothing_sigma,
+    settings = {"snr_threshold": snr_threshold, "smoothing_sigma_vox": smoothing_sigma_vox,
                 "background_sigma": background_sigma, "min_component_size": min_component_size,
                 "max_hole_size": max_hole_size, "axial_sigma": axial_sigma,
-                "sharpening_strength": sharpening_strength,
-                "sharpening_blur_scale": sharpening_blur_scale, "signal_floor": signal_floor}
+                "sharpening_strength": sharpening_strength, "signal_floor": signal_floor}
     label = Volume(label, vol.spacing, {**vol.metadata, "segmentation": settings})
     return fill_holes(remove_small_components(label, min_component_size), max_hole_size)
